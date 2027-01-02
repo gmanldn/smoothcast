@@ -12,6 +12,7 @@ import pytest
 
 import link_acquisition as acquisition
 import link_worker_stand_in
+import sparse_file
 
 
 YOUTUBE = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -358,12 +359,13 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
     provider.launcher = "/trusted/sandbox"
     provider.tools["magnet"] = "/trusted/aria2c"
     provider.probe = "/trusted/ffprobe"
+    provider.search_curl = "/trusted/curl"  # not this computer's: a minimal one has none (#10696)
     monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
     calls = []
     stages = []
 
     def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-                 retune=None, started=None):
+                 retune=None, started=None, peers=None):
         calls.append((tool, args))
         if "--bt-metadata-only=true" in args:
             assert args[-1] == source.url
@@ -402,7 +404,7 @@ def test_youtube_adapter_uses_canonical_video_not_playlist_or_user_options(monke
     stages = []
 
     def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-                 retune=None, started=None):
+                 retune=None, started=None, peers=None):
         calls.append((tool, args))
         assert args[-1] == YOUTUBE
         assert "--ignore-config" in args and "--no-playlist" in args and "--no-cookies" in args
@@ -431,7 +433,10 @@ def test_readiness_does_not_treat_directory_as_launcher_or_execute_tools(monkeyp
 
 def test_headless_worker_diagnostics_report_missing_and_failed_tools_without_paths(monkeypatch, capsys):
     from types import SimpleNamespace
+    import link_ubuntu_limit
 
+    # Hosted CI is Ubuntu, where finding the launcher first tests the system's namespace limit.
+    monkeypatch.setattr(link_ubuntu_limit, "namespace_block", lambda: "")
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
     monkeypatch.setattr(acquisition.shutil, "which", lambda name: None if name == "aria2c" else "/private/" + name)
     calls = []
@@ -658,7 +663,7 @@ def test_retained_cache_budget_preserves_previous_media(tmp_path):
     media = existing / "queued.mp4"
     media.write_bytes(b"existing")
     with media.open("r+b") as handle:
-        handle.truncate(20 * 1024**3)   # sparse: well past the old 8 GiB cache limit
+        sparse_file.extend(handle, 20 * 1024**3)   # well past the old 8 GiB cache limit
     provider = FakeProvider()
     provider.resume.set()
     jobs = acquisition.LinkJobs(tmp_path, provider, lambda *args: None, lambda owner: True)
@@ -1148,7 +1153,10 @@ def test_provisioned_wrapper_is_discovered_but_not_trusted(tmp_path, monkeypatch
     monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
     body = "#!/bin/sh\nexit 0\n"
+    # Discovery reads files only, so neither this computer's packages nor its limits matter here.
     monkeypatch.setattr(link_provision, "unsupported_reason",
+                        lambda **_kw: pytest.fail("discovery must not test the system"))
+    monkeypatch.setattr(link_provision, "_missing_part",
                         lambda *, peer: pytest.fail("unexpected peer selection") if peer else "")
     monkeypatch.setattr(link_provision, "_wrapper_body",
                         lambda *, peer: pytest.fail("unexpected peer selection") if peer else body)

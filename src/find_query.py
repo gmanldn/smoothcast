@@ -61,6 +61,17 @@ def archive_clause(field: str, term: str) -> str:
     return f'{field}:"{term}"'
 
 
+def split_year(text: str) -> tuple[str, str]:
+    """``("Title", "2008")`` for "Title (2008)", as Find writes an identified film; else the text and ""."""
+    dated = re.fullmatch(r"(\S.*?)\s*\(((?:19|20)\d\d)\)", text.strip())
+    return (dated[1], dated[2]) if dated else (text, "")
+
+
+def of_year(titles: list, year: str) -> list:
+    """The titles released in ``year``, or all of them when none is: a wrong year hides nothing."""
+    return [title for title in titles if year and title.year == year] or titles
+
+
 def title_order(query: str, title: object) -> int:
     """Sort key: same title, every word in the title, a near title, some word, then no word."""
     wanted = set(re.findall(r"[^\W_]+", query.casefold()))
@@ -89,19 +100,36 @@ def title_identity_rank(query: object, title: object) -> int:
         return 0
     if wanted == actual:
         return 2
+    if split_year(query)[1] and wanted[:-1] == actual:
+        return 1   # "Title (2008)": only a bracketed year is surely not part of the name
     if (len(actual) == len(wanted) + 1
             and re.fullmatch(r"(?:18|19|20)\d{2}", actual[-1])):
         actual = actual[:-1]
         if wanted == actual:
             return 1
-    if len(wanted) != len(actual):
-        return 0
-    differences = [(a, b) for a, b in zip(wanted, actual) if a != b]
+    differences = [(a, b) for a, b in zip(wanted, actual) if a != b] if len(wanted) == len(actual) else []
     if len(differences) == 1:
         a, b = differences[0]
         if term_matches(a, {b}):
             return 1
-    return 0
+    # Never compare with both years removed: "Title (1999)" is not "The Title (2003)".
+    return int(_same_name(query, title) or _same_name(split_year(query)[0], title)
+               or _same_name(query, re.sub(r"\W+(?:18|19|20)\d{2}\W*$", "", title)))
+
+
+def _spellings(text: str) -> list[list[str]]:
+    """A title's words as typed, without apostrophes, and with hyphenated words joined; no leading article."""
+    plain = re.sub(r"(?<=\w)['\u2019](?=\w)", "", text.casefold())
+    joined = re.sub(r"(?<=[^\W\d_])[-\u2010\u2011](?=\w)", "", plain)
+    found = [re.findall(r"[^\W_]+", value) for value in (text.casefold(), plain, joined)]
+    return [words[1:] if words[:1] in (["a"], ["an"], ["the"]) and set(words[1:]) - _FILLER else words
+            for words in found]
+
+
+def _same_name(query: str, title: str) -> bool:
+    """The whole name in another spelling: article, apostrophe, hyphen or one joined word. Never part of a name."""
+    return any(a == b or "".join(a) == "".join(b) and (a in _joined_once(b) or b in _joined_once(a))
+               for a in _spellings(query) for b in _spellings(title) if a and b)
 
 
 def _phrase(needle: list[str], haystack: list[str]) -> bool:
@@ -160,7 +188,8 @@ def work_order(rows, query: str = ""):
     """Sort key for recognised works (#9016): unreleased last, then title match,
     then the better-known film (Wikidata sitelinks, where the reply carried them).
     Music lists declared copies last and earlier releases first (#9188): a cover
-    never predates its original. Other kinds list newest first."""
+    never predates its original. Books come before audiobooks that have no book
+    here (#10604). Other kinds list newest first."""
     known: dict[tuple[str, object], int] = {}
     for row in rows:
         if isinstance(row, dict) and type(row.get("sitelinks")) is int and isinstance(row.get("title"), str):
@@ -173,8 +202,8 @@ def work_order(rows, query: str = ""):
         music = work["kind"] == "music"
         copy = music and copy_of_another(query, work["title"], work.get("artist") or "")
         released = work.get("year", 9999) if music else -work.get("year", 0)
-        return (work.get("unreleased", False), copy, -work["match_rank"], -links, released,
-                title, _normal(work.get("artist") or work.get("author")), work.get("identity_id", ""))
+        return (work.get("unreleased", False), copy or work.get("format") == "audiobook", -work["match_rank"],
+                -links, released, title, _normal(work.get("artist") or work.get("author")), work.get("identity_id", ""))
 
     return key
 

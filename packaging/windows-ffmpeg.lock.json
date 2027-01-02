@@ -1,0 +1,38 @@
+{
+  "version": "9.1",
+  "publisher": "Gyan Doshi, https://www.gyan.dev/ffmpeg/builds/ (essentials build, static)",
+  "filename": "ffmpeg-9.1-essentials_build.zip",
+  "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+  "checksum_url": "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip.sha256",
+  "size": 119467219,
+  "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+  "license": "GPL-3.0-or-later",
+  "configure": "--enable-gpl --enable-version3 --enable-static --disable-w32threads --disable-autodetect --enable-cairo --enable-fontconfig --enable-iconv --enable-gnutls --enable-libxml2 --enable-gmp --enable-bzlib --enable-lzma --enable-zlib --enable-libcurl --enable-libsrt --enable-libssh --enable-libzmq --enable-avisynth --enable-sdl2 --enable-vapoursynth --enable-libwebp --enable-libx264 --enable-libx265 --enable-libxvid --enable-libaom --enable-libopenjpeg --enable-libvpx --enable-mediafoundation --enable-libass --enable-libfreetype --enable-libfribidi --enable-libharfbuzz --enable-libvidstab --enable-libvmaf --enable-libzimg --enable-amf --enable-cuda-llvm --enable-cuvid --enable-dxva2 --enable-d3d11va --enable-d3d12va --enable-ffnvcodec --enable-libvpl --enable-nvdec --enable-nvenc --enable-vaapi --enable-openal --enable-libgme --enable-libopenmpt --enable-libopencore-amrwb --enable-libmp3lame --enable-libtheora --enable-libvo-amrwbenc --enable-libgsm --enable-libopencore-amrnb --enable-libopus --enable-libspeex --enable-libvorbis --enable-librubberband",
+  "source": {
+    "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+    "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+    "commit": "74e4393595cf2b5857f0da925c4e0dd74ea306e5"
+  },
+  "tools": [
+    "ffmpeg.exe",
+    "ffprobe.exe",
+    "ffplay.exe"
+  ],
+  "dlls": [],
+  "rename": {
+    "LICENSE": "LICENSE.txt",
+    "README.txt": "BUILD-README.txt"
+  },
+  "extra_files": [
+    "BUILD-README.txt"
+  ],
+  "files": {
+    "BUILD-README.txt": "693a04eb542211fceb84169b073578311c0fed751d716ff90806e0818c71e780",
+    "LICENSE.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "PROVENANCE.txt": "225686ceb07e35fc8d619705921adca70d2bd8a6a2ac346a7040be8ca6e3a248",
+    "THIRD_PARTY_NOTICES.txt": "a430056baa109954e2b6eefcdc4d99e303bcf1f3627ade7e3d4a03d76b63bef1",
+    "ffmpeg.exe": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
+    "ffplay.exe": "b548206c6ecfef75675816c04eda3ca7414dea31ce02ddfc016fd804e0c6a897",
+    "ffprobe.exe": "df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08"
+  }
+}

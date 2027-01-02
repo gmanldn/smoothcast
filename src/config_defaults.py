@@ -48,16 +48,22 @@ DEFAULTS: dict = {
     "direct": True,
     "autonext": True,  # == settings.DEFAULT_AUTO_NEXT (tested); importing it here is a cycle.
     "skip_intro_auto": False,  # Skip chapter-marked intros and recaps without a press (#9330).
+    "auto_transcript": False,  # Transcribe film files without a press, once per cast (#10178).
     "idle_join_slate": False,  # opt-in join QR on the TV after playback ends (#420)
     "auto_shutdown": False,
     "notifications": True,  # In-app toasts and console; no OS dock counters (#543)
     "portal_screens": True,
+    "tv_apps": False,
+    "portal_https": False,
     "show_cover_art": True,  # embedded artwork for audio tracks in the preview (#130)
     "house_pin_enabled": False,
     "room_name": "Your room",  # Host display label; does not change joining or receiver identity.
     # Normal media capabilities; qualified workers and per-request consent still apply.
     "acquisition_defaults_applied": True,
     "portal_link_youtube": True,
+    "keep_transcripts": False,  # finished transcripts on this computer's disk; the host's choice (#8530)
+    "transcribe_unasked": False,  # read films of Up Next without a press; the host's choice (#10178)
+    "speech_model": "standard",  # or a larger one, by its name in speech_models.LARGER (#8530)
     "external_duration_lookup": True,  # public video metadata lookup; owner can disable
     "external_title_duration_lookup": True,  # recognised titles only; separate owner switch
     "portal_link_magnet": True,

@@ -8,10 +8,20 @@ from pathlib import Path
 
 from cast_portal_queue import portal_queue_id, require_cast_target
 from portal_errors import PortalRequestError
+import server_films
 
 
 class HeadlessMeshCastMixin:
     """Peer-media cast now, without waiting for the mesh cache copy."""
+
+    def bind_remote_sources(self, port) -> None:
+        """Let *port* ask here for a film that is not a file of this computer, whatever starts it."""
+        bind = getattr(port, "bind_mesh_source", None)
+        if callable(bind):
+            bind(self._resolve_mesh_source)
+            cache_bind = getattr(port, "bind_mesh_cache", None)
+            if callable(cache_bind):
+                cache_bind(self._verified_mesh_cache)
 
     def _verified_mesh_cache(self, media: str) -> bool:
         """Worker-only fallback eligibility for the exact admitted queue identity."""
@@ -32,6 +42,9 @@ class HeadlessMeshCastMixin:
         import house_fetch
         from streamer import StreamPreparationError
 
+        if server_films.parts(media) is not None:
+            import portal_server_films
+            return portal_server_films.cast_source(self, media)
         row = self._mesh_cast_sources.get(media)
         if row is None:
             return None
@@ -91,7 +104,16 @@ class HeadlessMeshCastMixin:
         if not Path(path).is_absolute():
             return None
         pending = getattr(self, "_portal_fetching", set())
-        if key in pending or len(pending) >= 8:
+        if key in pending and path in self._mesh_cast_sources and path in self.queue and self.now_playing != path:
+            # Stopped or replaced while its copy is still on the way: play the row again, keep that one copy (#8005).
+            require_cast_target(self, payload)
+            reason = self._cast_path(Path(path), 0.0, expected_port=port)
+            if reason is not None:
+                raise PortalRequestError(409, reason)
+            return "Mesh playback requested; waiting for the TV. Cache copy is already running."
+        # A copy made for Up Next does not hold up Cast now: that copy is then kept for this row (#10809).
+        copying = key in pending
+        if (copying and self.now_playing == path) or (not copying and len(pending) >= 8):
             return None
         require_cast_target(self, payload)
         if self.owner.bound_port() is not port:

@@ -21,6 +21,7 @@ import mesh_acquisition_bridge as job_bridge
 import mesh_acquisition_rpc as job_wire
 import mesh_beacon as beacon
 import mesh_membership as membership
+import mesh_metadata_bridge as metadata_bridge
 import mesh_model as mm
 import mesh_rpc
 import mesh_share_bridge as share_bridge
@@ -115,7 +116,8 @@ def test_every_registered_rpc_kind_has_a_fixture(monkeypatch):
 
     monkeypatch.setattr(mesh_rpc.RpcRouter, "register", spy)
     ms.SimWorld(1, FullNode).join(2)
-    registered |= {activity.RPC_KIND, job_bridge.RPC_KIND, share_bridge.RPC_KIND}
+    registered |= {activity.RPC_KIND, job_bridge.RPC_KIND, share_bridge.RPC_KIND,
+                   metadata_bridge.RPC_KIND}
     fixtures = {path.read_bytes().partition(b"\n")[0].decode("ascii")
                 for path in V1.glob("rpc-*.request.wire")}
     assert registered == fixtures, RULE
@@ -177,6 +179,20 @@ def test_bridge_handlers_accept_the_frames_and_ignore_an_added_envelope_field(na
                  {**body_of(f"rpc-{name}.request"), "future_field": 1}):
         reply = bridge._answer("192.168.1.30", body)
         assert reply is not None and set(reply) == set(body_of(f"rpc-{name}.reply")), RULE
+
+
+def test_the_public_metadata_frames_are_accepted_and_answered_in_the_frozen_shape():
+    bridge = metadata_bridge.MetadataBridge(
+        call_soon=lambda f: f(), cache=lambda: None, consent=lambda: False, **bridge_args())
+    offers = body_of("rpc-public-metadata.reply")["reply"]["offers"]
+    bridge._work = lambda _fn, done: done(offers)
+    request = body_of("rpc-public-metadata.request")
+    first = bridge._answer("192.168.1.30", request)
+    assert first["reply"] == {"state": "pending"}, RULE
+    assert bridge._answer("192.168.1.30", request) == body_of("rpc-public-metadata.reply"), RULE
+    want = metadata_bridge.parse_want(request["msg"])
+    assert metadata_bridge.read_offers({"offers": offers}, want) == {
+        "apple:movie:123": offers[0][1].encode("utf-8")}, RULE
 
 
 # -- rules ----------------------------------------------------------------------

@@ -18,6 +18,7 @@ import argparse
 import ast
 import concurrent.futures
 from datetime import datetime, timedelta, timezone
+import functools
 import hashlib
 import json
 import os
@@ -2612,6 +2613,8 @@ RATCHET_SECONDS = 300  # one process plus, only when red, the same files at the 
 # Owner, #9010: the pytest ratchets alone wait this long for a test permit, on top of their run
 # budget. The ship lease's own beat thread keeps the lease live meanwhile.
 RATCHET_PERMIT_WAIT = 180.0
+# Past its budget the step is asked to stop and gets this long to remove its base worktree (#10547).
+RATCHET_CLEANUP_SECONDS = 30.0
 _BASE_RED = "already red on develop, not holding: "
 
 
@@ -2739,13 +2742,14 @@ def _budgeted_check(cmd: list[str], timeout: int, cwd: Path
             return None, "PYTEST_ADDOPTS overrides the budgeted test command; unset it"
     wait = min(10.0, timeout / 4)
     budget = timeout - wait
+    run = process_budget.run_micro
     if "scripts/ci/pr_ratchets.py" in cmd:
         wait = RATCHET_PERMIT_WAIT
+        run = functools.partial(process_budget.run_bounded, grace=RATCHET_CLEANUP_SECONDS)
         print(f"  debt ratchets: waiting at most {wait:.0f}s for a test permit")
     try:
         # compile/ruff/1-3 file pytest take the memory-capped micro lane (#3444)
-        result = process_budget.run_micro(polite(cmd), cwd=cwd, wait=wait,
-                                          timeout=budget)
+        result = run(polite(cmd), cwd=cwd, wait=wait, timeout=budget)
     except OSError as exc:
         return None, f"{cmd[0]} unavailable: {exc}"
     if result.status == "budget-wait":
@@ -3281,7 +3285,7 @@ def recover_pending_pr(task: dict) -> bool:
 
 
 def publish_ship_handover(task: dict | None, sha: str, changed: list[str],
-                          verification: str, next_action: str) -> bool:
+                          verification: str, next_action: str, done: str = "") -> bool:
     """Best-effort, idempotent evidence; never reinterpret a failed push as success."""
     if task is None:
         return True
@@ -3292,7 +3296,7 @@ def publish_ship_handover(task: dict | None, sha: str, changed: list[str],
         if isinstance(comments, list) and any(
                 marker in str(c.get("body") or "") for c in comments):
             return True
-        body = (f"Progress: integrated ticket PR source at {sha[:12]}\n"
+        body = (f"Progress: integrated ticket PR source at {sha[:12]}{'; ' + done if done else ''}\n"
                 f"Handover: {next_action or 'Review remaining issue acceptance criteria against develop'}\n"
                 f"Commit: {sha}\nVerification: {verification}\n"
                 f"Files: {', '.join(changed[:20]) or 'see commit'}\n{marker}")
@@ -3829,8 +3833,13 @@ def resume_queued_shipment(task: dict) -> int:
         git("merge", "--ff-only", merge)
         verification = (str(receipt.get("verification") or "not run (unverified)")
                         + "; source checks only; integrated tree UNVERIFIED")
-        if not publish_ship_handover(task, merge, receipt.get("files") or [],
-                                     verification, receipt.get("next") or ""):
+        # This becomes the newest handover: repeat what finish recorded while waiting (#2816).
+        note = receipt.get("finish") or {}
+        if note:
+            verification += f"; author reported: {note.get('verification')}"
+        if not publish_ship_handover(task, merge, receipt.get("files") or [], verification,
+                                     note.get("next") or receipt.get("next") or "",
+                                     *([note.get("done") or ""] if note else [])):
             return 7
         if not queue_journal(task, None):
             return 7
@@ -3839,6 +3848,44 @@ def resume_queued_shipment(task: dict) -> int:
     except (td.DigestError, SystemExit, OSError, ValueError) as exc:
         print(f"queued delivery preserved: {exc}")
         return 7
+
+
+def record_waiting_finish(task: dict, a: argparse.Namespace) -> None:
+    """Put finish's text on the ticket now, while its queued PR waits to merge (#2816).
+
+    Evidence only: never closes, labels, claims, releases or drops the receipt.
+    The receipt keeps the text, so a failed post is retried by rerunning finish
+    and the merge handover repeats it.
+    """
+    receipt = queued_receipt(task)
+    if receipt is None:
+        return
+    number, pr = task["issue"], receipt.get("pr")
+    note = finish_resolve.pending_note(
+        a.done, a.next, a.verification, a.checklist, a.tests,
+        closure=a.close or getattr(a, "defer_close", False))
+    kept = ("text kept in this worktree's receipt" if queue_journal(task, dict(receipt, finish=note))
+            else "text NOT saved locally either: keep your command")
+    try:
+        row = queue_json("pr", "view", str(pr), "--json", "number,state") if type(pr) is int else None
+        if not isinstance(row, dict) or row.get("number") != pr or row.get("state") != "OPEN":
+            raise td.DigestError("no open PR confirmed for this receipt")
+        if not _SHA40.fullmatch(str(receipt.get("sha"))):
+            raise td.DigestError("malformed source SHA in this receipt")
+        comments = issue_comments(number)
+        if not isinstance(comments, list):
+            raise td.DigestError("cannot read existing handovers")
+        if not finish_resolve.pending_recorded(comments, finish_resolve.pending_marker(pr, note)):
+            body = (finish_resolve.pending_body(pr, receipt["sha"], receipt.get("files") or [], note)
+                    + "\n" + agent_dispatch.handover_marker(agent_id(), getattr(a, "empty", False)))
+            posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments",
+                        "-f", f"body={body}")
+            if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
+                raise td.DigestError("GitHub did not confirm the comment")
+        print(f"handover recorded on #{number}; PR #{pr} has not merged, ticket stays open")
+    except (td.DigestError, SystemExit, OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"WARNING: handover NOT recorded on #{number}: {exc}; {kept}; "
+              "rerun the same agent.py finish to retry")
 
 
 GENERATED_METADATA = ("src/version.py", "CHANGELOG.md")
@@ -4318,6 +4365,8 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                    "next": a.next}
         if followup_pr is not None:
             receipt["pr"] = followup_pr
+            if note := (queued_receipt(task) or {}).get("finish"):
+                receipt["finish"] = dict(note, next=a.next or note.get("next") or "")
         if not queue_journal(task, receipt):
             return 7
         return resume_queued_shipment(task)
@@ -4519,6 +4568,7 @@ def cmd_finish(a: argparse.Namespace) -> int:
     if queued_receipt(task) is not None:
         result = resume_queued_shipment(task)
         if result:
+            record_waiting_finish(task, a)
             return result
         task = private_task()
         if task is None:
@@ -5782,7 +5832,7 @@ def build_parser() -> argparse.ArgumentParser:
     prune.add_argument("--dry-run", action="store_true",
                        help="report what would be reclaimed without removing anything")
     prune.set_defaults(fn=cmd_prune)
-    tmpc = sub.add_parser("tmp-clean", help="list idle sc-e2e-*/sc-base-*/pytest-N scratch in the temp dir; --apply removes")
+    tmpc = sub.add_parser("tmp-clean", help="list idle sc-e2e-*/sc-base-*/sc-ratchet-base-*/pytest-N scratch in the temp dir; --apply removes")
     tmpc.add_argument("--apply", action="store_true", help="remove the listed dirs (default is a dry run)")
     tmpc.add_argument("--hours", type=float, default=tmp_clean.DEFAULT_MIN_AGE_HOURS,
                       help="only dirs idle longer than this (default 2)")

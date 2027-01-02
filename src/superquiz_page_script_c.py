@@ -74,10 +74,11 @@ function enterRoom(seat) {
   let snap = null, screenKey = "", timer = 0, busy = false, deadline = 0, lastTick = 0, celebrated = -1, paint = () => {}, offline = false, stopped = false;
   const me = () => (snap ? snap.players.find((p) => p.id === seat.playerId) : null);
   const leaveLocal = () => { stopped = true; clearInterval(timer); party = null; store.drop("party"); window.sqBusy = false; window.sqLeave = null; };
-  window.sqLeave = () => {   // the logo leaves too: tell the room, or the others wait for someone who has gone
-    const last = snap;
+  window.sqLeave = async () => {   // the logo leaves too: tell the room, or the others wait for someone who has gone
+    let last = snap;
     leaveLocal();
-    if (!last) return;
+    // Left before the first update arrived: ask once, or the room stays listed with nobody running it.
+    if (!last) try { last = await api("GET", path, undefined, headers); } catch (_) { return; }
     const runsItself = last.state === "playing" && last.auto_advance && last.timer_seconds;
     const action = last.is_host ? (last.state === "finished" || runsItself ? "" : "close") : last.state === "waiting" ? "leave" : "";
     if (action) post(action).catch(() => {});
@@ -153,7 +154,7 @@ function enterRoom(seat) {
       if (loading || sending || !list.isConnected || stopped) return;
       loading = true;
       try {
-        const screens = (await roomFetch("GET", "/api/screens")).screens || [];
+        const screens = ((await roomFetch("GET", "/api/screens")).screens || []).filter((s) => !s.app);  // an app cannot show the board
         if (!list.isConnected || sending) return;
         const key = JSON.stringify(screens.map((s) => [s.id, s.name, s.ready, s.state, s.item]));
         if (previous === key) return;

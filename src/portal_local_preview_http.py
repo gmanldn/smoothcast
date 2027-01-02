@@ -11,6 +11,12 @@ import guest_messages
 import portal_local_progressive
 import portal_media
 import portal_screens
+import server_films
+
+
+def _default_root() -> Path:
+    import paths
+    return paths.cache_dir() / "local-renditions"
 
 
 class Renditions:
@@ -20,7 +26,16 @@ class Renditions:
         self._factory = factory
         self._lock = threading.Lock()
         self._service = None
+        self._subtitles = None
         self._closed = False
+
+    def subtitles(self):
+        """What the films' own subtitles say; ``None`` once the room is closing."""
+        with self._lock:
+            if self._subtitles is None and not self._closed:
+                from film_subtitles import FilmSubtitles  # first use: keep it off the start-up import path
+                self._subtitles = FilmSubtitles()
+            return self._subtitles
 
     def get(self, *, create=False):
         with self._lock:
@@ -28,9 +43,8 @@ class Renditions:
                 return None
             if self._service is None and create:
                 if self._factory is None:
-                    import paths
                     from portal_local_rendition_admission import RenditionAdmission
-                    self._service = RenditionAdmission(paths.cache_dir() / "local-renditions")
+                    self._service = RenditionAdmission(_default_root())
                 else:
                     self._service = self._factory()
             return self._service
@@ -46,10 +60,23 @@ class Renditions:
         except (OSError, ValueError, portal_media.MediaError):
             return None
 
+    def forget(self, sources):
+        """Remove the outputs that serve only these deleted files; False while any is owed (#10559).
+
+        Outputs outlive a restart, so the service is loaded when an earlier run left some.
+        """
+        service = self.get(create=self._factory is not None or _default_root().is_dir())
+        if service is None:
+            return not self._closed
+        return service.forget(sources)
+
     def close(self):
         with self._lock:
             self._closed = True
             service, self._service = self._service, None
+            subtitles, self._subtitles = self._subtitles, None
+        if subtitles is not None:
+            subtitles.close()
         if service is not None:
             service.close()
 
@@ -278,6 +305,23 @@ def _progressive(handler, path, query, *, head, write_headers):
             return
 
 
+def _from_server(handler, path, query, *, head, write_headers):
+    """A film on the home's media server (#493): this device opens it by itself or not at all."""
+    mime = portal_screens.direct_mime(path.suffix)
+    if not mime or not set(query) <= {"preview", "generation"}:
+        raise portal_media.MediaError(415, "This device cannot open this film. Play it on a screen.")
+    if "generation" in query:
+        with portal_media.stream_slot():
+            portal_media.serve_direct(handler, path, mime, head=head,
+                                      expected_generation=query["generation"][0], write_headers=write_headers)
+        return
+    if head:
+        raise portal_media.MediaError(400, "A local preview generation is required")
+    with portal_media.opened(handler, path) as (_file, _size, generation):
+        handler._send(200, {"ok": True, "generation": generation(), "mime": mime,
+                            "start": portal_media.of_server(handler, str(path), "begin")})
+
+
 def serve(handler, info, query, *, head, write_headers):
     """Fresh queue resolution by the caller; no client path or digest trust."""
     if not _valid(query):
@@ -286,6 +330,8 @@ def serve(handler, info, query, *, head, write_headers):
     kind = portal_screens.media_kind(path.suffix)
     if not path.is_absolute() or kind is None:
         raise portal_media.MediaError(415, "This file needs a compatible local preview format")
+    if server_films.parts(path) is not None:
+        return _from_server(handler, path, query, head=head, write_headers=write_headers)
     if "progressive" in query:
         return _progressive(handler, path, query, head=head, write_headers=write_headers)
     if "tracks" in query:

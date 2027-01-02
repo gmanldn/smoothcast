@@ -4,9 +4,11 @@ Bounded pending keys are retried on durable queue saves, without polling.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import threading
+from typing import Iterator
 
 import fingerprint
 import queue_holds
@@ -28,6 +30,12 @@ def _in_use(server) -> set[str] | None:
         if queued is None:
             return None
         held.update(os.path.realpath(item) for item in queued)
+    live_queue = getattr(uploads, "live_queue", None)
+    if live_queue is not None:  # saving Up Next can fail, and then only the live one names the file
+        try:
+            held.update(os.path.realpath(item) for item in live_queue())
+        except Exception:  # noqa: BLE001 - an unknown queue must block deletion
+            return None
     provider = getattr(uploads, "_active_playback_path", None)
     if provider is not None:
         try:
@@ -54,10 +62,51 @@ def held_now(host) -> set[str] | None:
         saved = _in_use(server)
         if saved is None:
             return None
-        live = [*host.queue, *uploads.live_queue(), host.now_playing]
+        live = [*host.queue, host.now_playing]
         return saved | {os.path.realpath(item) for item in live if item}
     except Exception:  # noqa: BLE001 - an unknown room state must keep every copy
         return None
+
+
+# Not house_fetch's ".part", which it may be filling with the same film (#10740). It ends
+# the same way, so whatever skips an unfinished copy skips this too.
+UPLOAD_PART = ".upload.part"
+_staged: set[str] = set()
+_staged_lock = threading.Lock()  # held across "is it being written?" and the delete
+
+
+@contextmanager
+def staging(dest: Path) -> Iterator[Path]:
+    """The temporary file an upload is cached through; clean-up leaves it alone meanwhile."""
+    part = dest.with_name(dest.name + UPLOAD_PART)
+    name = os.path.realpath(part)
+    with _staged_lock:
+        part.unlink(missing_ok=True)
+        _staged.add(name)
+    try:
+        yield part
+    finally:
+        with _staged_lock:
+            _staged.discard(name)
+
+
+def _drop_leftover(path: Path) -> None:
+    with _staged_lock:
+        if os.path.realpath(path) not in _staged:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # the next clean-up tries again
+
+
+def clear_leftovers(directory: Path) -> None:
+    """Delete half-cached uploads a crash left. A copy from another computer is kept: it resumes."""
+    try:
+        found = [path for path in directory.iterdir() if path.name.endswith(UPLOAD_PART)]
+    except OSError:
+        return
+    for path in found:
+        _drop_leftover(path)
 
 
 PENDING_LIMIT = 64
@@ -91,11 +140,17 @@ def _remove(server, key: str | None) -> tuple[int, bool]:
     held = _in_use(server)
     if held is None:
         return 0, True
+    import house_verify  # network-capable module: loaded on first use, not at startup
     removed, busy = 0, False
     try:
         for path in directory.iterdir():
-            if not path.name.startswith(key[3:] + ".") or path.name.endswith(".part"):  # type: ignore[index]
+            if not path.name.startswith(key[3:] + "."):  # type: ignore[index]
                 continue
+            if path.name.endswith(UPLOAD_PART):
+                _drop_leftover(path)
+                continue
+            if path.name.endswith((".part", ".part" + house_verify.MARK)):
+                continue  # a copy still arriving, and the note that all of it must be checked
             try:
                 if os.path.realpath(path) in held:
                     busy = True
@@ -117,6 +172,11 @@ def forget(server, key: str | None) -> int:
     if busy:
         remember(server, key)  # type: ignore[arg-type]
     return removed
+
+
+def forgotten(server, key: str) -> bool:
+    """Remove the local copies of ``key``; False while one is in use or could not be checked."""
+    return not _remove(server, key)[1]
 
 
 def sweep(server) -> int:

@@ -1,6 +1,7 @@
 """SC-025: preset subtitle styling that never overrides authored ASS styling."""
 from __future__ import annotations
 
+import inspect
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import config_control
+import hw_port
 import streamer
 import subtitle_style
 
@@ -108,7 +110,7 @@ class FilterGraphTests(unittest.TestCase):
 
 
 class StartTranscodeTests(unittest.TestCase):
-    def run_start(self, preset, *, subs_name=None, embedded=None):
+    def run_start(self, preset, *, subs_name=None, embedded=None, waits=(True,), second=None, **settings):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             subs = None
@@ -125,6 +127,8 @@ class StartTranscodeTests(unittest.TestCase):
             session = streamer.Session()
             session.used_software_fallback = False
             proc = mock.MagicMock(pid=1)
+            chip = hw_port.Vaapi(nodes=lambda: ["/dev/dri/renderD128"], platform="linux")
+            chip.available()
             proc.poll.return_value = None
             with mock.patch.object(streamer, "ROOT", root), \
                  mock.patch.object(streamer, "FFMPEG_LOG", root / "f.log"), \
@@ -132,18 +136,25 @@ class StartTranscodeTests(unittest.TestCase):
                  mock.patch.object(streamer, "host_ip", return_value="192.168.1.9"), \
                  mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
                  mock.patch.object(session, "_start_server"), \
-                 mock.patch.object(session, "_wait_for_segments", return_value=True), \
+                 mock.patch.object(session, "_wait_for_segments", side_effect=waits), \
                  mock.patch.object(streamer, "_save_session"), \
+                 mock.patch.object(streamer, "_terminate"), \
+                 mock.patch.object(session, "_vaapi_port", return_value=chip), \
                  mock.patch.object(streamer.time, "sleep"), \
                  mock.patch.object(session, "_await_receiver"), \
                  mock.patch.object(streamer.subprocess, "Popen", return_value=proc) as popen:
-                session.start_transcode(
+                start = session.start_transcode
+                if second is not None:   # receives the retry instead of running it
+                    session.start_transcode = second
+                start(
                     media, 0.0, device="TV", quality="balanced",
                     audio_profile="original", subs_file=subs,
                     burn_subs=bool(subs), title="Film",
-                    embedded_subtitle_index=embedded, subtitle_preset=preset,
+                    embedded_subtitle_index=embedded, subtitle_preset=preset, **settings,
                 )
-            args = popen.call_args_list[0].args[0]
+            encoders = [call.args[0] for call in popen.call_args_list if "hls" in call.args[0]]
+            self.assertEqual(len(encoders), len(waits))
+            args = encoders[-1]   # the one that made the picture on the TV
             return args[args.index("-vf") + 1] if "-vf" in args else ""
 
     def test_srt_gets_the_preset_and_ass_keeps_its_own_style(self):
@@ -151,6 +162,25 @@ class StartTranscodeTests(unittest.TestCase):
         self.assertNotIn("force_style", self.run_start("large", subs_name="a.ass"))
         self.assertNotIn("force_style", self.run_start("default", subs_name="a.srt"))
         self.assertNotIn("force_style", self.run_start("bogus", subs_name="a.srt"))
+
+    def test_the_style_survives_the_change_from_the_chip_to_the_processor(self):
+        # #10781: the second start fell back to the default style.
+        self.assertIn("force_style='FontSize=22", self.run_start("large", subs_name="a.srt", waits=(False, True)))
+        self.assertIn("si=2:force_style='FontSize=22", self.run_start("large", embedded=2, waits=(False, True)))
+
+    def test_the_second_start_passes_on_every_setting(self):
+        """A new option of ``start_transcode`` must not be forgotten in its own retry."""
+        second = mock.Mock()
+        settings = {"device_ip": "192.168.1.42", "speed": 1.25, "rotation": 180, "audio_gain_db": 2.0,
+                    "subtitle_delay_ms": 250, "audio_delay_ms": 50}
+        self.run_start("large", embedded=2, waits=(False,), second=second, **settings)
+        second.assert_called_once()
+        signature = inspect.signature(streamer.Session.start_transcode)
+        passed = signature.bind(None, *second.call_args.args, **second.call_args.kwargs).arguments
+        # An active picture_config converts in software from the start, so no retry ever needs it.
+        self.assertEqual(set(signature.parameters) - set(passed), {"picture_config"})
+        expected = {**settings, "subtitle_preset": "large", "embedded_subtitle_index": 2, "title": "Film"}
+        self.assertEqual({name: passed[name] for name in expected}, expected)
 
     def test_embedded_text_track_gets_the_preset(self):
         self.assertIn("si=2:force_style='FontSize=22", self.run_start("large", embedded=2))

@@ -10,6 +10,7 @@ on:
       - 'src/portal_page_js.py'
       - 'src/link_acquisition.py'
       - 'src/link_provision.py'
+      - 'src/link_ubuntu_limit.py'
       - 'src/link_setup.py'
       - 'src/link_sandbox_probe.py'
       - 'scripts/link_sandbox_bwrap.py'

@@ -176,6 +176,30 @@ def test_a_full_wifi_round_from_lobby_to_review(rig):
     assert call(rig, "GET", f"/api/rooms/{code}", X_SuperQuiz_Player=player)[0] in (403, 404)
 
 
+def test_a_guest_who_leaves_the_lobby_frees_the_seat_and_nobody_else_can_do_it_for_them(rig):
+    room = call(rig, "POST", "/api/rooms", {"count": 2, "host_name": "Ada"})[1]
+    path, host = f"/api/rooms/{room['code']}", room["host_player_id"]
+
+    def join():
+        return call(rig, "POST", path + "/join", {"name": "Grace"})[1]["player_id"]
+
+    def leave(player, **header):
+        return call(rig, "POST", path + "/leave", {"player_id": player}, **header)[0]
+
+    grace = join()
+    # Only the session header says who leaves, never the body. The host closes the room instead.
+    assert leave(grace) == 403 and leave(grace, X_SuperQuiz_Player=host) == 409
+    names = [p["name"] for p in call(rig, "GET", path, X_SuperQuiz_Player=host)[1]["players"]]
+    assert sorted(names) == ["Ada", "Grace"]
+    assert leave(grace, X_SuperQuiz_Player=grace) == 200
+    lobby = call(rig, "GET", path, X_SuperQuiz_Player=host)[1]
+    assert [p["name"] for p in lobby["players"]] == ["Ada"]
+    assert call(rig, "GET", path, X_SuperQuiz_Player=grace)[0] == 403
+    again = join()   # the freed name and seat can be taken again
+    assert call(rig, "POST", path + "/start", {"host_token": room["host_token"]})[0] == 200
+    assert leave(again, X_SuperQuiz_Player=again) == 409
+
+
 def test_presence_lists_nearby_players_and_delivers_an_invitation(rig):
     first = call(rig, "POST", "/api/presence", {"name": "Ada"})[1]
     second = call(rig, "POST", "/api/presence", {"name": "Grace"})[1]
@@ -440,6 +464,22 @@ def test_room_timer_choice_is_validated_at_the_door(rig):
 ])
 def test_typed_answers_forgive_one_slip_in_a_longer_word_but_never_in_a_number(given, wanted, ok):
     assert superquiz_rooms.answer_matches(given, wanted) is ok
+
+
+@pytest.mark.parametrize("given, ok", [
+    ("01:15", True), ("1:15", True), ("1.15", True), (" 1:15 ", True),
+    ("0:15", False), ("1:51", False), ("1:16", False), ("2:15", False), ("0:45", False), ("1:45", False),
+    ("11:15", False), ("10:15", False), ("13:15", False), ("1:5", False), ("1:1", False), ("115", False),
+    ("1:15 pm", False), ("-1:15", False), ("15", False), ("", False),
+])
+def test_a_typed_time_may_leave_out_the_leading_zero_but_must_be_the_right_time(given, ok):
+    assert superquiz_rooms.answer_matches(given, "01:15", ["00:45", "01:45", "00:15"]) is ok
+
+
+def test_the_leading_zero_is_only_forgiven_when_the_answer_is_a_time():
+    assert not superquiz_rooms.answer_matches("7.50", "07.50")
+    assert not superquiz_rooms.answer_matches("1:15", "11:15")
+    assert superquiz_rooms.answer_matches("0:15", "00:15", ["01:15"])
 
 
 def _typed(question, given):

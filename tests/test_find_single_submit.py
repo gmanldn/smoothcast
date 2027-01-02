@@ -30,6 +30,7 @@ def test_normal_stream_posts_once_without_continuation_flag():
     harness = r"""
 const assert=require("node:assert/strict");
 const stalePage=false,csrf="fixture",clientHeaders={};
+const showUpdateNotice=()=>assert.fail("an answered search must not refresh the page");
 const calls=[],seen=[];
 const encode=new TextEncoder();
 const payload=encode.encode(

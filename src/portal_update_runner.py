@@ -24,6 +24,11 @@ PORTABLE_UPDATE_MESSAGE = (
     "do not update the cache in place."
 )
 
+NO_UPDATER_MESSAGE = (
+    "This copy cannot update itself. Update it the way it was installed; "
+    "for a container, build the image again."
+)
+
 
 def is_portable_root(root: Path, env) -> bool:
     """A temporary downloaded tree must never become an installed update target."""
@@ -117,6 +122,9 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                 return PersistentStageRunner(
                     runner, lambda: auto_update.setting_enabled(install_root),
                     bounce=lambda tip: auto_update.claim_service_bounce(install_root, stage_root, tip),
+                    bounce_asked=lambda tip: auto_update.claim_service_bounce(
+                        install_root, stage_root, tip, asked=True),
+                    grouped=lambda tip: auto_update.automatic_install_waits(install_root, stage_root, tip),
                     release_bounce=lambda tip: auto_update.release_unused_service_bounce(stage_root, tip),
                     prepare=lambda tip: auto_update.prepare_service_candidate(install_root, stage_root, tip),
                     baseline=lambda: auto_update.selected_revision(install_root),
@@ -199,7 +207,8 @@ def room_transfers_active(server) -> bool:
         jobs = getattr(server, "link_jobs", None)
         if jobs is not None:
             rows = jobs.snapshot()
-            if not isinstance(rows, list) or any(row.get("stage") not in link_acquisition.TERMINAL for row in rows):
+            idle = link_acquisition.TERMINAL | {"blocked"}  # a blocked row has no transfer to lose
+            if not isinstance(rows, list) or any(row.get("stage") not in idle for row in rows):
                 return True
         uploads = getattr(server, "uploads", None)
         if uploads is None:
@@ -227,6 +236,8 @@ def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
         runner = update_action.UnavailableRunner(channel, PORTABLE_UPDATE_MESSAGE)
     elif (root / ".git").exists() or not sys.platform.startswith("linux"):
         runner = update_action.UnavailableRunner(channel, "Update this copy through its installer.")
+    elif build is None and update_action.frozen_runner(channel) is None and not (root / "setup").is_dir():
+        runner = update_action.UnavailableRunner(channel, NO_UPDATER_MESSAGE)   # pip or a container image
     else:
         def busy():
             # External observation does not own receiver playback. Shutdown

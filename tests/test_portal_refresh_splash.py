@@ -13,6 +13,7 @@ JS = (ROOT / "src/portal_page_js.py").read_text(encoding="utf-8")
 # The standalone gate must exercise the same extracted build/fingerprint code
 # as the served page, rather than leave unresolved JavaScript placeholders.
 for marker, module in (("PANE_FINGERPRINT_JS", "portal_pane_fingerprint_js"),
+                       ("REFRESH_CARRY_JS", "portal_page_refresh_carry_js"),
                        ("PAGE_BUILD_JS", "portal_page_build_js"),
                        ("RATE_LIMIT_JS", "portal_rate_limit_js")):
     fragment = runpy.run_path(str(ROOT / "src" / (module + ".py")))["SCRIPT"]
@@ -630,7 +631,7 @@ const assert=require("node:assert/strict");
 let uploading=false,casting=false,draft=false,preview=false,retained=false;
 let reloads=0,saves=0,splashes=0,request="request-1";
 const token="a".repeat(32),store=new Map([["sc_launcher_tab",token]]);
-const file={files:[]},dialog={open:false},nodes={videoFile:file,queueAddDialog:dialog,
+const file={files:[]},nodes={videoFile:file,
   openLocal:{get hidden(){return !retained}},
   openLocalVideo:{getAttribute(){return retained?"blob:local-film":null}}};
 const document={getElementById:id=>nodes[id],addEventListener(){},hidden:false};
@@ -650,7 +651,7 @@ async function fetch(){return {ok:true,json:async()=>({launch_refresh:request})}
   assert.equal(reloads,0);assert.equal(store.has("sc_launcher_refresh"),false);
   for(const set of [
     v=>{retained=v},v=>{preview=v},v=>{uploading=v},v=>{casting=v},
-    v=>{draft=v},v=>{dialog.open=v},v=>{file.files=v?[{}]:[]}
+    v=>{draft=v},v=>{file.files=v?[{}]:[]}
   ]){
     retained=false;set(true);await pulse();set(false);
     assert.equal(reloads,0);assert.equal(store.has("sc_launcher_refresh"),false);

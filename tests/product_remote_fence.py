@@ -19,6 +19,8 @@ _VALUED = {"--depth", "--deepen", "--shallow-since", "--shallow-exclude", "-o", 
            "--upload-pack", "--receive-pack", "--exec", "-j", "--jobs", "--refmap", "--negotiation-tip", "-b",
            "--branch", "--origin", "--reference", "--separate-git-dir", "--filter", "--config", "--sort", "-c"}
 _GLOBAL_VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
+# Programs that run the command after their own options: options that take the next word, then words before the command.
+_WRAPPERS = {"nice": ({"-n", "--adjustment"}, 0), "ionice": ({"-c", "--class", "-n", "--classdata"}, 0), "taskset": (set(), 1)}
 
 
 class RealRemoteCall(AssertionError):
@@ -28,6 +30,19 @@ class RealRemoteCall(AssertionError):
 def _name(word):
     base = word.replace("\\", "/").rsplit("/", 1)[-1].casefold()
     return base[:-4] if base.endswith(".exe") else base
+
+
+def _unwrapped(words):
+    """The command a priority wrapper starts: the updater runs ``nice -n 10 git ...`` (#10528)."""
+    while words and _name(words[0]) in _WRAPPERS:
+        valued, leading = _WRAPPERS[_name(words[0])]
+        words = words[1:]
+        while words and words[0].startswith("-"):
+            option, words = words[0], words[2 if words[0] in valued else 1:]
+            if option == "--":
+                break
+        words = words[leading:]
+    return words
 
 
 def _is_fake(word, env):
@@ -96,7 +111,7 @@ def refusal(argv, cwd=None, env=None):
     """Why this command may not run in a test, else None."""
     if not isinstance(argv, (list, tuple)):
         argv = str(argv).split()
-    words = [os.fsdecode(a) for a in argv if isinstance(a, (str, bytes, os.PathLike))]
+    words = _unwrapped([os.fsdecode(a) for a in argv if isinstance(a, (str, bytes, os.PathLike))])
     if not words:
         return None
     program = _name(words[0])

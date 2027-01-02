@@ -8,24 +8,28 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 from http.client import HTTPException
-import re
 import threading
 import time
 
 import growing_http
 
-from browser_range_source import BrowserRangeSource
+from browser_range_source import BrowserRangeSource, CastInput
 from growing_file import Cancelled, Stalled, Superseded
-from mesh_file_wire import KEY, _CONTENT_RANGE, _valid_resume, parse_wire_uint
+from mesh_file_wire import KEY, _valid_resume, probe_object, read_body
 
-GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
 PROBE_TIMEOUT = 0.75
 READ_TIMEOUT = 5.0
 MAX_ORIGINS = 4
 STALLS_BEFORE_FAILOVER = 3
+# A refusing holder fails in milliseconds; a silent one costs a whole timeout every read.
+# Count that waiting too: another copy takes over after the first silent read, while an
+# only holder keeps all three, because a film that carries on late beats one that ends (#8065).
+SILENCE_BEFORE_FAILOVER = 2.0
+SILENCE_BEFORE_LOSS = STALLS_BEFORE_FAILOVER * READ_TIMEOUT
+RETURN_POLL = 0.5
 
 
-class MeshPlaybackSource:
+class MeshPlaybackSource(CastInput):
     """One immutable remote object with the existing bounded block cache.
 
     The origin may change mid-stream, but only to a peer that serves the same
@@ -37,6 +41,7 @@ class MeshPlaybackSource:
     is_mesh_source = True
 
     def __init__(self, files, key, origin, url, total, generation):
+        super().__init__()
         self._files, self._key, self._origin, self._url = files, key, origin, url
         self.total, self._generation = total, generation
         self._source = BrowserRangeSource(total, self._fetch)
@@ -48,11 +53,12 @@ class MeshPlaybackSource:
         self._transition_lock = threading.RLock()
         self._relay_url = None
         self._closed = False
+        self._retired = threading.Event()
         self._witness = {}  # offset -> (length, digest): first and latest block read
         self._stalls = 0
+        self._silence = 0.0  # seconds spent on failed block reads since a block last arrived
         # FFmpeg exits 0 after an input error, so a lost holder would look like the
         # film's normal end (#9319). The owner of the LOAD is told here instead.
-        self.on_lost = None      # callable(plain sentence), called at most once
         self.holder_name = None  # callable(origin id) -> the computer's name
         self._misses = 0         # failed reads since a block last arrived
 
@@ -70,6 +76,7 @@ class MeshPlaybackSource:
         """Retire the source, wake readers and revoke its decoder URL."""
         with self._relay_lock:
             self._closed = True
+            self._retired.set()
             url, self._relay_url = self._relay_url, None
         try:
             self._source.cancel()
@@ -110,10 +117,21 @@ class MeshPlaybackSource:
                 origin, url = self._origin, self._url
             if self._files.peer_url(origin) == url:
                 return
-            if not self._fail_over(deadline, lost=url):
+            if (not self._fail_over(deadline, lost=url)
+                    and not self._await_return(origin, url, deadline)):
                 self._remaining(deadline)
                 self.cancel()
                 raise Superseded("Mesh origin is no longer available")
+
+    def _await_return(self, origin, url, deadline):
+        """A holder already silent has left the mesh list: give it, or another copy, its time."""
+        while 0 < self._silence < SILENCE_BEFORE_LOSS:
+            started = time.monotonic()
+            self._retired.wait(min(RETURN_POLL, self._remaining(deadline)))
+            if self._files.peer_url(origin) == url or self._fail_over(deadline, lost=url):
+                return True
+            self._silence += time.monotonic() - started
+        return False
 
     def read(self, pos, n, *, wait=10.0, stall=30.0):
         deadline = time.monotonic() + min(wait, stall)
@@ -124,23 +142,28 @@ class MeshPlaybackSource:
         except (Stalled, Superseded) as exc:
             self._misses += 1
             # The decoder gives up after as many failed reads as failover needs.
-            if isinstance(exc, Superseded) or self._misses >= STALLS_BEFORE_FAILOVER:
+            if (isinstance(exc, Superseded) or self._misses >= STALLS_BEFORE_FAILOVER
+                    or self._silence >= SILENCE_BEFORE_LOSS):
                 self._report_lost()
             raise
 
     def _report_lost(self):
-        notify, self.on_lost = self.on_lost, None
-        if notify is None:
+        if self.on_lost is None:
             return
         with self._origin_lock:
             origin = self._origin
         name = self.holder_name(origin) if self.holder_name is not None else ""
-        notify(f"{name or 'The other computer'} stopped answering, so playback ended. "
-               "Check that it is on and connected, then try again.")
+        self._source_lost(f"{name or 'The other computer'} stopped answering, so playback ended. "
+                          "Check that it is on and connected, then try again.")
 
-    def _get(self, url, generation, offset, length, timeout):
-        """One framed block from `url`; Stalled when busy, Superseded when it changed."""
+    def _get(self, url, generation, offset, length, timeout, *, spare=None):
+        """One framed block from `url`; Stalled when busy, Superseded when it changed.
+
+        `timeout` bounds the whole body, READ_TIMEOUT one wait with no byte at all.
+        `spare` says whether another copy is listed: then half the time is kept for it.
+        """
         end = offset + length - 1
+        started = time.monotonic()
         try:
             conn, reply = self._files._open(
                 url, self._key, f"bytes={offset}-{end}", False,
@@ -150,7 +173,7 @@ class MeshPlaybackSource:
                     raise Stalled("Mesh peer temporarily busy")
                 if not _valid_resume(reply, offset, end, str(self.total), None, generation):
                     raise Superseded("Mesh source generation or range changed")
-                data = reply.read(length)
+                data = read_body(reply, length, started, timeout, spare)
                 if len(data) != length:
                     raise Stalled("Incomplete mesh block")
                 return data
@@ -168,8 +191,10 @@ class MeshPlaybackSource:
         self._check_origin(deadline)
         with self._origin_lock:
             url, generation = self._url, self._generation
+        started = time.monotonic()
+        remaining = self._remaining(deadline)
         try:
-            data = self._get(url, generation, offset, length, self._remaining(deadline))
+            data = self._get(url, generation, offset, length, remaining, spare=self._has_spare)
         except Superseded:
             if not self._fail_over(deadline, lost=url):
                 self._remaining(deadline)
@@ -180,23 +205,34 @@ class MeshPlaybackSource:
             data = self._get(url, generation, offset, length, self._remaining(deadline))
         except Stalled:
             self._stalls += 1
-            if self._stalls < STALLS_BEFORE_FAILOVER:
+            self._silence += time.monotonic() - started
+            if (self._stalls < STALLS_BEFORE_FAILOVER
+                    and self._silence < SILENCE_BEFORE_FAILOVER):
                 raise
             self._stalls = 0
             if not self._fail_over(deadline, lost=url):
                 raise
+            self._silence = 0.0
             # A verified replacement is ready: finish this read rather than
             # forcing the decoder to reconnect. Keep the original read budget.
             with self._origin_lock:
                 url, generation = self._url, self._generation
             data = self._get(url, generation, offset, length, self._remaining(deadline))
-        self._stalls = self._misses = 0
         # A peer can disappear during GET. Include this completed block in the
         # witness before any transition, so the replacement must match it too.
         self._remember(offset, data)
+        # A holder that was silent may answer before the mesh lists it again.
         self._check_origin(deadline)
         self._remaining(deadline)
+        self._stalls = self._misses = self._silence = 0
+        self._source_answered()
         return data
+
+    def _has_spare(self):
+        with self._origin_lock:
+            current = self._origin
+        return any(origin != current and self._files.peer_url(origin)
+                   for origin in self._files.peers_with(self._key)[:MAX_ORIGINS])
 
     def _remember(self, offset, data):
         digest = hashlib.sha256(data).digest()
@@ -214,8 +250,8 @@ class MeshPlaybackSource:
             url = self._files.peer_url(origin)
             if not url or url == lost or self._closed:
                 continue
-            found = _probe(self._files, self._key, origin,
-                           timeout=min(PROBE_TIMEOUT, self._remaining(deadline)))
+            found = probe_object(self._files, self._key, origin,
+                                 timeout=min(PROBE_TIMEOUT, self._remaining(deadline)))
             if found is None or found[1] != self.total:
                 continue
             candidate_url, _, generation = found
@@ -246,34 +282,12 @@ class MeshPlaybackSource:
         return False
 
 
-def _probe(files, key, origin, *, timeout=PROBE_TIMEOUT):
-    """(url, total, generation) when a one-byte Range HEAD proves immutable framing."""
-    url = files.peer_url(origin)
-    if not url:
-        return None
-    try:
-        conn, reply = files._open(url, key, "bytes=0-0", True, timeout=timeout)
-        try:
-            match = _CONTENT_RANGE.fullmatch(reply.getheader("Content-Range") or "")
-            total = parse_wire_uint(match.group(3)) if match else None
-            generation = reply.getheader("X-SmoothCast-Generation")
-            if (total and isinstance(generation, str) and GENERATION.fullmatch(generation)
-                    and _valid_resume(reply, 0, 0, str(total), None, generation)
-                    and files.peer_url(origin) == url):
-                return url, total, generation
-        finally:
-            conn.close()
-    except (OSError, HTTPException, ValueError):
-        pass
-    return None
-
-
 def open_source(files, key):
     """Choose a peer only after a one-byte Range HEAD proves immutable framing."""
     if not isinstance(key, str) or KEY.fullmatch(key) is None:
         return None
     for origin in files.peers_with(key)[:MAX_ORIGINS]:
-        found = _probe(files, key, origin)
+        found = probe_object(files, key, origin)
         if found is not None:
             url, total, generation = found
             return MeshPlaybackSource(files, key, origin, url, total, generation)

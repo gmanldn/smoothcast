@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import portal_host_maintenance as hm
 
 
 class _Handler:
+    headers = {"Content-Type": "application/json"}
+
     def __init__(self, host=True):
         self.server = SimpleNamespace(session_key_is_host=lambda key: host,
                                       _session_key=lambda token: "k")
@@ -282,6 +285,8 @@ def test_a_loaded_playlist_drops_entries_outside_the_browsable_folders(tmp_path,
     elsewhere.mkdir()
     monkeypatch.setattr(hf.paths, "home", lambda: home)
     monkeypatch.setattr(hf, "_MOUNT_ROOTS", ())
+    if os.name == "nt":   # every existing drive is browsable there, so nothing would be outside
+        monkeypatch.setattr(hf, "roots", lambda: [hf.Path(os.path.realpath(home))])
     inside, outside = home / "inside.mp4", elsewhere / "outside.mp4"
     inside.write_bytes(b"x")
     outside.write_bytes(b"x")
@@ -592,6 +597,8 @@ def _finish_setup(monkeypatch, on_ready):
 
 
 def test_link_setup_reports_actual_room_readiness(monkeypatch):
+    import link_ubuntu_limit
+    monkeypatch.setattr(link_ubuntu_limit, "namespace_block", lambda: "")  # hosted CI is Ubuntu
     for state, needle in (("ready", "can now download"), ("owner_off", "off in Settings"),
                           ("restart_needed", "Restart SmoothCast"), ("search_only", "search only")):
         status = _finish_setup(monkeypatch, lambda s=state: s)
@@ -603,3 +610,42 @@ def test_link_setup_reports_actual_room_readiness(monkeypatch):
         raise RuntimeError("/secret/path")
     failed = _finish_setup(monkeypatch, boom)
     assert failed["state"] == "failed" and "secret" not in failed["message"]
+
+
+def test_settings_name_missing_download_tools_before_any_setup_is_tried(monkeypatch):
+    """An updated install said nothing here until the setup button was pressed (#9905)."""
+    import link_diagnostics
+    import link_provision
+    import link_ubuntu_limit
+    monkeypatch.setattr(link_ubuntu_limit, "namespace_block", lambda: "")
+    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
+    monkeypatch.setattr(link_diagnostics, "download_tools_notice", lambda: "Magnet downloads need aria2.")
+    monkeypatch.setattr(hm, "_link", {"state": "idle", "message": ""})
+    status = hm.link_setup_status()
+    assert status["message"] == "Magnet downloads need aria2."
+    assert status["state"] == "idle" and status["supported"] and status["peer_supported"]
+    monkeypatch.setattr(link_diagnostics, "download_tools_notice", lambda: "")
+    assert hm.link_setup_status()["message"] == ""
+
+
+def test_ubuntu_that_refuses_downloads_is_not_offered_the_bittorrent_setup(monkeypatch):
+    """The button, its refusal and the search result name one limit and no retry (#9905)."""
+    import link_setup
+    import link_ubuntu_limit
+    provision = link_setup.link_provision
+
+    monkeypatch.setattr(link_ubuntu_limit, "namespace_block", lambda: "downloads")
+    monkeypatch.setattr(provision.sys, "platform", "linux")
+    which = provision.shutil.which  # bubblewrap is here, so the limit is the only thing in the way
+    monkeypatch.setattr(provision.shutil, "which",
+                        lambda name, *a, **k: "/usr/bin/bwrap" if name == "bwrap" else which(name, *a, **k))
+    monkeypatch.setattr(link_setup, "start_setup", lambda *a, **k: (_ for _ in ()).throw(AssertionError("started")))
+    hm._link.update(state="idle", message="")
+    limit = link_ubuntu_limit.namespace_block_text("downloads")
+    status = hm.link_setup_status()
+    assert status["peer_supported"] is False and status["message"].startswith("Ubuntu's AppArmor setting")
+    assert hm.start_link_setup(peer=True)["error"] == f"BitTorrent setup unavailable: {limit}."
+    for state in ("search_only", "ready"):
+        status = _finish_setup(monkeypatch, lambda state=state: state)
+        assert status["message"].endswith(limit + ".") and "retry" not in status["message"]
+    assert "peerButton.disabled=linkButton.disabled||d.link_setup.peer_supported===false" in Path(hm.__file__).read_text(encoding="utf-8")

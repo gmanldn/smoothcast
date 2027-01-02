@@ -8,15 +8,16 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
+# 1777: a NAS often runs the container as its own user (`user: "99:100"`), and new volumes copy this mode.
 RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin smoothcast \
     && mkdir -p /config /cache /media \
-    && chown smoothcast:smoothcast /config /cache
+    && chmod 1777 /config /cache
 
 COPY . /src
 RUN pip install --no-cache-dir /src && rm -rf /src
 COPY packaging/container/entrypoint.py /usr/local/bin/smoothcast-container
 
-ENV HOME=/home/smoothcast \
+ENV HOME=/cache \
     XDG_CONFIG_HOME=/config \
     XDG_DATA_HOME=/config/data \
     XDG_STATE_HOME=/config/state \
@@ -24,9 +25,11 @@ ENV HOME=/home/smoothcast \
     SMOOTHCAST_PORTAL_PORT=8666 \
     PYTHONUNBUFFERED=1
 
-# /config keeps settings, the library index and room state. /media is your films and music (read-only is enough).
-VOLUME ["/config", "/media"]
-EXPOSE 8666
+# /config keeps settings and room state. /cache keeps the library index and working files: losing it only
+# costs a new scan. Mount your films and music at /media, read-only.
+VOLUME ["/config", "/cache"]
+# 8096 answers only with SMOOTHCAST_TV_APPS=1 (Jellyfin apps on TVs); it is off as in the app.
+EXPOSE 8666 8096
 USER smoothcast
 HEALTHCHECK --interval=30s --timeout=6s --start-period=40s --retries=3 \
     CMD ["python", "/usr/local/bin/smoothcast-container", "--healthcheck"]

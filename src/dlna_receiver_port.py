@@ -18,13 +18,16 @@ from __future__ import annotations
 import math
 import pathlib
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
 import config_defaults
 import dlna
+from dlna_subtitles import DlnaSubtitlesMixin
 import error_log
+import media_probe_slots
 import streamer
 import task_runtime
 
@@ -73,7 +76,7 @@ class _Playback:
         return False, False
 
 
-class DlnaReceiverPort:
+class DlnaReceiverPort(DlnaSubtitlesMixin):
     def __init__(self, renderer: dlna.Renderer, *, cfg: dict | None = None,
                  session_factory: Callable[[], Any] = dlna.Session,
                  probe: Callable[[pathlib.Path], Any] | None = None,
@@ -81,7 +84,7 @@ class DlnaReceiverPort:
         self.renderer = renderer
         self.host = renderer.host
         self.name = renderer.key
-        self.last_error = ""
+        self.last_error = self.load_refusal = ""
         self._cfg = dict(config_defaults.DEFAULTS if cfg is None else cfg)
         self._session_factory = session_factory
         self._probe = probe or (lambda path: streamer.ffprobe(path))
@@ -95,6 +98,7 @@ class DlnaReceiverPort:
         self._loaded = threading.Event()  # clear while an accepted play is still loading
         self._loaded.set()
         self._poller: DlnaStatusPoller | None = None
+        self._set_up_subtitles()
 
     # -- ReceiverPort -------------------------------------------------------
     def begin_load(self) -> None:
@@ -107,9 +111,11 @@ class DlnaReceiverPort:
             self._loaded.set()
 
     def _load(self, media: str, start: float) -> bool:
-        self.last_error = ""
+        self.last_error = self.load_refusal = ""
+        self.forget_preparation()
         on_end = self.on_media_end
         with self._lock:
+            self._seen = None
             self._playback = None  # replaced: nothing it reads now is an end
         path = pathlib.Path(media)
         session = None
@@ -120,19 +126,23 @@ class DlnaReceiverPort:
                 self._refuse(NO_FORMAT, "cast.no_supported_format")
                 return False
             info = self._probe(path)
+            subtitles = self.engine_subtitles(media, info)
             session = self._session_factory()
             session.start(
                 info, renderer=self.renderer, local_ip=self._local_ip(self.renderer.host),
                 offset=start, title=path.stem, audio_profile=self._cfg["audio"],
-                media_type=media_type)
+                media_type=media_type, **subtitles)
         except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             code = getattr(exc, "code", None) or "dlna.load_failed"
-            self._refuse(REFUSED, code)
+            self.load_refusal = media_probe_slots.refusal_words(exc)  # the renderer was never asked
+            self._refuse(self.load_refusal or REFUSED, code)
             error_log.log("Headless DLNA load failed", exc_info=True, code=code)
             return False
         with self._lock:
             previous, self._session = self._session, session
             self._playback = _Playback(media, on_end)
+            self._began = (start, time.monotonic())
+        self.measure_speed(media)
         if previous is not None:
             self._stop_session(previous, send_stop=False)
         return True
@@ -217,6 +227,7 @@ class DlnaReceiverPort:
             return None
 
     def stop(self) -> bool:
+        self.forget_preparation()
         self._loaded.wait(60)
         with self._lock:
             session, self._session = self._session, None
@@ -252,6 +263,8 @@ class DlnaReceiverPort:
             self._audio = {
                 "volume": int(round(level * 100)) if isinstance(level, (int, float)) else self._audio["volume"],
                 "muted": muted if muted is not None else self._audio["muted"]}
+        if info is not None and info.get("current_time"):
+            self._seen = float(info["current_time"])
         return info
 
     # -- another controller's playback (#3920) -------------------------------------
@@ -300,6 +313,7 @@ class DlnaReceiverPort:
                 self._poller.start()
 
     def close(self) -> None:
+        self.close_subtitles()
         with self._lock:
             poller, self._poller = self._poller, None
         if poller is not None:
@@ -348,6 +362,8 @@ class DlnaStatusPoller:
         if not withhold:
             self._observe(self._port.name, info)
         self._publish()
+        if ended:
+            self._port.forget_preparation()
         if ended and playback is not None and playback.on_end is not None:
             playback.on_end(playback.media)  # no lock held: the owner may LOAD inline
         return True

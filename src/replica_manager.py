@@ -34,7 +34,9 @@ class ReplicaManager:
         self.busy, self.sleep, self.bandwidth = busy, sleep, bandwidth
         self._advertised: dict[str, dict] = {}
         self._syncing: set[str] = set()
-        self._unreachable: set[str] = set()     # last sync failed on the link, not on bad data
+        # Last sync failed on the link, not on bad data. The store keeps a wait but not its
+        # reason, so after a restart one good answer ends any wait.
+        self._unreachable = {origin["origin_id"] for origin in store.origins()}
         self._snapshots = 0
         self._lock = threading.RLock()
         self._scope: task_runtime.Scope | None = None
@@ -112,7 +114,9 @@ class ReplicaManager:
                 self._syncing.discard(origin_id)
 
     def _failed(self, origin_id: str, status: int) -> None:
-        if status == 429:                        # busy, not broken
+        # Busy, or its room is up before its library is (404): not broken, so the next good
+        # answer ends the wait instead of a minute's backoff (#10493).
+        if status in (404, 429, 503):
             self._unreachable.add(origin_id)
         self.store.record_failure(origin_id, self.clock())
 

@@ -78,9 +78,24 @@ def test_room_http_recognises_without_creating_a_job(tmp_path):
         conn.endheaders()
         assert conn.getresponse().status == 413
         conn.close()
+        jobs._start_worker = lambda _job: None
+        status, _reply, _ = rig.request("POST", "/api/link-jobs",
+                                        {"url": "magnet:?xt=urn:btih:" + digest,
+                                         "request_id": "torrent-file"}, **auth)
+        assert status == 202
+        queued = next(iter(jobs._jobs.values()))
+        assert queued.source.identity == digest and queued.stage == "pending"
         provider.capabilities = lambda: {"youtube": True, "magnet": False}
         status, _reply, _ = rig.request("POST", "/api/link-jobs/inspect", body, **auth)
-        assert status == 503
+        assert status == 200  # recognising the local file does not need an active worker
+        rig.server.link_jobs = None
+        status, reply, _ = rig.request("POST", "/api/link-jobs/inspect", body, **auth)
+        assert status == 200 and digest.encode() in reply
+        rig.server.link_jobs = jobs
+        status, _reply, _ = rig.request("POST", "/api/link-jobs",
+                                        {"url": "magnet:?xt=urn:btih:" + large_digest,
+                                         "request_id": "worker-off"}, **auth)
+        assert status == 503 and len(jobs._jobs) == 1
     finally:
         finish(jobs, provider)
         jobs.close()
@@ -103,20 +118,27 @@ def test_mutated_torrent_files_only_raise_linkerror():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_only_dropped_links_and_pasted_magnets_outside_fields_are_staged():
+    """Since #10581 (owner decision) they are also sent, in one step; any other field keeps its own paste."""
     html = portal._HTML
-    script = html[html.index("function magnetFromText("):html.index("async function checkUnjoinedBuild(")]
+    script = js_slice.functions(html, "classifyLink") + html[html.index("function magnetFromText("):html.index("async function checkUnjoinedBuild(")]
     harness = """
 const assert=require("node:assert/strict");
-const elements={linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSubmit:{disabled:true}};
+globalThis.Event??=class{constructor(type){this.type=type}};
+let submitted=0,live=0;const feedback={};
+const elements={linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSubmit:{disabled:true,focus(){}},
+  linkForm:{requestSubmit(button){assert.equal(button,elements.linkSubmit);submitted++}},
+  linkAvailability:{textContent:"Worker setup required."},
+  dashboard:{getAttribute:()=>"queuePanel"},
+  liveLinkInput:{value:"",dispatchEvent(){}},liveLinkForm:{requestSubmit(){live++}},findInput:{value:"open film"}};
 const $=id=>elements[id];
-let csrf="s",stalePage=false;const on={};
-const showError=()=>{},openLinkAcquisition=()=>{};
+let csrf="s",stalePage=false,linkPosting=false;const on={};
+const showError=(id,text)=>{feedback[id]=text},linkRefusal=()=>"",updateLinkControls=()=>{};
 const location={hash:"#linkAcquisition"},addEventListener=()=>{};
-const post=()=>assert.fail("no torrent file here"),fileUnits=()=>"",endQuickCastFlow=()=>{};
+const post=()=>assert.fail("no torrent file here"),sendLink=()=>assert.fail("no torrent file here"),fileUnits=()=>"",endQuickCastFlow=()=>{};
 const document={addEventListener:(n,f)=>{on[n]=f}},window={addEventListener:(n,f)=>{on[n]=f}};
 """
     checks = """
-const magnet="magnet:?xt=urn:btih:"+"a".repeat(40);
+delete on.hashchange;const magnet="magnet:?xt=urn:btih:"+"a".repeat(40);
 const run=(name,data,target)=>{
   let stopped=false;
   const transfer={types:Object.keys(data),getData:t=>data[t]||""};
@@ -134,6 +156,44 @@ assert.deepEqual(run("paste",{"text/plain":magnet},body),[magnet,true]);
 assert.deepEqual(run("paste",{"text/plain":magnet},field),["",false]);
 const box=$("linkInput");box.closest=()=>box;
 assert.deepEqual(run("paste",{"text/plain":magnet+"&tr="+"x".repeat(1600)},box),[magnet,true]);
+assert.equal(submitted,0);
+assert(feedback.linkFeedback.includes("Worker setup required."));
+$("linkSubmit").disabled=false;
+assert.deepEqual(run("paste",{"text/plain":magnet},box),[magnet,true]);
+assert.equal(submitted,1);
+assert.deepEqual(run("paste",{"text/plain":magnet+"&tr="+"x".repeat(1600)},box),[magnet,true]);
+assert.equal(submitted,2);
+assert.deepEqual(run("paste",{"text/plain":magnet},body),[magnet,true]);
+assert.equal(submitted,3); // owner, 1 January 2027: one step everywhere
+assert.deepEqual(run("drop",{"text/uri-list":magnet},body),[magnet,true]);
+assert.equal(submitted,4);
+const video="https://youtu.be/dQw4w9WgXcQ",find=$("findInput"),liveBox=$("liveLinkInput");
+find.closest=()=>find;liveBox.closest=()=>liveBox;
+assert.deepEqual(run("paste",{"text/plain":" "+video+"\\n"},body),[video,true]);
+assert.deepEqual(run("paste",{"text/plain":video},find),[video,true]);
+assert.equal(submitted,6);assert.equal(find.value,"open film"); // the search is left alone
+assert.deepEqual(run("paste",{"text/plain":magnet+"&tr="+"x".repeat(1600)},liveBox),["",true]);
+assert.equal(liveBox.value,magnet);assert.equal(live,1);assert.equal(submitted,6);
+// Ordinary text, a link inside a sentence, and any other field are ordinary pastes.
+for(const text of ["Open film 2021","see "+magnet,"see "+video,"https://example.org/"])
+  assert.deepEqual(run("paste",{"text/plain":text},body),["",false]);
+assert.deepEqual(run("paste",{"text/plain":video},field),["",false]);
+linkPosting=true; // the link being sent must not be replaced: its reply clears the box
+assert.deepEqual(run("paste",{"text/plain":magnet},body),["",true]);
+assert.match(feedback.linkFeedback,/Still sending the last link/);
+linkPosting=false;$("linkSubmit").disabled=true; // downloads switched off: kept, with the reason
+assert.deepEqual(run("paste",{"text/plain":video},body),[video,true]);
+assert.match(feedback.linkFeedback,/Link kept here. Worker setup required/);
+assert.equal(submitted,6);$("linkSubmit").disabled=false;submitted=2;
+csrf="";
+assert.deepEqual(run("paste",{"text/plain":magnet},box),["",false]);
+assert.equal(submitted,2);
+csrf="s";stalePage=true;
+assert.deepEqual(run("paste",{"text/plain":magnet},box),["",false]);
+assert.equal(submitted,2);
+stalePage=false;box.disabled=true;
+assert.deepEqual(run("paste",{"text/plain":magnet},box),["",false]);
+assert.equal(submitted,2);
 """
     result = subprocess.run(["node", "-e", harness + script + checks], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
@@ -142,17 +202,26 @@ assert.deepEqual(run("paste",{"text/plain":magnet+"&tr="+"x".repeat(1600)},box),
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_picker_torrents_are_staged_and_media_stays_selected():
     html = portal._HTML
-    script = js_slice.functions(html, "magnetFromText", "revealLinkBox", "stageMagnet", "stageTorrentFiles", "takeTorrentFiles")
+    script = js_slice.functions(html, "magnetFromText", "revealLinkBox", "stageMagnet", "sendLink",
+                                "stageTorrentFiles", "takeTorrentFiles")
     harness = """
 const assert=require("node:assert/strict");
 const picker={files:[],value:"x"};
 const elements={videoFile:picker,linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSubmit:{disabled:false,focus(){}}};
 const $=id=>elements[id];
-let csrf="s",quickCastIntent=true,ended=0;const posts=[],shown={};
+let csrf="s",quickCastIntent=true,ended=0,failSubmission=false;const posts=[],shown={};
 const endQuickCastFlow=()=>{ended++};
 const showError=(id,text)=>{shown[id]=text},openLinkAcquisition=()=>{},fileUnits=n=>n+" B";
+let stalePage=false,linkPosting=false,linkAttempt=null,linkCapabilities={magnet:true};
+const updateLinkControls=()=>{},refresh=()=>{};
 const location={hash:"#linkAcquisition"},addEventListener=()=>{};
-const post=async(path,body)=>{posts.push([path,body]);return {url:"magnet:?xt=urn:btih:"+"a".repeat(40),name:"film.mkv",size:8}};
+const post=async(path,body)=>{
+  posts.push([path,body]);
+  if(path==="/api/link-jobs"&&failSubmission)throw Error("The download worker is not ready.");
+  return path==="/api/link-jobs/inspect"
+    ?{url:"magnet:?xt=urn:btih:"+"a".repeat(40),name:"film.mkv",size:8}
+    :{message:"Download accepted; follow Queue."};
+};
 globalThis.DataTransfer=class{constructor(){this.files=[];this.items={add:f=>this.files.push(f)}}};
 """
     checks = """
@@ -165,11 +234,21 @@ picker.files=[file("a.mp4")];assert.equal(takeTorrentFiles(),false);assert.equal
 assert.equal(quickCastIntent,true);
 picker.files=[file("a.mp4"),file("b.TORRENT")];assert.equal(takeTorrentFiles(),false);
 assert.deepEqual(picker.files.map(f=>f.name),["a.mp4"]);assert.equal(quickCastIntent,false);assert.equal(ended,1);
-setTimeout(()=>{
-  assert.deepEqual(posts,[["/api/link-jobs/inspect",{torrent:"AQID"}]]);
-  assert.equal($("linkInput").value,"magnet:?xt=urn:btih:"+"a".repeat(40));
-  assert(shown.uploadStatus.includes("film.mkv"));
+setTimeout(async()=>{
+  const magnet="magnet:?xt=urn:btih:"+"a".repeat(40);
+  assert.deepEqual(posts.map(([path])=>path),["/api/link-jobs/inspect","/api/link-jobs"]);
+  assert.equal(posts[1][1].url,magnet);
+  assert.equal($("linkInput").value,"");
+  assert(shown.uploadStatus.includes("film.mkv")&&shown.uploadStatus.includes("Download accepted"));
   picker.files=[file("b.torrent")];assert.equal(takeTorrentFiles(),true);assert.equal(picker.value,"");
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(posts.map(([path])=>path),["/api/link-jobs/inspect","/api/link-jobs","/api/link-jobs/inspect","/api/link-jobs"]);
+  failSubmission=true;
+  picker.files=[file("c.torrent")];assert.equal(takeTorrentFiles(),true);assert.equal(picker.value,"");
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal($("linkInput").value,magnet);
+  assert(shown.linkFeedback.includes("worker is not ready"));
+  assert.deepEqual(posts.slice(-2).map(([path])=>path),["/api/link-jobs/inspect","/api/link-jobs"]);
 },20);
 """
     result = subprocess.run(["node", "-e", harness + script + checks], capture_output=True, text=True, timeout=30)

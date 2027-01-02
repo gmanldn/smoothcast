@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Opt-in Linux peer worker: rootless network namespace, deny-by-default nftables.
 
-No host firewall changes, host port mappings or privileged helper. The trusted
+No host firewall changes or host port mappings. Only Ubuntu's packages start it
+through a privileged helper (packaging/ubuntu/link_namespace.c). The trusted
 namespace bootstrap is the only code with network-admin capability. The worker
 starts only after the kernel installs the filter, in a nested user namespace
 with no capabilities or ability to create further user namespaces.
@@ -17,9 +18,11 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 
-from link_sandbox_bwrap import _venv_tool_mounts
+import link_sandbox_bwrap
+from link_sandbox_bwrap import (ALTERNATIVES, ETC, SYSTEM_FOLDERS, StartUnknown, _venv_tool_mounts,
+                                foreign_call, in_one_user_namespace, keep_apart, own_programs,
+                                staging_folder, system_mounts)
 
 # Conservative IPv4-only public unicast policy. IPv6 is entirely disabled here.
 # Include transition, documentation, benchmarking, multicast and reserved ranges.
@@ -33,9 +36,10 @@ REQUIRED = ("bwrap", "unshare", "slirp4netns", "nft", "ip")
 # Debian keeps nft here, outside an ordinary user's PATH; same folders as src/link_provision.py.
 ADMIN_DIRS = ("/usr/sbin", "/sbin")
 START_SECONDS = 10
+BOOTSTRAP_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}  # under Ubuntu's helper; the worker has its own
 DNS = "10.0.2.3"
-RUNTIME = ("/usr", "/bin", "/lib", "/lib64", "/sbin")
-ETC = ("/etc/ld.so.cache", "/etc/ssl/certs", "/etc/nsswitch.conf", "/etc/localtime")
+RUNTIME = SYSTEM_FOLDERS
+OWN_ARIA2C = "/opt/aria2c"  # where the worker sees our own copy; the real folder stays hidden
 BOOTSTRAP = r"""
 import ctypes, os, resource, signal, subprocess, sys
 parent, ready, gate, nft, rules, *command = sys.argv[1:]
@@ -99,7 +103,18 @@ def firewall(networks, *, peers):
 """
 
 
-def worker_command(bwrap, argv, staging, resolver):
+def library_links():
+    return link_sandbox_bwrap.library_links(ALTERNATIVES, RUNTIME)
+
+
+def worker_command(bwrap, argv, staging, resolver, own=None):
+    """``resolver`` is a descriptor holding resolv.conf: Cancel kills this launcher, so no file may need removing.
+
+    ``own`` holds the checked content of our own aria2c. bubblewrap copies it into the sandbox as a
+    read-only file, so the worker sees neither its folder nor the file itself.
+    """
+    if own is not None:
+        argv = [OWN_ARIA2C, *argv[1:]]
     exe = Path(argv[0])
     if not exe.is_absolute():
         raise ValueError("absolute executable required")
@@ -119,11 +134,11 @@ def worker_command(bwrap, argv, staging, resolver):
                "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8",
                "--dev", "/dev", "--proc", "/proc", "--size", "67108864", "--tmpfs", "/tmp",
                "--size", "16777216", "--tmpfs", "/run", "--dir", "/etc"]
-    for path in (*RUNTIME, *ETC):
-        if Path(path).exists():
-            command += ["--ro-bind", path, path]
-    command += ["--ro-bind", str(resolver), "/etc/resolv.conf"]
-    if not any(exe.is_relative_to(root) for root in RUNTIME):
+    command += system_mounts((*RUNTIME, *ETC))
+    command += ["--ro-bind-data", str(resolver), "/etc/resolv.conf", *library_links()]
+    if own is not None:
+        command += ["--perms", "0555", "--ro-bind-data", str(own), OWN_ARIA2C]
+    elif not any(exe.is_relative_to(root) for root in RUNTIME):
         # Only the installed yt-dlp entry point and its reviewed venv dependency
         # roots may be mounted; never arbitrary user-selected executable folders.
         mounts = _venv_tool_mounts(exe, home)
@@ -150,8 +165,21 @@ def _stop(process):
     process.wait(timeout=5)
 
 
-def run(argv, tools, staging, resolver, networks):
-    command = worker_command(tools["bwrap"], argv, staging, resolver)
+def sealed(content):
+    """A descriptor with exactly this content, which nobody can change any more."""
+    import fcntl  # not on Windows, where the tests read this file
+
+    fd = os.memfd_create("aria2c", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    with os.fdopen(os.dup(fd), "wb") as handle:
+        handle.write(content)
+    os.lseek(fd, 0, os.SEEK_SET)
+    fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
+                fcntl.F_SEAL_SEAL | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_WRITE)
+    return fd
+
+
+def run(argv, tools, staging, resolver, networks, own=None):
+    command = worker_command(tools["bwrap"], argv, staging, resolver, own)
     # The generic qualification probe must exercise the same broad peer rules
     # as aria2c. Other engines retain public web ports only.
     exe = Path(argv[0])
@@ -177,9 +205,10 @@ def run(argv, tools, staging, resolver, networks):
     try:
         child = subprocess.Popen(
             [tools["unshare"], "--user", "--map-root-user", "--net", "--",
-             str(Path(sys.executable).resolve()), "-c", BOOTSTRAP,
+             str(Path(sys.executable).resolve()), "-I", "-S", "-c", BOOTSTRAP,  # standard library only
              str(os.getpid()), str(ready_w), str(gate_r), tools["nft"], rules, *command],
-            pass_fds=(ready_w, gate_r), start_new_session=True, stdin=subprocess.DEVNULL)
+            pass_fds=(ready_w, gate_r, resolver, *(() if own is None else (own,))), start_new_session=True, stdin=subprocess.DEVNULL,
+            env=BOOTSTRAP_ENV if in_one_user_namespace() else None)
         close(ready_w)
         close(gate_r)
         _ready(ready_r)
@@ -196,8 +225,13 @@ def run(argv, tools, staging, resolver, networks):
         close(net_r)
         os.write(gate_w, b"1")
         close(gate_w)
+        # An app that is killed cannot stop its download. The reader of our output goes with it, so look at that.
+        reader = select.poll()
+        reader.register(1, 0)
         # A vanished network helper is a failure, not a successful worker run.
         while child.poll() is None:
+            if reader.poll(0):
+                raise RuntimeError("the app that started this worker is gone")
             if network.poll() is not None:
                 raise RuntimeError("peer network helper exited")
             try:
@@ -217,11 +251,36 @@ def run(argv, tools, staging, resolver, networks):
 
 
 def main(argv):
-    if not argv or not sys.platform.startswith("linux") or os.geteuid() == 0:
+    try:
+        return launch(argv)
+    except StartUnknown:
+        print("Peer isolation refused: cannot tell how it was started", file=sys.stderr)
+        return 2
+
+
+def launch(argv):
+    if (not argv or not sys.platform.startswith("linux")
+            or (os.geteuid() == 0 and not in_one_user_namespace())):
         print("Peer isolation needs Linux and an unprivileged owner account.", file=sys.stderr)
         return 2
+    own = {}
+    if os.geteuid() != 0:  # never under the helper
+        try:
+            own, argv = own_programs(argv)
+        except (OSError, ValueError):
+            print("Peer isolation refused: a program of its own is missing or changed", file=sys.stderr)
+            return 2
+    try:
+        staging, argv = staging_folder(argv, Path.home().resolve())
+        keep_apart(own, staging)
+    except (OSError, ValueError, RuntimeError):
+        print("Peer isolation refused: start it in a private folder of your own", file=sys.stderr)
+        return 2
+    if foreign_call(argv):
+        print("Peer isolation refused: not a call SmoothCast makes", file=sys.stderr)
+        return 2
     search = os.pathsep.join((os.environ.get("PATH") or os.defpath, *ADMIN_DIRS))
-    tools = {name: shutil.which(name, path=search) for name in REQUIRED}
+    tools = {name: own[name][0] if name in own else shutil.which(name, path=search) for name in REQUIRED}
     if not all(tools.values()):
         print("Peer isolation missing: " + ", ".join(k for k, v in tools.items() if not v),
               file=sys.stderr)
@@ -230,11 +289,11 @@ def main(argv):
         rows = json.loads(subprocess.check_output(
             [tools["ip"], "-j", "address", "show"], timeout=5))
         networks = host_networks(rows)
-        with tempfile.TemporaryDirectory(prefix="smoothcast-peer-") as tmp:
-            resolver = Path(tmp) / "resolv.conf"
-            resolver.write_text("nameserver " + DNS + "\noptions timeout:2 attempts:2\n",
-                                encoding="ascii")
-            return run(argv, tools, Path.cwd().resolve(), resolver, networks)
+        resolver, filled = os.pipe()
+        os.write(filled, ("nameserver " + DNS + "\noptions timeout:2 attempts:2\n").encode("ascii"))
+        os.close(filled)
+        aria2c = sealed(own["aria2c"][1]) if "aria2c" in own and argv[0] == own["aria2c"][0] else None
+        return run(argv, tools, staging, resolver, networks, aria2c)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
         print("Peer isolation refused: " + type(exc).__name__, file=sys.stderr)
         return 2

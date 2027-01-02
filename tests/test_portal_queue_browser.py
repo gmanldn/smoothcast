@@ -568,7 +568,7 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
                 # Chromium needs a subsequent move over the final target to
                 # deliver dragover consistently.
                 page.mouse.move(tx + 1, ty)
-                page.wait_for_function("!!document.querySelector('#queue .drag-target')")
+                page.wait_for_function("() => !!document.querySelector('#queue .drag-target')")
             finally:
                 page.mouse.up()
             page.wait_for_function("() => document.querySelector('#queue').dataset.dragging !== 'true'")
@@ -576,6 +576,8 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
                 "(expected) => JSON.stringify([...document.querySelectorAll('#queue [data-queue-id] strong')].map(x=>x.textContent)) === JSON.stringify(expected)",
                 arg=[before[i] for i in (1, 2, 0, 3)])
             assert rig.host_obj.queue == [paths[i] for i in (1, 2, 0, 3)]
+            # The row moves before the room answers; its reply is announced, and only then is a file dropped.
+            page.locator("#queueFeedback").filter(has_text="moved to position 3 of 4").wait_for(timeout=8000)
             page.evaluate("""() => {
                 const data = new DataTransfer();
                 data.items.add(new File(["test"], "example.mp4", {type:"video/mp4"}));
@@ -660,9 +662,9 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                     assert page.locator('nav a[aria-current="page"]').count() == 1
                     assert page.locator(f'nav a[href="#{blade}"]').get_attribute("aria-current") == "page"
                 page.go_back()
-                page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade==='peoplePanel'")
+                page.wait_for_function("() => document.getElementById('dashboard').dataset.roomBlade==='peoplePanel'")
                 page.go_forward()
-                page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade==='advancedPanel'")
+                page.wait_for_function("() => document.getElementById('dashboard').dataset.roomBlade==='advancedPanel'")
                 page.evaluate("location.hash='#nonexistent-pane'")
                 page.wait_for_function("() => !document.getElementById('dashboard').dataset.roomBlade")
                 assert page.locator("#homePanel").is_visible()
@@ -1083,7 +1085,7 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                     page.mouse.move(0, 0)
                     page.evaluate(SETTLED)
                     layout = rows.evaluate_all("""els => {
-                      const toolbar = getComputedStyle(document.querySelector('#openUploadEntry'));
+                      const toolbar = getComputedStyle(document.querySelector('#linkSubmit'));  // the bright one (#10652)
                       const props = ['backgroundImage','borderTopColor','borderTopWidth',
                                      'borderTopLeftRadius','fontWeight','boxShadow'];
                       const canvas = document.createElement('canvas');
@@ -1235,56 +1237,25 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                 page.locator("#loginForm button").click()
                 page.locator('nav a[href="#queuePanel"]').first.click()
                 opener = page.locator("#openUploadEntry")
-                dialog = page.locator("#queueAddDialog")
                 clear = page.locator("#clearUploadSelection")
                 expect(page.locator('#queue [data-queue-id="accepted"]')).to_be_visible()
                 expect(clear).to_be_hidden()
-                opener.click()
-                expect(dialog).to_be_visible()
-                groups = dialog.locator(".queue-add-option")
-                expect(groups).to_have_count(2)
-                for group, choice, help_id in ((groups.nth(0), "queueAddNext", "queueAddFilesHelp"),
-                                               (groups.nth(1), "openLinkAcquisition", "queueAddLinkHelp")):
-                    expect(group.locator("#" + choice)).to_be_visible()
-                    expect(group.locator("#" + help_id)).to_be_visible()
-                    assert group.evaluate("""el => {
-                      const rect=el.getBoundingClientRect(), style=getComputedStyle(el);
-                      const children=[...el.children].map(c=>c.getBoundingClientRect());
-                      return style.borderTopStyle!=='none' && rect.left>=0 && rect.right<=innerWidth+1 &&
-                        children.every(c=>c.left>=rect.left-1 && c.right<=rect.right+1) &&
-                        children[0].height>=44 && children[0].bottom<=children[1].top+1;
-                    }""")
-                assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
-                if width >= 1440:
-                    assert dialog.evaluate("""el => {
-                      const box=el.getBoundingClientRect(), groups=el.querySelectorAll('.queue-add-option');
-                      const a=groups[0].getBoundingClientRect(), b=groups[1].getBoundingClientRect();
-                      return box.width>=900 && box.height<box.width/2 &&
-                        Math.abs(a.top-b.top)<=1 && a.right<=b.left;
-                    }""")
-                page.locator("#openLinkAcquisition").click()
                 link = page.locator("#linkInput")
                 expect(link).to_be_visible()
                 assert page.locator("#linkAcquisition").evaluate("""el => {
-                  const box=el.getBoundingClientRect(), parent=el.parentElement.getBoundingClientRect();
+                  const box=el.getBoundingClientRect(), pane=getComputedStyle(el.parentElement);
+                  const room=el.parentElement.clientWidth-parseFloat(pane.paddingLeft)-parseFloat(pane.paddingRight);
                   const field=el.querySelector('#linkInput').getBoundingClientRect();
                   const submit=el.querySelector('#linkSubmit').getBoundingClientRect();
-                  return box.width>=parent.width*.94 && box.right<=innerWidth+1 &&
+                  return box.width>=room-1 && box.right<=innerWidth+1 &&
                     field.height>=44 && submit.height>=44 && el.scrollWidth<=el.clientWidth+1 &&
-                    (innerWidth>=1440 ? Math.abs(field.top-submit.top)<=1 && field.right<=submit.left :
-                      field.bottom<=submit.top+1);
+                    Math.abs(field.top+field.height/2-submit.top-submit.height/2)<=1 && field.right<=submit.left;
                 }""")
                 link.fill("https://youtu.be/abcdefghijk")
-                dismiss = page.locator("#linkDismiss")
-                expect(dismiss).to_be_visible()
-                assert dismiss.bounding_box()["height"] >= 44
-                dismiss.click()
-                expect(page.locator("#linkAcquisition")).to_be_hidden()
-                expect(opener).to_be_focused()
-                assert page.evaluate("location.hash") == "#queuePanel"
-                expect(page.locator("#openLinkAcquisition")).to_have_attribute("aria-expanded", "false")
-                opener.click()
-                page.locator("#openLinkAcquisition").click()
+                # The draft survives leaving Queue and coming back.
+                page.evaluate("location.hash = '#findPanel'")
+                expect(link).to_be_hidden()
+                page.evaluate("location.hash = '#queuePanel'")
                 expect(link).to_be_visible()
                 expect(link).to_have_value("https://youtu.be/abcdefghijk")
                 picker = page.locator("#videoFile")
@@ -1312,9 +1283,8 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                 expect(clear).to_be_visible()
                 clear.click()
                 expect(clear).to_be_hidden()
-                opener.click()
                 with page.expect_file_chooser() as chosen:
-                    page.locator("#queueAddNext").click()
+                    opener.click()
                 chosen.value.set_files({"name": "new.mp4", "mimeType": "video/mp4", "buffer": b"x"})
                 expect(page.locator("#uploadSelectionSummary")).to_contain_text("new.mp4")
                 expect(page.locator("#uploadButton")).to_be_enabled()
@@ -1404,6 +1374,7 @@ def _touch(session, kind, x=None, y=None):
     session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
 
 
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 @pytest.mark.parametrize("pointer", ("mouse", "touch", "keyboard"))
 def test_row_five_moves_to_position_two_with_every_pointer(pointer):
     """Issue 9370: Up Next reorders by mouse, by touch at 375 px and by keyboard alone."""
@@ -1613,6 +1584,7 @@ def test_a_refused_or_unanswered_drop_goes_back_and_says_why():
             browser.close()
 
 
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 def test_cancelled_and_swiped_gestures_move_nothing():
     """Escape and pointer cancel send no command; a swipe off the handle scrolls the page."""
     from playwright.sync_api import sync_playwright
@@ -1655,6 +1627,7 @@ def test_cancelled_and_swiped_gestures_move_nothing():
             browser.close()
 
 
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 def test_phone_bars_rest_thin_and_a_tap_opens_one_without_moving_it():
     """Issue 7791: thin at 375 px; a tap opens one bar, and every button under a finger lands."""
     from playwright.sync_api import sync_playwright, expect
@@ -1739,7 +1712,7 @@ def test_every_phone_queue_row_rests_at_the_same_height_whatever_its_source():
                 page.locator("#name").fill("Phone")
                 page.locator("#loginForm button").click()
                 page.locator('nav a[href="#queuePanel"]').first.click()
-                page.wait_for_function("document.querySelector('#queue .queue-thumbnail')?.naturalWidth > 0")
+                page.wait_for_function("() => document.querySelector('#queue .queue-thumbnail')?.naturalWidth > 0")
                 page.evaluate(SETTLED)
                 rows = page.evaluate("""() => [...document.querySelectorAll('#queue [data-queue-id]')].map(row => {
                     const box = node => node.getBoundingClientRect(), title = box(row.querySelector('strong')),

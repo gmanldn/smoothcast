@@ -1,12 +1,14 @@
 """Persisted VAAPI failure so launches skip the startup stall (issue #236)."""
 from __future__ import annotations
 
+import functools
 import json
 import os
 from pathlib import Path
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -37,10 +39,79 @@ class StateTests(unittest.TestCase):
                 self.assertFalse(hw.is_known_bad(self.path, {**KEY, field: value}, now=1001.0))
 
     def test_record_expires_and_future_timestamps_are_rejected(self):
+        now = self.fail_until_the_longest_wait()  # one failure alone is retried much sooner (#10715)
+        self.assertTrue(hw.is_known_bad(self.path, KEY, now=now + hw.MAX_AGE_SECONDS))
+        self.assertFalse(hw.is_known_bad(self.path, KEY, now=now + hw.MAX_AGE_SECONDS + 1))
+        self.assertFalse(hw.is_known_bad(self.path, KEY, now=now - 1))  # clock went backwards
+
+    def test_one_failure_is_retried_within_minutes_not_days(self):
+        # #10715: one failed start switched hardware encoding off for 14 days, for every film.
         hw.record_failure(self.path, KEY, now=1000.0)
+        self.assertTrue(hw.is_known_bad(self.path, KEY, now=1000.0 + 60))     # an immediate recast does not stall again
+        self.assertFalse(hw.is_known_bad(self.path, KEY, now=1000.0 + 15 * 60))
+
+    def test_a_chip_that_never_works_soon_costs_one_failed_start_a_day(self):
+        # #236: a cast every hour for four weeks, and every hardware start fails.
+        tried = []
+        for hour in range(28 * 24):
+            now = 1000.0 + hour * 3600
+            if not hw.is_known_bad(self.path, KEY, now=now):
+                tried.append(hour)
+                hw.record_failure(self.path, KEY, now=now)
+        self.assertLessEqual(len([t for t in tried if t < 24]), 3)            # settling in
+        self.assertLessEqual(len([t for t in tried if t >= 24]), 27)          # then at most once a day
+
+    def test_failures_far_apart_do_not_add_up(self):
+        # Nothing tells this module that hardware worked in between, so age must clear the count.
+        for month in range(6):
+            now = 1000.0 + month * 30 * 24 * 3600
+            hw.record_failure(self.path, KEY, now=now)
+            self.assertFalse(hw.is_known_bad(self.path, KEY, now=now + 15 * 60))
+
+    def test_two_casts_failing_in_the_same_moment_count_once(self):
+        hw.record_failure(self.path, KEY, now=1000.0)
+        hw.record_failure(self.path, KEY, now=1005.0)
+        self.assertFalse(hw.is_known_bad(self.path, KEY, now=1005.0 + 15 * 60))
+
+    def test_a_changed_setup_starts_counting_again(self):
+        now = self.fail_until_the_longest_wait()
+        newer = {**KEY, "ffmpeg": "ffmpeg version 7.0"}
+        hw.record_failure(self.path, newer, now=now + 1)
+        self.assertFalse(hw.is_known_bad(self.path, newer, now=now + 1 + 15 * 60))
+
+    def test_a_record_written_before_the_count_existed_is_one_failure(self):
+        self.path.parent.mkdir(parents=True)
+        for extra in ({}, {"failures": "3"}, {"failures": True}, {"failures": 0}, {"failures": -4}):
+            with self.subTest(extra=extra):
+                self.path.write_text(json.dumps({"_schema": 1, "schema": 1, "key": KEY, "failed_at": 1000.0, **extra}))
+                self.assertTrue(hw.is_known_bad(self.path, KEY, now=1060.0))
+                self.assertFalse(hw.is_known_bad(self.path, KEY, now=1000.0 + 15 * 60))
+
+    def test_a_count_beyond_the_last_step_keeps_the_longest_wait(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps({"_schema": 1, "schema": 1, "key": KEY, "failed_at": 1000.0, "failures": 10 ** 9}))
         self.assertTrue(hw.is_known_bad(self.path, KEY, now=1000.0 + hw.MAX_AGE_SECONDS))
         self.assertFalse(hw.is_known_bad(self.path, KEY, now=1000.0 + hw.MAX_AGE_SECONDS + 1))
-        self.assertFalse(hw.is_known_bad(self.path, KEY, now=999.0))  # clock went backwards
+
+    def test_unusable_earlier_times_start_a_new_count(self):
+        self.path.parent.mkdir(parents=True)
+        for stamp in ("yesterday", float("nan"), 9e12):                       # the last: a clock set back
+            with self.subTest(stamp=stamp):
+                self.path.write_text(json.dumps({"_schema": 1, "schema": 1, "key": KEY, "failed_at": stamp, "failures": 3}))
+                self.assertTrue(hw.record_failure(self.path, KEY, now=1000.0))
+                self.assertTrue(hw.is_known_bad(self.path, KEY, now=1060.0))
+                self.assertFalse(hw.is_known_bad(self.path, KEY, now=1000.0 + 15 * 60))
+
+    def fail_until_the_longest_wait(self):
+        """Fail each retry as soon as it is allowed; returns the time of the last failure."""
+        now = 1000.0
+        for _ in range(20):
+            hw.record_failure(self.path, KEY, now=now)
+            if hw.is_known_bad(self.path, KEY, now=now + hw.MAX_AGE_SECONDS):
+                return now
+            while hw.is_known_bad(self.path, KEY, now=now):
+                now += 60
+        self.fail("repeated failures never reached the longest wait")
 
     def test_corrupt_foreign_or_unreadable_records_mean_not_known_bad(self):
         self.path.parent.mkdir(parents=True)
@@ -105,14 +176,15 @@ class StateTests(unittest.TestCase):
 class StartupBehaviourTests(unittest.TestCase):
     """Drive the real start_transcode with a mocked ffmpeg/catt, as the retry test does."""
 
-    def run_start(self, root: Path, waits: list[bool], *, record=False):
+    def run_start(self, root: Path, waits: list[bool], *, record=False, exit_code=None):
         movie = root / "movie.mp4"
-        movie.write_bytes(b"x")
+        if not movie.exists():  # a second start in the same folder casts the same film
+            movie.write_bytes(b"x")
         media = streamer.MediaInfo(path=movie, duration=120.0)
         session = streamer.Session()
         session.used_software_fallback = False   # as on a Linux host
         proc = mock.MagicMock(pid=4242)
-        proc.poll.return_value = None
+        proc.poll.return_value = exit_code
         if record:
             hw.record_failure(root / hw.STATE_NAME, KEY)
         with mock.patch.object(streamer, "ROOT", root), \
@@ -169,12 +241,98 @@ class StartupBehaviourTests(unittest.TestCase):
             self.assertFalse(hw.is_known_bad(root / hw.STATE_NAME, KEY))
         self.assertTrue(session.used_software_fallback)
 
+    def test_a_slow_film_from_another_computer_does_not_blame_the_gpu(self):
+        # #10756: its first seconds are read as fast as they come, which on a slow link may be too slow.
+        source = mock.Mock(is_mesh_source=True, total=1024)
+        source.input_url.return_value = "http://127.0.0.1:1/elsewhere"
+        elsewhere = functools.partial(streamer.MediaInfo, browser_source=source)
+        for exit_code in (None, 1):     # it waits for bytes, or it gave up by itself (#10715)
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as work, \
+                 mock.patch.object(streamer, "MediaInfo", elsewhere), \
+                 mock.patch.object(hw, "refuse_film") as refused:
+                root = Path(work)
+                session, popen, wait, error = self.run_start(root, [False, True], exit_code=exit_code)
+                self.assertIsNone(error)
+                self.assertEqual([c.args[0] for c in wait.call_args_list], [15, 30])
+                self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
+                self.assertIn("http://127.0.0.1:1/elsewhere", popen.call_args_list[1].args[0])
+                self.assertFalse((root / hw.STATE_NAME).exists())
+                refused.assert_not_called()
+                self.assertFalse(session._vaapi_stalled)
+
     def test_software_failure_too_does_not_blame_the_gpu(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             session, popen, wait, error = self.run_start(root, [False, False])
             self.assertIsNotNone(error)   # the source is the problem
             self.assertFalse((root / hw.STATE_NAME).exists())
+
+    def test_an_encoder_that_stops_by_itself_does_not_blame_the_chip(self):
+        # #10715: an old .avi the chip cannot decode ended the start after 1.7 s, and
+        # hardware was then off for every other film.
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch.object(streamer.Session, "_end_attempt") as ended:
+            root = Path(work)
+            session, popen, wait, error = self.run_start(root, [False, True], exit_code=218)
+            self.assertIsNone(error)
+            self.assertIn("libx264", popen.call_args_list[1].args[0])
+            self.assertFalse((root / hw.STATE_NAME).exists())
+            outcome, reason = ended.call_args_list[0].args
+            self.assertEqual(outcome, "stalled-retry-software")
+            self.assertIn("stopped with code 218", reason)
+            self.assertNotIn("no media segments within", reason)
+            # A seek is a new session: the same film goes straight to software ...
+            session, popen, wait, error = self.run_start(root, [True])
+            self.assertIn("libx264", popen.call_args_list[0].args[0])
+            self.assertIn("this film", session._hardware_fallback_reason)
+        with tempfile.TemporaryDirectory() as work:   # ... and another film uses the chip
+            session, popen, wait, error = self.run_start(Path(work), [True])
+            self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
+
+    def test_an_encoder_that_stops_on_an_arriving_upload_blames_neither_chip_nor_film(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            with mock.patch.object(streamer.growing_http, "input_for",
+                                   return_value="http://127.0.0.1:1/arriving"):
+                session, popen, wait, error = self.run_start(root, [False, True], exit_code=1)
+            self.assertIsNone(error)
+            self.assertFalse((root / hw.STATE_NAME).exists())
+            self.assertFalse(hw.film_refused(root / "movie.mp4"))
+
+    def test_a_copied_picture_says_nothing_about_the_chip(self):
+        # With SMOOTHCAST_HLS_COPY=1 plain H.264 is not converted, so the chip is never used.
+        for exit_code in (None, 1):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as work, \
+                 mock.patch.dict(streamer.os.environ, {"SMOOTHCAST_HLS_COPY": "1"}), \
+                 mock.patch.object(streamer.hls_copy_plan, "video_copy_reason", return_value=""):
+                root = Path(work)
+                session, popen, wait, error = self.run_start(root, [False, True], exit_code=exit_code)
+                self.assertIsNone(error)
+                self.assertTrue(session.video_copied)
+                self.assertFalse((root / hw.STATE_NAME).exists())
+                self.assertFalse(hw.film_refused(root / "movie.mp4"))
+
+    def test_a_film_no_encoder_can_read_is_not_held_against_the_chip(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            session, popen, wait, error = self.run_start(root, [False, False], exit_code=1)
+            self.assertIsNotNone(error)
+            session, popen, wait, error = self.run_start(root, [True])
+            self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
+
+    def test_a_hardware_start_that_works_clears_earlier_failures(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            hw.record_failure(root / hw.STATE_NAME, KEY, now=time.time() - hw.RETRY_AFTER[0] - 5)
+            session, popen, wait, error = self.run_start(root, [True])
+            self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
+            self.assertFalse((root / hw.STATE_NAME).exists())
+
+    def test_a_software_start_keeps_the_record(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            self.run_start(root, [True], record=True)
+            self.assertTrue(hw.is_known_bad(root / hw.STATE_NAME, KEY))
 
     def test_changed_environment_probes_hardware_again(self):
         with tempfile.TemporaryDirectory() as work:

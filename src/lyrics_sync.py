@@ -16,7 +16,7 @@ from pathlib import Path
 import fingerprint
 import store
 
-MAX_LINES, MAX_LINE_CHARS, MAX_BYTES = 5000, 500, 512 * 1024
+MAX_LINES, MAX_LINE_CHARS, MAX_BYTES, MAX_WORDS = 5000, 500, 512 * 1024, 20000
 OFFSET_MAX_S = 5.0
 _TS = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _WORD = re.compile(r"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")
@@ -31,7 +31,7 @@ def _secs(m: str, s: str, f: str | None) -> float:
 def parse(text: str) -> dict:
     """Returns {synced, lines:[{t, text, words:[{t,text}]}], meta{}} sorted by time."""
     text = (text or "")[:MAX_BYTES].lstrip("﻿")
-    lines, plain, meta, base_offset = [], [], {}, 0.0
+    lines, plain, meta, base_offset, budget = [], [], {}, 0.0, MAX_WORDS
     # Only CR/LF end a line: splitlines() would cut a lyric at U+2028, U+0085, VT, FF...
     for raw in re.split(r"\r\n|\r|\n", text):
         raw = raw.strip()
@@ -42,14 +42,13 @@ def parse(text: str) -> dict:
             meta[mm.group(1).lower()] = mm.group(2).strip()
             if mm.group(1).lower() == "offset":
                 try:
-                    base_offset = float(mm.group(2)) / 1000.0
+                    base_offset = -float(mm.group(2)) / 1000.0  # LRC: + makes lyrics appear sooner
                 except ValueError:
                     pass
             continue
-        stamps = list(_TS.finditer(raw))
         # leading timestamps only (a line can repeat: [00:10.00][01:30.00] chorus)
         lead, pos = [], 0
-        for s in stamps:
+        for s in _TS.finditer(raw):
             if s.start() != pos:
                 break
             lead.append(s)
@@ -59,20 +58,21 @@ def parse(text: str) -> dict:
             if not _TS.search(raw) and not raw.startswith("["):
                 plain.append(raw[:MAX_LINE_CHARS])
             continue
-        words = []
-        parts = _WORD.split(body)
+        words, parts = [], _WORD.split(body)
         if len(parts) > 1:                               # enhanced: text<ts>word<ts>word
             if parts[0].strip():
                 words.append({"t": None, "text": parts[0]})
             for i in range(1, len(parts) - 3, 4):
                 words.append({"t": _secs(parts[i], parts[i + 1], parts[i + 2]), "text": parts[i + 3]})
-            plain_body = _WORD.sub("", body)
-        else:
-            plain_body = body
-        plain_body = plain_body.strip()[:MAX_LINE_CHARS]
-        timed = [{"t": max(0.0, w["t"] + base_offset), "text": w["text"]} for w in words if w["t"] is not None]
+        plain_body = _WORD.sub("", body).strip()[:MAX_LINE_CHARS]
+        first = _secs(*lead[0].groups())
         for s in lead:
-            lines.append({"t": max(0.0, _secs(*s.groups()) + base_offset), "text": plain_body, "words": timed})
+            if len(words) > budget or len(lines) >= MAX_LINES:
+                words = []  # a small file can repeat one long line thousands of times
+            budget -= len(words)
+            at = _secs(*s.groups())  # word times are written for the first stamp; a repeat moves them
+            moved = [{**w, "t": max(0.0, w["t"] + at - first + base_offset)} for w in words if w["t"] is not None]
+            lines.append({"t": max(0.0, at + base_offset), "text": plain_body, "words": moved})
         if len(lines) >= MAX_LINES:
             break
     if lines:

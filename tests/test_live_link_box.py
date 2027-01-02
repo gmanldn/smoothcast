@@ -54,9 +54,18 @@ def test_enter_and_go_each_add_one_link_through_the_existing_route(room_page, wi
               sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth};
     }""")
     assert layout["input"]["height"] >= 44 and layout["go"]["height"] >= 44 and layout["go"]["width"] >= 44, layout
-    # layout-limit: beside Open, at most the other two action rows (44px each) plus gaps between them
-    assert 0 <= layout["input"]["top"] - layout["open"]["bottom"] <= 120, layout
+    # Owner, 1 January 2027 (#10652): the paste box leads, above the other ways to start something.
+    assert layout["input"]["bottom"] <= layout["open"]["top"], layout
     assert layout["sideways"] == 0, layout
+    # The hint is never cut off, on the narrowest phone either (#10652).
+    hint = page.evaluate("""() => {
+      const el = document.getElementById('liveLinkInput'), s = getComputedStyle(el);
+      const pen = document.createElement('canvas').getContext('2d');
+      pen.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+      return [pen.measureText(el.placeholder).width,
+              el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)];
+    }""")
+    assert hint[0] <= hint[1], hint
 
 
 @WIDTHS
@@ -138,17 +147,18 @@ def test_ten_second_skips_stay_disabled_until_seeking_is_available():
 
 
 @WIDTHS
-def test_go_is_a_quiet_box_like_the_link_input(room_page, width):  # noqa: F811
+def test_add_is_the_bright_button_and_the_other_choices_are_quiet(room_page, width):  # noqa: F811
+    """Owner, 1 January 2027 (#10652) replaced the quiet Go of #9362."""
     page, _ = room_page
     _open_live(page, width)
-    paint = """id => { const c = getComputedStyle(document.getElementById(id));
-      return [c.backgroundColor, c.backgroundImage, c.color, c.borderTopWidth,
-              c.borderTopColor, c.borderTopLeftRadius, c.boxShadow]; }"""
-    quiet = page.evaluate(paint, "liveLinkInput")
-    assert page.evaluate(paint, "liveLinkGo") == quiet
-    page.locator("#liveLinkGo").hover()
-    expect(page.locator("#liveLinkGo")).to_have_css("box-shadow", "none")
-    assert page.evaluate(paint, "liveLinkGo") == quiet
+    image = "id => getComputedStyle(document.getElementById(id)).backgroundImage"
+    expect(page.locator("#liveLinkGo")).to_have_text("Add")
+    assert "gradient" in page.evaluate(image, "liveLinkGo")
+    for ident in ("uploadCastNow", "openLocalNow", "homeAddToggle", "homeChooseScreen", "identifyExternal"):
+        assert page.evaluate(image, ident) == "none", ident
+    page.locator("#uploadCastNow").hover()    # and they stay quiet under the pointer
+    assert page.evaluate(image, "uploadCastNow") == "none"
+    expect(page.locator("#uploadCastNow")).to_have_css("box-shadow", "none")
 
 
 def test_smart_subtitles_does_not_break_mid_word_on_the_narrowest_phone(room_page):  # noqa: F811
@@ -186,7 +196,7 @@ def test_missing_worker_details_are_disclosed_without_a_tall_error_column(room_p
     _open_live(page, width, youtube=False, magnet=False)
     page.evaluate("""() => {
       linkCapabilities.magnet = false;
-      linkStorageAvailable = true;
+      linkStorageAvailable = null;  // no job store: an add cannot be kept as a waiting row (#10581)
       linkOwnerEnabled = {magnet: true};
       linkLocalPrerequisites = {magnet: {engine: false, probe: true, isolation: true}};
       const input = document.getElementById('liveLinkInput');

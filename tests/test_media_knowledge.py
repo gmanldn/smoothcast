@@ -437,3 +437,104 @@ def test_every_knowledge_connection_uses_the_shared_interactive_budget(tmp_path,
     assert len(budgets) >= 2  # one writer connection and one read-only connection
     assert set(budgets) == {"interactive"}
     assert len(raw) == len(budgets)
+
+
+def test_delayed_projection_preserves_newer_durable_runtime_and_expiry(tmp_path):
+    now = [1000.0]
+    path = tmp_path / "metadata.sqlite3"
+    key = "apple:movie:123"
+    cache = MediaKnowledge(path, clock=lambda: now[0])
+    cache.put(key, 5400, observed_at=900)
+    assert cache.peek(key) == 5400
+    newer = MediaKnowledge(path, clock=lambda: now[0])
+    newer.put(key, 5500, observed_at=950)
+    cache.put(key, 5300, observed_at=925)
+    assert cache.get(key) == 5500
+    cache.put(key, 9000, observed_at=1001)
+    cache.put(key, 9000, observed_at=1000-TTL)
+    assert cache.get(key) == 5500
+    now[0] = 950 + TTL
+    assert MediaKnowledge(path, clock=lambda: now[0]).get(key) is None
+
+
+def test_cached_catalogue_runtime_projection_does_not_renew_evidence(tmp_path):
+    from external_metadata_cache import MetadataCache
+
+    now = [1000.0]
+    path = tmp_path / "metadata.sqlite3"
+    query = ("film", "example", 2020, 0)
+    metadata = MetadataCache(path, clock=lambda: now[0])
+    assert metadata.put(query, {"kind": "film", "title": "Example", "year": 2020,
+                                "provider": "Apple", "provider_id": 123,
+                                "confidence": 0.99, "match_basis": "exact_title_year_unique",
+                                "runtime": 5400, "description": "Example synopsis.",
+                                "genres": ["Drama"]})
+    now[0] += TTL - 10
+    knowledge = MediaKnowledge(path, clock=lambda: now[0])
+    obs = Observation(object(), lambda work: work(), knowledge=knowledge, metadata_cache=metadata)
+    result, _ = obs.observe({"title": "Example (2020)"}, "tv", enabled=False, title_enabled=False)
+    assert result.seconds == 5400
+    assert knowledge.get("apple:movie:123") == 5400
+    now[0] += 10
+    reopened = MediaKnowledge(path, clock=lambda: now[0])
+    assert reopened.get("apple:movie:123") is None
+    assert reopened.get(identity_key(query=query)) is None
+
+
+def test_live_sparse_metadata_retries_within_same_generation(tmp_path):
+    from external_metadata_cache import MetadataCache, _SPARSE_RECHECK
+
+    now, calls = [1000.0], []
+    path = tmp_path / "metadata.sqlite3"
+    clock = lambda: now[0]
+    query = ("film", "example", 2020, 0)
+    row = {"kind": "film", "title": "Example", "year": 2020, "provider": "Apple",
+           "provider_id": 123, "confidence": 0.99, "match_basis": "exact_title_year_unique",
+           "runtime": 5400, "description": None, "genres": []}
+    metadata = MetadataCache(path, clock=clock)
+    assert metadata.put(query, row)
+
+    class Provider:
+        def title_metadata(self, query, cancelled):
+            calls.append(query)
+            return dict(row, description="A complete synopsis.", genres=["Drama"])
+
+    obs = Observation(Provider(), lambda work: work(), clock=clock, metadata_cache=metadata)
+    info = {"title": "Example (2020)"}
+    initial, generation = obs.observe(info, "tv", enabled=False, title_enabled=True)
+    assert initial.rich_metadata["description"] is None and not calls
+    now[0] += _SPARSE_RECHECK - 1
+    assert obs.observe(info, "tv", enabled=False, title_enabled=True)[0] == initial
+    assert not calls
+    now[0] += 1
+    result, same_generation = obs.observe(info, "tv", enabled=False, title_enabled=True)
+    assert same_generation == generation
+    assert result.rich_metadata["description"] == "A complete synopsis."
+    assert result.seconds == 5400 and calls == [query]
+    now[0] += _SPARSE_RECHECK
+    assert obs.observe(info, "tv", enabled=False, title_enabled=True)[0] == result
+    assert calls == [query]
+
+
+def test_live_resolver_does_not_hold_catalogue_past_field_expiry(tmp_path):
+    from external_metadata_cache import MetadataCache
+
+    now = [1000.0]
+    clock = lambda: now[0]
+    metadata = MetadataCache(tmp_path / "metadata.sqlite3", clock=clock)
+    query = ("film", "example", 2020, 0)
+    row = {"kind": "film", "title": "Example", "year": 2020, "provider": "Apple",
+           "provider_id": 123, "confidence": 0.99, "match_basis": "exact_title_year_unique",
+           "runtime": 5400, "description": "Synopsis.", "genres": ["Drama"]}
+    assert metadata.put(query, row)
+    now[0] += TTL - 10
+    # Renew the identity with a sparse provider result; prior fields keep their age.
+    assert metadata.put(query, dict(row, runtime=None, description=None, genres=[]))
+    obs = Observation(object(), lambda work: work(), clock=clock,
+                      knowledge=MediaKnowledge(metadata.path, clock=clock), metadata_cache=metadata)
+    info = {"title": "Example (2020)"}
+    initial, generation = obs.observe(info, "tv", enabled=False, title_enabled=False)
+    assert initial.seconds == 5400
+    now[0] += 10
+    result, same_generation = obs.observe(info, "tv", enabled=False, title_enabled=False, request=False)
+    assert same_generation == generation and result is None

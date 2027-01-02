@@ -1,0 +1,80 @@
+name: Fresh Windows setup
+
+# Installs from source on a Windows runner as a person would, with a new MSYS2. The weekly run
+# notices when MSYS2 or its packages change under us.
+on:
+  pull_request:
+    paths:
+      - 'pyproject.toml'
+      - 'sc.py'
+      - 'setup/bootstrap.py'
+      - 'setup/launch.py'
+      - 'setup/daemon_default.py'
+      - 'src/core_process.py'
+      - 'src/daemon_launch.py'
+      - 'src/daemon_service.py'
+      - 'src/ipc_platform.py'
+      - 'scripts/ci/fresh_windows_setup.py'
+      - 'tests/test_msys2_download_isolation.py'
+      - 'tests/test_windows_fresh_setup.py'
+      - '.github/workflows/fresh-windows-setup.yml'
+  schedule:
+    - cron: '41 5 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fresh-windows-setup-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Setup and launcher tests / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install 'pytest>=8,<10' pytest-timeout -e .
+      - run: >-
+          python -m pytest -q --timeout=120 tests/test_windows_fresh_setup.py tests/test_setup_bootstrap.py
+          tests/test_setup_defensive_580.py tests/test_setup_rollback.py tests/test_msys2_download_isolation.py
+          tests/test_daemon_launch.py tests/test_daemon_foreground.py tests/test_ipc_platform.py
+          tests/test_core_process_portability.py tests/test_daemon_default_launch.py
+  install:
+    name: Install, start and open / Windows${{ matrix.question == 'refused' && ', without an answer from GitHub' || '' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        question: [answered, refused]  # which MSYS2 is newest (#10812); refused installs the pinned one
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: GitHub does not answer questions
+        if: matrix.question == 'refused'
+        shell: pwsh
+        run: |
+          Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n127.0.0.1 api.github.com"
+          Clear-DnsClientCache
+          if (Test-NetConnection api.github.com -Port 443 -InformationLevel Quiet) { throw 'api.github.com still answers' }
+      - name: Set up from nothing, start and open the page
+        shell: pwsh
+        env:
+          MSYS2_ROOT: 'C:\sc-fresh-msys64'
+        run: |
+          python scripts/ci/fresh_windows_setup.py | Tee-Object setup.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $pinned = [bool](Select-String -Quiet -SimpleMatch 'using the known version' setup.log)
+          if ($pinned -ne ('${{ matrix.question }}' -eq 'refused')) { Write-Output "::warning::used the pinned MSYS2: $pinned"; if ('${{ matrix.question }}' -eq 'refused') { exit 1 } }

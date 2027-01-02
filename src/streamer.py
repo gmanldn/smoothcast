@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import ipaddress
+import glob
 import json
 import logging
 import math
@@ -971,7 +972,21 @@ def _may_still_be_arriving(path: pathlib.Path) -> bool:
         return False
     # Only the staging file (early cast) or a still-registered arriving source
     # can grow; a finished upload bursts like any library file (#2389).
-    return pathlib.Path(path).suffix.lower() == ".partial" or growing_http.is_arriving(path)
+    incomplete = growing_http.is_incomplete(path)
+    if incomplete is not None:
+        return incomplete
+    return pathlib.Path(path).suffix.lower() == ".partial" and not _finished_upload(pathlib.Path(path))
+
+
+def _finished_upload(staging: pathlib.Path) -> bool:
+    """An early cast keeps its staging name for good; once every byte arrived, the
+    final name beside it is a hard link to the same file (#10597)."""
+    try:
+        return any(other.suffix.lower() != ".partial" and not other.is_symlink()
+                   and other.samefile(staging)
+                   for other in staging.parent.glob(f"{glob.escape(staging.stem)}.*"))
+    except OSError:
+        return False
 
 
 def require_compatible_ffmpeg() -> tuple[int, int]:
@@ -1910,6 +1925,7 @@ class Session:
         # bypassing it here hid the reason in software-encode diagnostics.
         self.used_software_fallback = False
         self._vaapi_stalled = False  # set only while retrying on software
+        self._vaapi_refused_film = False  # likewise: the encoder stopped by itself
         self.audio_chain: list = []
         # Progress and segment counts are read by background sampling so GTK
         # callbacks (seekbar/details) never touch the filesystem. The snapshot
@@ -2657,7 +2673,10 @@ class Session:
         browser_input = None
         mesh_input = _is_mesh_source(media.browser_source)
         if media.browser_source is not None:
-            if (subs_file is not None or burn_subs or embedded_subtitle_index is not None
+            # A picture track of a film on another computer arrives with the stream being read.
+            from_stream = mesh_input and subs_file is None and any(
+                t.index == embedded_subtitle_index and t.is_bitmap for t in media.subtitle_tracks)
+            if ((not from_stream and (subs_file is not None or burn_subs or embedded_subtitle_index is not None))
                     or music_autogain or (not mesh_input and (AUDIO_FILTERS.get(audio_profile) or master_filters))
                     or picture_enhancement_filters
                     or any(video_policy.load_flags())):
@@ -2759,6 +2778,10 @@ class Session:
                 self.used_software_fallback = True
                 hardware = None
                 fallback_reason = "software encode (vaapi: previously stalled on this setup)"
+            elif hw_encoder_state.film_refused(media.path):
+                self.used_software_fallback = True
+                hardware = None
+                fallback_reason = "software encode (vaapi: cannot convert this film)"
         software = True if audio_only else self.used_software_fallback
         # Opt-in (SMOOTHCAST_HLS_COPY=1) until qualified on real receivers (#2363): carry plain
         # H.264 unchanged instead of re-encoding it.
@@ -2780,7 +2803,7 @@ class Session:
             # setpts/atempo stream needs 2× input, otherwise the TV starves.
             "-ss", str(max(0.0, offset)), "-readrate", f"{speed:g}",
         ]
-        if browser_input is None and not _may_still_be_arriving(media.path):
+        if mesh_input or (browser_input is None and not _may_still_be_arriving(media.path)):
             # The first two segments no longer take 8 s of wall clock.
             args += ffmpeg_compat.initial_burst_args()
         if not audio_only and not copy_video:
@@ -2932,8 +2955,12 @@ class Session:
             raise StreamError("Cast cancelled while preparing media segments")
         if not segments_ready:
             tail = self.log_tail()
+            # Read before _terminate: None means that the encoder hangs.
+            exit_code = self.ffmpeg.poll() if self.ffmpeg is not None else None
+            problem = (f"no media segments within {timeout}s" if exit_code is None else
+                       f"the encoder stopped with code {exit_code}")
             self._end_attempt("stalled-retry-software" if not software else "failed",
-                              f"no media segments within {timeout}s ({plan_reason})")
+                              f"{problem} ({plan_reason})")
             if not software:
                 _terminate(self.ffmpeg)
                 self.ffmpeg = None
@@ -2942,8 +2969,11 @@ class Session:
                 # source must not get hardware encoding disabled. A network-backed
                 # input (arriving upload, browser ranges) may simply have starved
                 # the encoder, which says nothing about the GPU (#2347).
-                self._vaapi_stalled = (browser_input is None
-                                       and self._growing_input_path is None)
+                own_file = browser_input is None and self._growing_input_path is None and not copy_video
+                # Only a hang speaks against the chip. An encoder that stops by itself
+                # could not convert this film; the next one may be fine (#10715).
+                self._vaapi_stalled = own_file and exit_code is None
+                self._vaapi_refused_film = own_file and exit_code is not None
                 self.start_transcode(
                     media, offset, device=device, quality=quality,
                     audio_profile=audio_profile, subs_file=subs_file,
@@ -2955,6 +2985,7 @@ class Session:
                     embedded_subtitle_index=embedded_subtitle_index,
                     audio_track_index=audio_track_index,
                     subtitle_delay_ms=subtitle_delay_ms,
+                    subtitle_preset=subtitle_preset,
                     audio_delay_ms=audio_delay_ms,
                     music_autogain=music_autogain,
                     master_strip=master_strip,
@@ -2970,6 +3001,11 @@ class Session:
             self._vaapi_stalled = False
             hw_encoder_state.record_failure(
                 self._hw_state_path(), hw_encoder_state.current_key(self._vaapi_port().node or render_nodes.FALLBACK))
+        elif self._vaapi_refused_film:
+            self._vaapi_refused_film = False
+            hw_encoder_state.refuse_film(media.path)
+        elif not software and not copy_video:
+            hw_encoder_state.clear(self._hw_state_path())  # it works: earlier failures no longer count
         url = f"http://{local_ip}:{self.port}/{self._playlist_name}"
         cast_args = ["-d", device, "cast", "--stream-type", "live", "-l", title, url]
         if not burn_subs and receiver_subs is not None and receiver_subs.suffix.lower() in CAST_SUBTITLE_EXTS:

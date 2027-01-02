@@ -9,13 +9,13 @@ const PAGE_BUILD="__SC_BUILD__",PAGE_PANES=__SC_PANES__,CLIENT_SCHEMA=Number("__
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
 let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
+  const refusal=arguments[0],path=arguments[1];
+  if(path&&typeof noteLostPress==="function")noteLostPress(path); // first: the page's own request may have been refused a moment earlier
   if(stalePage)return;
+  // #8352: a refused request can be the first news of an update. It names the changed panes too.
+  // Something unsent holds the refresh back, and then the person is told so below.
+  if(refusal&&typeof paneUnchanged==="function"&&paneUnchanged(refusal)&&!reloadBlocked()){rollSilently();return}
   stalePage=true;
-  // The native chooser occupies the top layer; recovery controls outside it
-  // cannot be focused until it closes. Preserve all file/link drafts.
-  const queueChooser=document.getElementById("queueAddDialog");
-  const chooserWasOpen=!!queueChooser?.open;
-  if(chooserWasOpen)queueChooser.close();
   const queueEntry=document.getElementById("openUploadEntry");
   if(queueEntry)queueEntry.disabled=true;
   // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
@@ -32,7 +32,6 @@ function showUpdateNotice(){
   // Keep the old page available for copying input and explicit recovery.
   if(flipForward())return;
   showReloadPrompt();
-  if(chooserWasOpen)document.getElementById("updateBtn")?.focus?.({preventScroll:true});
   if(window.scBootReady)window.scBootReady();
   // #5512: flip forward unprompted as soon as nothing unsaved is in the way.
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
@@ -44,12 +43,17 @@ function retainedLocalFile(){
   return !!(root&&!root.hidden&&video?.getAttribute?.("src")?.startsWith("blob:"));
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
-function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function reloadWithGrace(){
-  window.scSaveDrafts?.();
+  const samePane=arguments[0]===true;
+  window.scSaveDrafts?.(true);
   // Keep the current document visible until navigation actually starts.
   // The new document masks only a genuinely slow readiness wait.
-  try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
+  // A refresh that was held up must not lend its "same pane" to a later one: it is dated, and removed here.
+  try{
+    if(samePane)sessionStorage.setItem("sc_same_pane","at:"+Date.now());else sessionStorage.removeItem?.("sc_same_pane");
+    sessionStorage.setItem("sc_silent_roll","1");
+  }catch(_){}
   location.reload();
 }
 function flipForward(){
@@ -64,6 +68,7 @@ window.scRequestPageReload=()=>{
 };
 document.getElementById("reloadNow")?.addEventListener("click",window.scRequestPageReload);
 @@PANE_FINGERPRINT_JS@@
+@@REFRESH_CARRY_JS@@
 let silentRoll=false;
 function rollSilently(){
   if(silentRoll||stalePage)return;silentRoll=true;
@@ -73,7 +78,7 @@ function rollSilently(){
     if(stalePage)return true;
     if(reloadBlocked())return false;
     rolled=true;
-    reloadWithGrace();return true;
+    reloadWithGrace(true);return true;
   };
   if(!tryRoll()){
     const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000);
@@ -106,6 +111,7 @@ const clientHeaders={"X-SmoothCast-Client-Schema":String(CLIENT_SCHEMA),"X-Smoot
 let rateDelayUntil=0;
 @@RATE_LIMIT_JS@@
 const STALE_PAGE_COPY="This page is out of date. Reload it to keep controlling the room.";
+const REPEAT_STALE_COPY="SmoothCast is still finishing its update. Search again in a moment.";
 const FAILED_REQUEST_COPY="The SmoothCast computer could not finish that. Check your connection and try again.";
 const OFFLINE_COPY="Can't reach SmoothCast. Check your phone is still on the same Wi-Fi as the computer; rejoin it if not.";
 const pendingControls=new Map(),editingControls=new Set();
@@ -132,21 +138,25 @@ $("roomLinkCopy").addEventListener("click",async()=>{
     :"Link selected. Copy it manually and share it on the same Wi-Fi.";
 });
 
-async function post(path,body){
+// "repeat" marks a search the page repeats by itself after a reload: it may never cause another one (#3155).
+// "signal" lets a caller without a deadline here cancel its own request.
+async function post(path,body,repeat=false,signal=null){
   if(stalePage)throw Error(STALE_PAGE_COPY);
   // A missing action response must not indefinitely block every room control.
   const joining=path==="/api/login";
   const updating=path==="/api/update";
+  // Asked now: once a refresh has begun, the browser no longer counts the press that came before it (#8352).
+  const pressed=typeof navigator==="undefined"||navigator.userActivation?.isActive!==false;
   const updateSession=updating?csrf:null;
   // Every acquisition mutation, including future action subroutes, must settle.
   const acquisition=path==="/api/link-jobs"||path.startsWith("/api/link-jobs/");
   const controller=joining||updating||acquisition||["/api/action","/api/profile","/api/room/rename","/api/settings","/api/uploads/target"].includes(path)?new AbortController():null;
   const deadline=controller?setTimeout(()=>controller.abort(),joining?5000:updating?20000:10000):null;
   try{
-    const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
+    const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller||signal?{signal:(controller||{signal}).signal}:{})});
     const d=await r.json();
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
-    if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
+    if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice(d,pressed&&path);throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
     // Never replay an action here: recover the room and let the person decide to repeat it.
     // A dead session refuses a change with 403 (and some routes with 401).
@@ -175,7 +185,7 @@ async function postWhenAllowed(path,body,stillWanted){
     return post(path,body);
   }
 }
-async function postMagnetStream(body,signal,onSource){
+async function postMagnetStream(body,signal,onSource,repeat=false){
   if(stalePage)throw Error(STALE_PAGE_COPY);
   const response=await fetch("/api/search/magnets/stream",{
     method:"POST",credentials:"same-origin",signal,
@@ -185,6 +195,7 @@ async function postMagnetStream(body,signal,onSource){
   if(!response.ok){
     let data={};
     try{data=await response.json()}catch(_){}
+    if(data.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice(data);throw Error(STALE_PAGE_COPY)}
     if(response.status===429){const seconds=retryAfterSeconds(response);rateDelayUntil=Date.now()+seconds*1000;throw Error("Too many requests at once. "+waitCopy(seconds))}
     throw Object.assign(Error(data.error||FAILED_REQUEST_COPY),{status:response.status});
   }
@@ -294,7 +305,7 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
-  window.scExpectLiveTone?.(d.room?.can_rename===true);
+  window.scExpectLiveTone?.(d.room?.can_rename===true);window.scSongHost?.(d.room?.can_rename===true);
   // The cached card can hydrate Live, but holds no Queue or other pane data.
   const anchor=location.hash.slice(1);
   const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
@@ -450,7 +461,6 @@ async function rejoinForSearch(session){
   return false;
 }
 function expireSession(){
-  closeQueueAddDialog();
   if(typeof clearQueueWatchLinks==="function")clearQueueWatchLinks();
   stopPlayhead();playhead=null;transportRollback=null;
   csrf="";window.scProjectSessionEnded?.();resetSmartUpload();forgetLiveSnapshot();renderRecoveryStrip(true);
@@ -502,7 +512,7 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
   const raw=x&&x.rich_metadata&&typeof x.rich_metadata==="object"?x.rich_metadata:{},year=num(raw.year),rich=Object.keys(raw).length?{
     kind:["film","series","episode","music"].includes(raw.kind)?raw.kind:"",year:Number.isInteger(year)&&year>=1920&&year<=2049?year:null,
     artist:str(raw.artist).slice(0,120),album:str(raw.album).slice(0,120),
-    description:str(raw.description).slice(0,500),genres:Array.isArray(raw.genres)?raw.genres.filter(v=>typeof v==="string"&&v.trim()).slice(0,3):[]}:null;
+    description:str(raw.description).slice(0,500),series_score:num(raw.series_score),genres:Array.isArray(raw.genres)?raw.genres.filter(v=>typeof v==="string"&&v.trim()).slice(0,3):[]}:null;
   const links=[];for(const row of (x&&Array.isArray(x.industry_links)?x.industry_links:[]).slice(0,3)){
     if(!row||typeof row.label!=="string"||typeof row.href!=="string")continue;
     const ok=(row.label==="IMDb"&&/^https:\/\/www\.imdb\.com\/title\/tt[0-9]{7,10}\/$/.test(row.href))||
@@ -548,13 +558,46 @@ function renderNowIdentity(s,titleCopy){
     }
   }
   if(summary){const value=parts.join(" · ");if(summary.textContent!==value)summary.textContent=value;summary.hidden=!value}
-  const linkBox=$("nowLinks"),links=Array.isArray(s.industry_links)?s.industry_links:[];
+  const linkBox=$("nowLinks"),links=[];
+  if(linkBox&&s.active){
+    for(const item of (Array.isArray(s.industry_links)?s.industry_links:[]).slice(0,4)){
+      if(!item||typeof item.href!=="string")continue;
+      const ok=(item.label==="IMDb"&&/^https:\/\/www\.imdb\.com\/title\/tt[0-9]{7,10}\/$/.test(item.href))||
+        (item.label==="TVmaze"&&/^https:\/\/www\.tvmaze\.com\/shows\/[1-9][0-9]{0,15}$/.test(item.href))||
+        (item.label==="Apple"&&/^https:\/\/itunes\.apple\.com\/movie\/id[1-9][0-9]{0,15}$/.test(item.href))||
+        (item.label==="Apple Music"&&/^https:\/\/music\.apple\.com\/[a-z]{2}\/album\/id[1-9][0-9]{0,15}\?i=[1-9][0-9]{0,15}$/.test(item.href))||
+        (item.label==="Discogs"&&/^https:\/\/www\.discogs\.com\/(?:release|master)\/[1-9][0-9]{0,15}$/.test(item.href));
+      if(ok&&!links.some(row=>row.label===item.label))links.push({label:item.label,href:item.href})
+    }
+    // #10765: TVmaze's series average rides on its own verified link, so source and score never part.
+    const scored=s.rich_metadata||{},score=scored.series_score,tvmaze=links.find(row=>row.label==="TVmaze");
+    if(tvmaze&&["series","episode"].includes(scored.kind)&&typeof score==="number"&&score>0&&score<=10)tvmaze.score=score.toFixed(1);
+    const rich=s.rich_metadata||{},audio=s.media_kind==="audio"||rich.kind==="music",
+      video=s.media_kind==="video"||["film","series","episode"].includes(rich.kind)||!!reportedYear||!!(release&&suffix);
+    // A search is a user-clicked lookup, not an asserted identity or background request.
+    const safe=v=>typeof v==="string"&&v.length<=160&&v.trim()&&!/[\/\\@\u0000-\u001f\u007f]|[a-f0-9]{24,}|:(?!\s)/i.test(v)&&!/\p{Cs}/u.test(v)&&
+      !/^(?:external (?:stream|app)|media title unavailable|title unavailable|unknown|nothing playing|(?:default |styled )?media receiver|smoothcast|chrome(?: mirroring)?|youtube|netflix|live)$/i.test(v.trim());
+    const named=safe(s.cover_title)?s.cover_title.trim():headline.replace(/\.(?:mkv|mp4|avi|mov|webm|m4v|mp3|flac|wav|m4a|ogg|aac|opus)$/i,"").trim();
+    if((audio||video)&&safe(titleCopy)&&safe(named)&&named.toLowerCase()!==String(s.external_app||"").toLowerCase()){
+      const label=audio?"Discogs":"IMDb";
+      if(!links.some(row=>row.label===label)){
+        let query=named;
+        if(audio&&safe(rich.artist))query=rich.artist+" "+(safe(rich.album)?rich.album:named);
+        else if(!audio){const year=reportedYear||(suffix?Number(suffix[2]):null);if(year&&!query.includes(String(year)))query+=" "+year}
+        const href=audio?"https://www.discogs.com/search/?q="+encodeURIComponent(query)+"&type=all":
+          "https://www.imdb.com/find/?q="+encodeURIComponent(query)+"&s=tt";
+        links.unshift({label:label+" search",href,search:true})
+      }
+    }
+  }
   if(linkBox){const signature=JSON.stringify(links);if(linkBox.dataset.signature!==signature){linkBox.dataset.signature=signature;
-    linkBox.replaceChildren(...links.map(item=>{const a=document.createElement("a");a.textContent=item.label+" ↗";a.href=item.href;a.target="_blank";
-      a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title="Open verified "+item.label+" information in a new tab";return a}))}
-    linkBox.hidden=!links.length}
-  const detailNode=$("nowDetails"),description=s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
-  const synopsis=$("nowSynopsis"),synopsisText=s.active&&s.external_view?description.slice(0,500):"";
+    linkBox.replaceChildren(...links.map(item=>{const a=document.createElement("a");a.textContent=item.label+(item.score?" series "+item.score+"/10":"")+" ↗";a.href=item.href;a.target="_blank";
+      a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title=item.search?"Search the catalogue in a new tab (match not yet verified)":(item.score?"Average "+item.label+" score for the whole series. ":"")+"Open verified "+item.label+" information in a new tab";return a}))}
+    // The last known picture (v 1) only keeps the row's height: the real links arrive without a jump.
+    const waiting=s.v===1&&links.length>0;
+    linkBox.hidden=waiting||!links.length;if(waiting)linkBox.dataset.waiting="1";else delete linkBox.dataset.waiting}
+  const detailNode=$("nowDetails"),description=s.active&&s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
+  const synopsis=$("nowSynopsis"),synopsisText=description.slice(0,500);
   if(synopsis){if(synopsis.textContent!==synopsisText)synopsis.textContent=synopsisText;synopsis.hidden=!synopsisText}
   if(detailNode)detailNode.title=description?description.slice(0,500):"Known source, duration or media details. Missing evidence is not guessed.";
   const f=$("nowFilename"),t=$("nowTech");
@@ -581,8 +624,9 @@ function playbackOnScreen(){const blade=$("dashboard")?.dataset?.roomBlade;retur
 function schedulePlayhead(){
   if(playheadTimer!==null||playheadRaf||!playhead||document.hidden||!csrf||stalePage||playhead.s.state!=="PLAYING")return;
   const duration=Number(playhead.s.duration)||0;
-  if(duration>0&&paintedAt>=duration)return;
-  const fast=duration>0&&playbackOnScreen();
+  const estimated=playhead.s.duration_catalogue_estimate===true||["provider","estimate"].includes(playhead.s.external_provenance);
+  if(!estimated&&duration>0&&paintedAt>=duration)return;
+  const fast=duration>paintedAt&&duration>0&&playbackOnScreen();
   // #4000: on screen, paint once per display frame; the chain ends when paused, hidden, ended or off screen.
   if(fast&&typeof requestAnimationFrame==="function"){playheadRaf=requestAnimationFrame(()=>{playheadRaf=0;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()});return}
   playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},fast?33:250);
@@ -608,14 +652,19 @@ function trackPlayhead(s,local){
     playheadHold=null;
   }
   // Small corrections while playing glide over 600 ms instead of jumping (drift correction).
-  const off=!local&&prev&&shown!==null&&s.state==="PLAYING"&&prev.s.state==="PLAYING"&&s.title===prev.s.title&&Math.abs(shown-next)<=1.5?shown-next:0;
+  const duration=Number(s.duration)||0;
+  const sameTimeline=prev&&typeof s.session_id==="string"&&s.session_id.length>0&&
+    s.session_id===prev.s.session_id&&s.title===prev.s.title&&s.receiver===prev.s.receiver&&
+    s.external_view===prev.s.external_view&&s.external_app===prev.s.external_app&&s.duration===prev.s.duration;
+  const awayFromEnd=duration<=0||(shown<duration&&projectPosition(s,age,600)<duration);
+  const off=!local&&sameTimeline&&shown!==null&&s.state==="PLAYING"&&prev.s.state==="PLAYING"&&
+    awayFromEnd&&Math.abs(shown-next)<=1.5?shown-next:0;
   playhead={s,age,at:now,off};
   paintedAt=-1;paintPlayhead();
-  const duration=Number(s.duration)||0;
-  if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration))stopPlayhead();
+  if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration&&s.duration_catalogue_estimate!==true&&!["provider","estimate"].includes(s.external_provenance)))stopPlayhead();
   else schedulePlayhead();
 }
-function paintPlayhead(){if(!playhead)return;const pos=playheadPosition(performance.now());const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)seek.value=value;seek.style?.setProperty("--sc-seek-fill",dur>0?Math.min(100,Math.max(0,value/dur*100))+"%":"0%")}}
+function paintPlayhead(){if(!playhead)return;const pos=playheadPosition(performance.now());const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress"),s=playhead.s;const exceeded=dur>0&&pos>dur&&(s.duration_catalogue_estimate===true||["provider","estimate"].includes(s.external_provenance));if(exceeded){const length=$("duration");if(length.textContent!=="Length unknown")length.textContent="Length unknown";if(pr.hasAttribute?.("value")!==false)pr.removeAttribute?.("value");}else if(dur>0||s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)seek.value=value;seek.style?.setProperty("--sc-seek-fill",dur>0?Math.min(100,Math.max(0,value/dur*100))+"%":"0%")}}
 // The projected source second plus any drift correction still gliding out (600 ms).
 function playheadPosition(now){const since=now-playhead.at,off=Number(playhead.off)||0,pos=projectPosition(playhead.s,playhead.age,since);return off&&since<600?Math.max(0,pos+off*(1-since/600)):pos}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100,queueTotal=0;
@@ -1044,7 +1093,7 @@ function renderQueue(items,revision=queueRevision){
   const playbackState=queue.dataset?.playbackState||"";
   const delivery=queue.dataset?.deliveryNote||"";
   const key=queueLimit+"|"+playingIndex+"|"+playbackState+delivery+JSON.stringify(rows.map(item=>[
-    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,
+    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,item.singing,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
@@ -1137,10 +1186,10 @@ function renderQueue(items,revision=queueRevision){
     }
     set(li.children[0].children[1],"textContent",[item.channel,item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
-      item.contributor?"Added by "+item.contributor:"",
-      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
+      item.singing?"Ready for karaoke":"",item.contributor?"Added by "+item.contributor:"",
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player",server:"Media server"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
+    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player",server:"Media server"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
     if(item.channel)facts.push(["Channel",item.channel]);
     if(item.transfer_receipt)facts.push(...queueTransferFacts({...item.transfer_receipt,kind:item.media_kind},null,"Accepted by queue").filter(([name])=>name!=="Type"));
     appendQueueFacts(li.children[2],facts);
@@ -1190,6 +1239,14 @@ function renderQueue(items,revision=queueRevision){
     }else if(li._resetWatchLink){
       li._resetWatchLink();delete li._resetWatchLink;li.children[2].children[1]?.remove();
     }
+    if(item.source_kind!=="youtube"&&!li._words){
+      const line=document.createElement("div"),words=li._words=document.createElement("button");
+      line.className="queue-watch-links";words.type="button";words.className="secondary tiny";words.textContent="Transcript…";
+      words.title="Read what is said in this film, or have it written down, without playing it.";
+      words.addEventListener("click",()=>window.scTranscript?.(id,li.children[0].children[0].textContent));
+      line.append(words);li.children[2].append(line);li.children[2].className+=" with-tools";
+    }
+    if(li._words){attr(li._words,"aria-label","Transcript of "+itemTitle);if(item.source_kind!=="server")globalThis.scSong?.(li,id,itemTitle)}
     // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.
     li.dataset.expanded="false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
@@ -1317,6 +1374,8 @@ function makeRoomEvents(env){
   function start(){
     if(!env.EventSource||source||retry!==null||!env.canRun())return;
     const es=new env.EventSource("/api/events");source=es;last=env.now();
+    // Said once, as an update closes the room: an expected gap, not a fault (#8352).
+    es.addEventListener("restarting",()=>{if(source===es)env.restarting?.()});
     es.addEventListener("state",e=>{
       if(source!==es||!env.canRun())return;
       let d;try{d=JSON.parse(e.data)}catch(_){return}
@@ -1335,7 +1394,7 @@ const roomEvents=makeRoomEvents({
   EventSource:typeof EventSource==="function"?EventSource:null,
   apply:d=>applyStatus(d),
   canRun:()=>!!csrf&&!stalePage&&!document.hidden,
-  fallback:()=>scheduleRefresh(),
+  fallback:()=>scheduleRefresh(),restarting:()=>window.scHostRestarting?.(),
   setTimeout:(f,ms)=>setTimeout(f,ms),clearTimeout:id=>clearTimeout(id),
   setInterval:(f,ms)=>setInterval(f,ms),clearInterval:id=>clearInterval(id),
   now:()=>Date.now()
@@ -1390,47 +1449,20 @@ function showJoinedRoom(){
   const restored=entering&&window.scRestoreOpenLocal?.();
   if(entering&&!(restored&&$("openLocal")?.contains?.(document.activeElement))&&!location.hash)$("homeHeading").focus({preventScroll:true});
   window.scRestoreDrafts?.();
+  window.scResumeFind?.();
+  window.scSayLostPress?.();
   if(window.scBootReady)window.scBootReady();
 }
 const linkForm=$("linkForm");
-let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
-const linkShortcut=$("openLinkAcquisition");
-function closeQueueAddDialog(){
-  const dialog=$("queueAddDialog");
-  if(dialog?.open)dialog.close();
-}
-function openLinkAcquisition(){
-  const panel=$("linkAcquisition");if(panel)panel.hidden=false;
-  if(linkShortcut)linkShortcut.setAttribute("aria-expanded","true");
-}
-function dismissLinkAcquisition(){
-  const panel=$("linkAcquisition");
-  if(!panel||panel.hidden||linkPosting)return;
-  panel.hidden=true;
-  if(linkShortcut)linkShortcut.setAttribute("aria-expanded","false");
-  // Replace only the link deep-link; preserve the draft and retry ID.
-  if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")
-    history.replaceState(history.state,"","#queuePanel");
-  $("openUploadEntry")?.focus({preventScroll:true});
-}
-$("linkDismiss")?.addEventListener("click",dismissLinkAcquisition);
-if(linkShortcut)linkShortcut.addEventListener("click",()=>{closeQueueAddDialog();openLinkAcquisition();$("linkInput").focus()});
+let linkCapabilities={},linkWorkerUnsupported="",linkMagnetUnsupported="",linkWorkerBlocked="",linkMagnetSetup="",linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
 function focusContributionControl(id){
   const control=$(id);
   if(control&&!control.disabled)control.focus({preventScroll:true});
 }
-$("openUploadEntry").addEventListener("click",()=>{
-  if(stalePage)return;
-  const dialog=$("queueAddDialog");
-  if(!dialog.open)dialog.showModal();
-});
-$("queueAddCancel").addEventListener("click",closeQueueAddDialog);
 document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",()=>{
-  openLinkAcquisition();
   const input=$("linkInput");
   if(input)setTimeout(()=>input.focus({preventScroll:true}),0);
 }));
-if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcquisition();
 (function(){
   const toggle=$("homeAddToggle"),group=$("homeActions");
   if(!toggle||!group)return;
@@ -1442,10 +1474,9 @@ if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcqu
   toggle.addEventListener("click",()=>setOpen(group.hidden,group.hidden));
   group.addEventListener("click",event=>{if(event.target.closest(".home-action"))setOpen(false,false)});
   document.addEventListener("keydown",event=>{
-    if(event.key==="Escape"&&!group.hidden&&!$("queueAddDialog")?.open){event.preventDefault();setOpen(false,true)}
+    if(event.key==="Escape"&&!group.hidden){event.preventDefault();setOpen(false,true)}
   });
 })();
-window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcquisition()});
 let externalAcquire=null,externalAcquireAttempt=null,externalAcquireBusy=false;
 function externalAcquireIdentity(state){
   const x=state?.state==="EXTERNAL"?state.external:null;
@@ -1553,7 +1584,7 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search reviewed open films and the addons the host has installed. Make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available. "+linkWorkerExplanation("magnet")):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search reviewed open films and the addons the host has installed. Make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available. "+linkWorkerExplanation("magnet")):linkSystemGap("magnet")||"Magnet discovery needs a qualified HTTPS search worker and curl. "+(linkPlatformGap("magnet")||"Download readiness is separate.");
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
@@ -1564,9 +1595,8 @@ function updateLinkControls(){
   const sources=[linkCapabilities.youtube||linkCapabilities.youtube_playback?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
   const allowed=!!kind&&!refusal;
   input.disabled=linkPosting;
-  const dismiss=$("linkDismiss");if(dismiss)dismiss.disabled=linkPosting;
   button.disabled=!allowed||linkPosting;
-  button.textContent=linkPosting?"Submitting…":kind==="youtube"?"Add YouTube video to Up Next":kind==="magnet"?"Add torrent media to Up Next":"Download and add to Up Next";
+  button.textContent=linkPosting?"Adding…":"Add";
   if(native){
     label.textContent="Ready to queue for the TV's YouTube player (adverts may play); no download needed.";
   }else if(linkStorageAvailable===false){
@@ -1575,10 +1605,12 @@ function updateLinkControls(){
     label.textContent=intent.message;
   }else if(refusal){
     label.textContent=refusal;
+  }else if(kind&&linkWaitsForWorker(kind)){
+    label.textContent=linkSourceName(kind)+" recognised. You can add it now; it waits in Up Next until the download worker is ready. "+linkWorkerExplanation(kind);
   }else if(kind){
     label.textContent=linkSourceName(kind)+" recognised. Ready to request download; playback will not be interrupted.";
   }else{
-    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. You can still add files or use shared libraries.";
+    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":linkSystemGap("magnet")||"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. "+(linkPlatformGap("magnet")||"You can still add files or use shared libraries.");
   }
   return !button.disabled;
 }
@@ -1621,32 +1653,57 @@ function classifyLink(text){
     return fail("Looking for a title? Use Find. To add a download, paste a YouTube video or magnet link.");
   }catch(_){return fail("The link contains invalid parameters. Copy a fresh Share link and try again.")}
 }
+// Search and downloads are both impossible here: nothing the host installs can help.
+function linkSystemGap(kind){
+  const system=typeof linkWorkerUnsupported!=="undefined"&&linkWorkerUnsupported||(kind==="magnet"&&typeof linkMagnetUnsupported!=="undefined"?linkMagnetUnsupported:"");
+  const name=(kind==="magnet"?"Magnet":"YouTube")+" search and downloads are not available",rest=(kind==="youtube"?" Choose a Cast TV and a pasted YouTube link plays in the TV's own YouTube app.":"")+" You can still add files or use shared libraries.";
+  if(system)return name+" in SmoothCast for "+system+" yet."+rest;
+  return linkBlocked()==="all"?name+(kind==="magnet"?" here. On Ubuntu they work only in SmoothCast's .deb package with its own helper":" on this Ubuntu version yet")+", because Ubuntu limits the isolation they need."+rest:"";
+}
+// The host's computer is setting magnet downloads up by itself, so nobody has to do anything.
+function linkIsPreparing(kind){return kind==="magnet"&&typeof linkMagnetSetup!=="undefined"&&linkMagnetSetup==="preparing"}
+function linkBlocked(){return typeof linkWorkerBlocked==="undefined"?"":linkWorkerBlocked}
+function linkPlatformGap(kind){
+  return linkSystemGap(kind)||(kind==="magnet"&&linkBlocked()==="downloads"?"Magnet downloads are not available here. On Ubuntu they work only in SmoothCast's .deb package with its own helper, because Ubuntu limits the isolation they need. You can still add files or use shared libraries.":"");
+}
 function linkWorkerExplanation(kind){
+  const gap=linkPlatformGap(kind);if(gap)return gap;
   const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
   const prerequisites=typeof linkLocalPrerequisites==="undefined"?null:linkLocalPrerequisites;
   if(owner?.[kind]===false)return "Ask the host to enable guest downloads in Settings → Shared room on the SmoothCast computer.";
+  if(linkIsPreparing(kind))return "Getting magnet downloads ready… You can keep the link here.";
   const local=prerequisites?.[kind],missing=[];
   if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
   if(local?.probe===false)missing.push("FFprobe");
   if(local?.isolation===false)missing.push("isolated worker launcher");
-  const setup=kind==="magnet"?"BitTorrent peer setup (Settings → Maintenance → Set up BitTorrent worker, or smoothcast --link-check --setup-peer)":"Set up link isolation";
+  const setup=kind==="magnet"?"BitTorrent peer setup (Settings → Maintenance → Check again, or smoothcast --link-check --setup-peer)":"Set up link isolation";
   if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer, run "+setup+", then restart SmoothCast if this message stays.";
   return "Ask the host to check the acquisition worker: "+setup+". You can keep the link here.";
 }
 const LINK_STORAGE_BUSY="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
 const linkSourceName=kind=>kind==="youtube"?"YouTube":"BitTorrent magnets";
+// #10581: the host allows this kind but no worker is ready, so an add is kept as a waiting row.
+function linkWaitsForWorker(kind){
+  return linkCapabilities[kind]!==true&&linkOwnerEnabled?.[kind]===true&&linkStorageAvailable===true;
+}
 // Why this viewer cannot add this kind of link right now; empty when they can.
 function linkRefusal(kind){
   if(kind==="youtube"&&linkCapabilities.youtube_playback===true)return "";
   if(linkStorageAvailable===false)return LINK_STORAGE_BUSY;
-  return linkCapabilities[kind]?"":linkSourceName(kind)+" unavailable in this room. "+linkWorkerExplanation(kind);
+  return linkCapabilities[kind]||linkWaitsForWorker(kind)?"":linkSourceName(kind)+" unavailable in this room. "+linkWorkerExplanation(kind);
 }
 function hostLinkReadiness(state){
   const describe=kind=>{
+    if(kind==="magnet"&&state.link_magnet_unsupported)return "Not available on "+state.link_magnet_unsupported+" yet";
+    if(state.link_worker_unsupported)return "Not available on "+state.link_worker_unsupported+" yet";
+    const blocked=state.link_worker_blocked;
+    if(blocked==="all")return kind==="magnet"?"On Ubuntu this needs the .deb package":"Not available on this Ubuntu version yet";
+    if(blocked&&kind==="magnet")return (state.magnet_search_available?"Search only; d":"D")+"ownloads on Ubuntu need the .deb package";
     if(state.link_owner_enabled?.[kind]===false)return "Off";
     if(state.link_storage_available===false)return "Storage unavailable";
     if(state.link_capabilities?.[kind]===true)return "Ready";
     if(state.link_deferred_kinds?.includes(kind))return "Waiting for downloads to finish";
+    if(kind==="magnet"&&state.link_magnet_setup==="preparing")return "Getting ready";
     const local=state.link_local_prerequisites?.[kind],missing=[];
     if(local?.engine===false)missing.push(kind==="magnet"?"aria2c":"yt-dlp");
     if(local?.probe===false)missing.push("FFprobe");
@@ -1664,13 +1721,18 @@ function renderHostLinkReadiness(state){
   if(label.textContent!==text)label.textContent=text;
 }
 function renderLinkJobs(state){
-  linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,
+  linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,auto_search:state.find_auto_search,
     youtube_playback:state.youtube_playback_available===true};
   linkOwnerEnabled=state.link_owner_enabled||null;
+  linkWorkerUnsupported=state.link_worker_unsupported||"";
+  linkMagnetUnsupported=state.link_magnet_unsupported||"";
+  linkWorkerBlocked=state.link_worker_blocked||"";
+  linkMagnetSetup=state.link_magnet_setup||"";
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
   renderHostLinkReadiness(state);
   updateLinkControls();
+  globalThis.scFindPaint?.();
   // User cancellation is not an interrupted transfer, even if the backend permits retry in other cases.
   const retry="retry";
   const jobs=Array.isArray(state.link_jobs)?state.link_jobs.slice(-24).map(source=>{
@@ -1777,8 +1839,8 @@ async function actOnQueueLink(job){
   paintIncomingSoon();void refresh();
 }
 let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0,dismissedExternalQueueKey=null;
-const INCOMING_CHIPS={copying:"Copying from peer",pending:"Waiting to download",resolving:"Finding source",downloading:"Downloading",queueing:"Adding to Up Next",failed:"Failed",delivery_uncertain:"Queue status uncertain",uncertain:"Queue status uncertain",waiting:"Waiting",paused:"Paused — resume available",cancelled:"Cancelled",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
-const INCOMING_ATTENTION=new Set(["paused","retry","receipt_pending","failed","delivery_uncertain","uncertain"]);
+const INCOMING_CHIPS={copying:"Copying from peer",pending:"Waiting to download",blocked:"Waiting for a download worker",resolving:"Finding source",downloading:"Downloading",queueing:"Adding to Up Next",failed:"Failed",delivery_uncertain:"Queue status uncertain",uncertain:"Queue status uncertain",waiting:"Waiting",paused:"Paused — resume available",cancelled:"Cancelled",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
+const INCOMING_ATTENTION=new Set(["blocked","paused","retry","receipt_pending","failed","delivery_uncertain","uncertain"]);
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
 // How the confirmed cast is being delivered, when that is not the original file (#8200).
 function deliveryNote(state){
@@ -1839,7 +1901,7 @@ function queueTransferFacts(row,rate,label){
     ["Type",mediaKindLabel(row.kind)||({youtube:"YouTube",magnet:"BitTorrent"}[row.kind])||"Unknown"],["Status",label],["Mesh / route",row.source||"Not reported"],
     ["Durable bytes",Number.isFinite(row.committed)?fileUnits(row.committed):"Not reported"]];
   if(row.kind==="magnet"){
-    facts.push(["Catalogue size",Number.isSafeInteger(row.catalogueSize)&&row.catalogueSize>0?fileUnits(row.catalogueSize):"Unknown"],
+    facts.push(["Live peers",row.peers?.fact||"Not reported"],["Catalogue size",Number.isSafeInteger(row.catalogueSize)&&row.catalogueSize>0?fileUnits(row.catalogueSize):"Unknown"],
       ["Seeds at search",Number.isSafeInteger(row.searchSeeds)&&row.searchSeeds>=0&&Number.isFinite(row.searchSeedsAt)&&row.searchSeedsAt>0?row.searchSeeds+" (tracker observation; not live)":"Unknown"],
       ["Verified prefix",row.stage==="downloading"&&Number.isSafeInteger(row.playable)&&row.playable>0?fileUnits(row.playable):"Not reported"],
       ["Verified tail window",row.stage==="downloading"&&row.tailReady===true?"Present":"Not established"],
@@ -1890,15 +1952,23 @@ function paintIncoming(){
   for(const job of queueLinkJobs){
     const type=job.kind==="youtube"?"YouTube":job.kind==="magnet"?"BitTorrent":"Link";
     const verb=job.can_retry?"retry":job.can_cancel?"cancel":null;
+    // A platform or host-setting reason replaces the setup advice, which could not help there.
+    const reason=job.stage==="blocked"&&(linkPlatformGap(job.kind)||(linkOwnerEnabled?.[job.kind]===false&&linkWorkerExplanation(job.kind)))||job.error;
+    // The torrent engine counts an address it is still trying as a connection, so only seeds are called connected.
+    const open=job.connections,seeds=job.live_seeds||0,several=(n,word)=>n+" "+word+(n===1?"":"s");
+    const peers=job.kind!=="magnet"||!["resolving","downloading"].includes(job.stage)||!Number.isSafeInteger(open)?null
+      :!open?{line:"No peers connected right now. Still looking.",fact:"None"}
+      :{line:seeds?several(seeds,"seed")+" connected":"Trying "+several(open,"peer"),
+        fact:(seeds?several(seeds,"seed"):"No seed")+" connected; "+several(open,"connection")+" open or being tried"};
     rows.push({id:"j"+job.id,cls:"incoming",title:job.title||type+" download",stage:job.stage,
       status:job.interrupted?"Interrupted":job.stage==="resolving"?(job.kind==="magnet"?"Finding torrent peers":"Resolving video"):null,
       received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
-      catalogueSize:job.catalogue_size,searchSeeds:job.search_seeds,searchSeedsAt:job.search_seeds_at,
+      catalogueSize:job.catalogue_size,peers,searchSeeds:job.search_seeds,searchSeedsAt:job.search_seeds_at,
       playable:job.playable,tailReady:job.tail_ready,containerDuration:job.container_duration,
-      note:job.error?type+" · "+job.error:type+" download"+(Number.isFinite(job.container_duration)&&job.container_duration>0?" · "+clock(job.container_duration)+" (container)":""),
+      note:reason?type+" · "+reason:type+" download"+(Number.isFinite(job.container_duration)&&job.container_duration>0?" · "+clock(job.container_duration)+" (container)":""),
       cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling,
-      remove:job.stage==="failed"&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null,
+      remove:(job.stage==="failed"||job.stage==="blocked")&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null,
       watch:job.kind==="youtube"&&job.stage==="failed"&&job.can_watch===true&&/^[0-9a-f]{24}$/.test(String(job.id))?String(job.id):null});
     if(job.queueStatus)rows[rows.length-1].status=job.queueStatus;
     if(job.queueAction)rows[rows.length-1].cancel={kind:"link",id:String(job.id),verb:job.queueAction.verb,label:job.queueAction.label};
@@ -2006,7 +2076,7 @@ function paintIncoming(){
       known&&Number.isFinite(rate)&&rate>0&&row.received<row.size?clock((row.size-row.received)/rate)+" left":""
     ].filter(Boolean).join(" · "):"";
     const durable=row.committed!==null&&row.committed!==undefined?"Durably saved "+fileUnits(row.committed):"";
-    const detail=[row.note,live,durable].filter(Boolean).join(" · ");
+    const detail=[row.note,live,row.peers?.line,durable].filter(Boolean).join(" · ");
     if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
     appendQueueFacts(inspect,upload?queueTransferFacts(row,rate,label):[["Status",label],["Position",clock(row.pos)],["Length",row.dur>0?clock(row.dur):"Unknown"],["Route",row.note||"Not reported"]]);
     if(chip.textContent!==label)chip.textContent=label;
@@ -2036,8 +2106,8 @@ function paintIncoming(){
       const id=li._remove.id,busy=linkRemoving.has(id);
       remove.textContent=busy?"Removing…":"Remove";
       remove.disabled=busy||linkInFlight.has(id)||linkRetrying.has(id)||linkCancelling.has(id);
-      remove.setAttribute("aria-label","Remove failed download of "+row.title);
-      remove.title="Remove this failed download receipt; does not remove media in Up Next.";
+      remove.setAttribute("aria-label",(row.stage==="blocked"?"Remove waiting download of ":"Remove failed download of ")+row.title);
+      remove.title="Remove this download receipt; does not remove media in Up Next.";
     }
     const total=upload?row.size:row.dur,value=upload?row.received:row.pos;
     meter.title=upload?"Received bytes only; media checks and queue acceptance can follow.":"Playback progress against the known duration.";
@@ -2230,7 +2300,8 @@ function paintLevels(l,say,note){
   const side=name=>!!(l&&(typeof l[name]==="boolean"?l[name]:l.clip));
   $("levelsL")?.classList.toggle("clipping",side("clip_l"));$("levelsR")?.classList.toggle("clipping",side("clip_r"));
   box.classList.toggle("clipping",!!(l&&l.clip));
-  const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
+  const low=typeof floor==="number"&&Number.isFinite(floor)?floor:-60;
+  const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=low?"≤ "+low.toFixed(0).replace("-", "−")+" dBFS":v.toFixed(0)+" dB"):"unavailable";
   if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":l.provenance==="output_sent"?"Output sent to the TV · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):why||"Metering unavailable");
 }
 
@@ -2448,7 +2519,8 @@ function renderTimelineStart(s,mirrorView=false){
 }
 function liveSnapshotOf(s,position){
   const str=(v,n)=>typeof v==="string"?v.slice(0,n):"",num=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:0;
-  return {v:1,state:str(s.state,24),state_label:str(s.state_label,80),title:str(s.title,300),receiver:str(s.receiver,120),
+  const subtitles=s.v===1?null:window.scLiveSubtitles?.line(s);
+  return {v:1,subtitle_line:str(subtitles?subtitles.text:s.subtitle_line,200),subtitle_button:str(subtitles?subtitles.label:s.subtitle_button,40),state:str(s.state,24),state_label:str(s.state_label,80),title:str(s.title,300),receiver:str(s.receiver,120),
     media_kind:str(s.media_kind,12),media_details:str(s.media_details,160),media_size:str(s.media_size,40),
     external_view:!!s.external_view,external_app:str(s.external_app,60),length_label:str(s.length_label,40),
     cover_year:Number.isInteger(s.cover_year)&&s.cover_year>=1920&&s.cover_year<=2049?s.cover_year:null,
@@ -2475,6 +2547,7 @@ function paintLiveSnapshot(s){
   // Same toggle as renderSmartSubtitles, so the heading does not reflow on reconcile.
   const captions=$("subtitlesOpen");if(captions){captions.hidden=!s.active;captions.disabled=true}
   const words=$("transcriptOpen");if(words){words.hidden=!s.active||s.external_view;words.disabled=true}
+  window.scLiveSubtitles?.stale(s);
   const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
   renderNowIdentity(s,titleCopy);
     const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
@@ -2688,6 +2761,11 @@ async function loadHostSettings(guest=typeof lastRoom!=="undefined"&&lastRoom?.c
     const storage=$("hostStorageReadout"),path=$("hostStoragePath");
     if(storage&&path&&typeof data.settings.storage_folder==="string"){
       path.textContent=data.settings.storage_folder;storage.hidden=false;
+    }
+    const secure=data.settings.https,secureLine=$("hostHttpsLine");
+    if(secure&&secureLine){
+      secureLine.textContent=[secure.on?"The room is also at "+secure.url:"HTTPS is switched on but not working.",secure.problem].filter(Boolean).join(" ");
+      $("hostHttps").hidden=false;
     }
     hostSettingsLoaded=true;
   }catch(error){
@@ -3149,6 +3227,7 @@ function renderRoomRecent(room){
 }
 // Live/stale marker: a failed poll never blanks the roster; it says so honestly.
 function setRoomLive(live,why){
+  if(why!=="busy")window.scFindConnection?.(live);
   const label=$("roomLive"),panel=$("peoplePanel");if(!label||!panel)return;
   panel.classList.toggle("is-stale",!live);
   const text=live?"Live":(why==="busy"?"Updates are busy. Showing the room as it was":"Reconnecting. Showing the room as it was")+(lastRoomStatusAt?" at "+new Date(lastRoomStatusAt).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"");
@@ -3299,7 +3378,7 @@ function renderExtraTransport(state){
   renderChapters(state);renderSkipMark(state);
   renderAudioTracks(state);
   renderSubtitleTracks(state);
-  renderSmartSubtitles(state);
+  renderSmartSubtitles(state);window.scLiveSubtitles?.update(state);
   renderPicture(state);
   const valid=state&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
@@ -3396,6 +3475,10 @@ function renderSubtitleTracks(state){
   const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_subtitle_track||state.busy;
   if(row.hidden!==hidden)row.hidden=hidden;
   if(pick.disabled!==disabled)pick.disabled=disabled;
+  // What a choice will cost, where the TV must be sent the whole film again.
+  let note=$("subtitleTrackNote");const said=!hidden&&typeof state.subtitle_note==="string"?state.subtitle_note:"";
+  if(said&&!note){note=document.createElement("p");note.id="subtitleTrackNote";note.className="field-hint";row.append(note);pick.setAttribute("aria-describedby",note.id)}
+  if(note&&note.textContent!==said){note.textContent=said;note.hidden=!said}
   const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
   const changed=pick.dataset.sig!==sig;
   if(changed){
@@ -3526,6 +3609,8 @@ function renderSmartSubtitles(state){
   button.hidden=!view.active;button.disabled=false;
   const restarting=view.active&&Boolean(state.starting);
   hint.textContent=restarting?"Playback is restarting. Caption controls come back when it is ready.":
+    state?.subtitle_info?.state==="elsewhere"?state.subtitle_info.text:
+    state?.subtitle_info?.state==="none"?"No usable subtitles found for this film. Transcribe can make a transcript from its speech.":
     view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
   // Every accepted command rotates the session (#9467): the dialog follows its own, no other.
@@ -3586,8 +3671,27 @@ $("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_togg
 $("captionsOn").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:true}));
 $("captionsOff").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:false}));
 document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
-  button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
+  button.addEventListener("click",()=>pressDelay(Number(button.dataset.subtitleDelay)));
 });
+// Every change of timing starts the picture again, so presses in a row go out as one.
+let delaySteps=0,delayReset=false,delayTimer=0,delayUntil=0;
+function pressDelay(value){
+  if(value)delaySteps+=value;else{delaySteps=0;delayReset=true}
+  $("subtitleFeedback").textContent=(delayReset?"Reset":"")+(delayReset&&delaySteps?", then ":"")+
+    (delaySteps?`${(Math.abs(delaySteps)/10).toFixed(1)} s ${delaySteps<0?"earlier":"later"}`:delayReset?"":"No change")+"…";
+  delayUntil=Date.now()+20000;clearTimeout(delayTimer);delayTimer=setTimeout(sendDelay,value?700:0);
+}
+async function sendDelay(){
+  if(!delayReset&&!delaySteps)return;
+  if(subtitlePending||!shortcutState?.can_delay_subtitles){                 // the last change is still on its way
+    if(Date.now()<delayUntil)delayTimer=setTimeout(sendDelay,300);else{delaySteps=0;delayReset=false}
+    return;
+  }
+  const value=delayReset?0:delaySteps;
+  if(delayReset)delayReset=false;else delaySteps=0;
+  await changeSubtitles("subtitle_delay",{value});
+  if(delaySteps){clearTimeout(delayTimer);delayTimer=setTimeout(sendDelay,300)}
+}
 
 // Only a deliberate device-play action may request this confirmation.
 async function confirmDeviceTarget(session){
@@ -3884,7 +3988,7 @@ async function saveProfileName(event){
     const confirmed=data.participant?.name;
     if(typeof confirmed!=="string"||!confirmed.trim())throw Error("Host did not confirm the name");
     // Preserve edits made while this request was in flight.
-    if(input.value===submitted)input.value=confirmed;
+    if(input.value===submitted){input.value=confirmed;globalThis.scDraftSaved?.(input)}
     showJoinedName(confirmed);
     try{localStorage.setItem("sc_name",confirmed)}catch(_){}
     feedback.textContent="Display name updated.";
@@ -3906,7 +4010,7 @@ async function saveRoomName(event){
     const data=await post("/api/room/rename",{name:submitted});
     if(!current())return;
     if(data.room?.can_rename!==true||typeof data.room.name!=="string")throw Error("The host did not confirm the room name.");
-    if(input.value.trim()===submitted)input.value=data.room.name;
+    if(input.value.trim()===submitted){input.value=data.room.name;globalThis.scDraftSaved?.(input)}
     renderRoomIdentity(data.room);
     feedback.textContent="Room name updated for everyone in this room.";
     refresh();
@@ -4225,23 +4329,26 @@ $("cancelUpload").addEventListener("click",async()=>{
   uploading=true;updateUploadControls();try{await discardUpload()}catch(error){showError("uploadStatus",error.message);const f=$("queueFeedback");if(f)f.textContent=error.message}
   finally{finishUpload()}
 });
-// #9125: a .torrent file or a dropped/pasted magnet fills the existing add-link box.
-// Staging only: the guest still presses the existing add button to start a download.
+// #9125: a picked/dropped .torrent uses the same admission route as a pasted magnet.
+// Owner, 1 January 2027 (#10581): pasting a link anywhere adds it in one step; dropping a magnet does too.
 function magnetFromText(text){
   const match=/^magnet:\?([^#\s]+)$/i.exec(String(text||"").trim());
   if(!match)return null;
   const xt=new URLSearchParams(match[1]).getAll("xt");
   return xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0])?"magnet:?xt="+xt[0]:null;
 }
+// The one supported link in a paste, as it should be sent; null for ordinary text.
+function linkFromPaste(text){
+  const url=String(text||"").trim();
+  return magnetFromText(url)||(classifyLink(url).kind==="youtube"?url:null);
+}
 // Panes switch on the hash, so act only once the box's pane is on screen.
 function revealLinkBox(then){
-  openLinkAcquisition();
   if(location.hash==="#linkAcquisition"){then();return}
   addEventListener("hashchange",()=>setTimeout(then,0),{once:true});
   location.hash="#linkAcquisition";
 }
 function stageMagnet(url,message){
-  openLinkAcquisition();
   const input=$("linkInput"),button=$("linkSubmit");
   input.value=url;input.dispatchEvent(new Event("input"));
   showError("linkFeedback",message);
@@ -4250,22 +4357,83 @@ function stageMagnet(url,message){
     if(!button.disabled)button.focus({preventScroll:true});
   });
 }
+// Owner, 1 January 2027 (#10652): a paste outside Queue leaves the viewer where they are.
+let pasteNoticeTimer=null;
+function pasteNotice(text,bad=false){
+  const box=$("pasteNotice");
+  clearTimeout(pasteNoticeTimer);
+  $("pasteNoticeText").textContent=text;box.dataset.tone=bad?"error":"";box.hidden=!text;
+  if(text&&!bad)pasteNoticeTimer=setTimeout(()=>{box.hidden=true},8000);  // a problem stays until the next move
+}
+window.addEventListener("hashchange",()=>pasteNotice(""));
+async function addLinkInPlace(url){
+  const session=csrf,input=$("linkInput");
+  const keep=reason=>{input.value=url;updateLinkControls();pasteNotice(reason+" The link is kept in Queue.",true)};
+  const refusal=linkRefusal(classifyLink(url).kind);
+  if(refusal){keep(refusal);return}
+  pasteNotice("Adding link…");
+  try{const message=await sendLink(url);if(csrf===session)pasteNotice(message)}
+  catch(error){if(csrf===session)keep(error.message)}
+}
+// Uses the link form's own checks. Where it cannot submit, the link stays in the box with the reason.
+function addPageLink(url){
+  if($("dashboard").getAttribute("data-room-blade")!=="queuePanel"){
+    if(linkPosting)pasteNotice("Still sending the last link. Paste this one again in a moment.",true);
+    else void addLinkInPlace(url);
+    return;
+  }
+  if(linkPosting){  // never replace the link being sent: its reply clears the box
+    revealLinkBox(()=>{});showError("linkFeedback","Still sending the last link. Paste or drop this one again in a moment.");
+    return;
+  }
+  stageMagnet(url,"");
+  submitLinkBox();
+}
+function submitLinkBox(){
+  const button=$("linkSubmit");
+  if(!button.disabled)$("linkForm").requestSubmit(button); // existing readiness, idempotency and server checks
+  else showError("linkFeedback","Link kept here. "+($("linkAvailability")?.textContent||"Downloads are not ready."));
+}
 async function stageTorrentFiles(files){
-  const file=files[0],session=csrf;
+  const session=csrf,accepted=[];
   const say=text=>{showError("uploadStatus",text);showError("linkFeedback",text)};
-  if(!(file.size>0&&file.size<=2*1024*1024)){say(file.name+" is empty or over 2 MiB, so it is not a usable torrent file.");return}
   revealLinkBox(()=>{});
-  say("Checking "+file.name+"…");
-  try{
-    const bytes=new Uint8Array(await file.arrayBuffer());
-    let binary="";
-    for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
-    const found=await post("/api/link-jobs/inspect",{torrent:btoa(binary)});
-    if(!session||csrf!==session)return;
-    const message="Torrent recognised: "+found.name+" ("+fileUnits(found.size)+"). Choose Add torrent media to Up Next."+
-      (files.length>1?" One torrent at a time: add the others afterwards.":"");
-    stageMagnet(found.url,message);showError("uploadStatus",message);
-  }catch(error){say(error.message)}
+  for(let i=0;i<files.length;i++){
+    const file=files[i],progress=accepted.length?"Queued "+accepted.length+" of "+files.length+". ":"";
+    if(!(file.size>0&&file.size<=2*1024*1024)){
+      say(progress+file.name+" is empty or over 2 MiB, so it is not a usable torrent file.");
+      return false;
+    }
+    say(progress+"Checking "+file.name+"…");
+    try{
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      let binary="";
+      for(let offset=0;offset<bytes.length;offset+=32768)
+        binary+=String.fromCharCode(...bytes.subarray(offset,offset+32768));
+      const found=await post("/api/link-jobs/inspect",{torrent:btoa(binary)});
+      if(!session||csrf!==session||stalePage)return false;
+      try{
+        const result=await sendLink(found.url);
+        if(!session||csrf!==session||stalePage)return false;
+        accepted.push(found.name);
+        say("Added to acquisition: "+found.name+" ("+fileUnits(found.size)+"). "+
+          (result||"Follow progress in Queue."));
+      }catch(error){
+        if(!session||csrf!==session||stalePage)return false;
+        const message=progress+"Torrent recognised: "+found.name+" ("+fileUnits(found.size)+"). "+
+          (error.message||"Download was not accepted.");
+        stageMagnet(found.url,message);
+        showError("uploadStatus",message);
+        return false;
+      }
+    }catch(error){
+      if(!session||csrf!==session||stalePage)return false;
+      say(progress+file.name+": "+(error.message||"Torrent could not be read."));
+      return false;
+    }
+  }
+  if(accepted.length>1)say("Added "+accepted.length+" torrents to acquisition: "+accepted.join(", ")+". Follow progress in Queue.");
+  return accepted.length===files.length;
 }
 // Takes .torrent files out of the media selection; true when nothing else is left.
 function takeTorrentFiles(){
@@ -4283,13 +4451,16 @@ function magnetIntakeAllowed(event){
   return !!csrf&&!stalePage&&!event.defaultPrevented&&!event.target?.closest?.("input,textarea,[contenteditable]");
 }
 document.addEventListener("paste",event=>{
-  const url=magnetFromText(event.clipboardData?.getData("text/plain"));
-  if(!url)return;
-  // The box itself only needs help when the trackers would overflow its length limit.
-  const oversized=event.target===$("linkInput")&&event.clipboardData.getData("text/plain").trim().length>1500;
-  if(!oversized&&!magnetIntakeAllowed(event))return;
-  event.preventDefault();
-  stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
+  const url=linkFromPaste(event.clipboardData?.getData("text/plain"));
+  if(!url||!csrf||stalePage||event.defaultPrevented)return;
+  const field=event.target,box=field===$("linkInput"),live=field===$("liveLinkInput");
+  // Link and Find boxes add at once. Any other text field (a name, a setting) keeps what is pasted into it.
+  if(!box&&!live&&field!==$("findInput")&&!magnetIntakeAllowed(event))return;
+  if(box&&field.disabled)return;
+  event.preventDefault();   // also keeps a long magnet's tracker list from being cut short
+  if(!box&&!live){addPageLink(url);return}
+  field.value=url;field.dispatchEvent(new Event("input"));
+  if(live)$("liveLinkForm").requestSubmit();else submitLinkBox();
 });
 // Only text/uri-list: the queue's own reorder drag carries plain text. A dragged
 // file may carry a uri-list too, and stays with the file drop handlers.
@@ -4306,7 +4477,7 @@ window.addEventListener("drop",event=>{
   const url=magnetFromText(event.dataTransfer.getData("text/uri-list").split(/\r?\n/).find(line=>line&&line[0]!=="#"));
   if(!url)return;
   event.preventDefault();
-  stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
+  addPageLink(url);
 });
 async function checkUnjoinedBuild(){
   // A tab may already have lost its session before the update completed.
@@ -4522,7 +4693,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const input=$("findInput"),out=$("findResults"),status=$("findStatus");
   const empty=$("findEmpty"),reset=$("findReset");
   if(!input||!out||!status)return;
-  let timer=null,source=null,controller=null,searchGeneration=0;
+  let timer=null,source=null,controller=null,searchGeneration=0,libraryInterrupted=null;
   const clock=s=>{s=Math.round(Number(s)||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
   const LABELS={films:"Films",shows:"Shows",episodes:"Episodes",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
   function where(copies){
@@ -4777,11 +4948,17 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     }
     renderedCount=n;renderedPending=(d.pending_origins||[]).length;
     renderMeshStatus(d,n,settled);
+    globalThis.scFindSections?.();
     }finally{restore()}
   }
   let renderedCount=0,renderedPending=0;
   function renderMeshStatus(d,n,settled=false){
     const pending=(d.pending_origins||[]).length;
+    if(!n&&typeof kind==="string"&&(kind==="book"||kind==="audiobook")){
+      const name=kind==="book"?"books":"audiobooks";
+      status.textContent="Shared libraries do not list "+name+". "+(input.value.trim()?"Any titles SmartFind found online are listed below.":"Type a title or an author, then select SmartFind to look it up online.");
+      return;
+    }
     const incomplete=settled&&Boolean(d.partial||pending);
     if(incomplete){
       const count=Array.isArray(d.unavailable_origins)?d.unavailable_origins.length:pending;
@@ -4790,24 +4967,25 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       return;
     }
     status.textContent=n?n+(n===1?" result":" results")+(pending?" - still checking "+pending+(pending===1?" computer":" computers"):""):
-      (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?"No shared library matches "+JSON.stringify(input.value.trim())+". Try another title or search YouTube.":"No shared media matches this filter.");
+      (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?globalThis.scFindNotInLibrary?.()||"No shared library matches "+JSON.stringify(input.value.trim())+".":"No shared media matches this filter.");
   }
   // A status line that wraps moves every row below it, just as new rows do (#9452).
   function say(paint){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{paint()}finally{restore()}}
   function stop(){searchGeneration++;if(source){source.close();source=null}if(controller){controller.abort();controller=null}}
   async function run(){
-    clearTimeout(timer);stop();const typed=input.value.trim();
+    clearTimeout(timer);stop();libraryInterrupted=null;const typed=input.value.trim();
     const generation=searchGeneration,session=csrf;
     const current=()=>generation===searchGeneration&&csrf===session;
+    const interrupted=()=>{libraryInterrupted={session,typed,kind,availableOnly};};
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
     if(typeof syncClear==="function")syncClear();
     if(empty)empty.hidden=Boolean(typed||kind);
-    if(!typed&&!kind){out.replaceChildren();status.textContent=availableOnly?"Choose a media type or enter a search term to filter available media.":"";return}
+    if(!typed&&!kind){out.replaceChildren();globalThis.scFindSections?.();status.textContent=availableOnly?"Choose a media type or enter a search term to filter available media.":"";return}
     const q=(typed+(kind?" kind:"+kind:"")).trim();
     const url="/api/search"+(typeof EventSource==="function"?"/stream":"")+"?q="+encodeURIComponent(q);
     renderedCount=0;renderedPending=0;
-    out.replaceChildren();status.textContent="Searching shared libraries…";
+    say(()=>{out.replaceChildren();status.textContent="Searching shared libraries…";globalThis.scFindSections?.()});  // may start after faster results are being read
     if(typeof EventSource==="function"){
       const stream=new EventSource(url);source=stream;
       const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};
@@ -4825,16 +5003,20 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!current()||source!==stream)return;
         say(()=>{status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched."});stop();
       });
-      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent="Search connection interrupted. Change the query or filter to retry."});stop()}};
+      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent=globalThis.scFindHeld?.()||"Search connection interrupted. Retrying when SmoothCast reconnects."});stop();interrupted()}};
       return;
     }
     const request=new AbortController();controller=request;
     try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d,true)}
-    catch(err){if(current()&&err.name!=="AbortError"){status.textContent=err.message}}
+    catch(err){if(current()&&err.name!=="AbortError"){status.textContent=err.message;if(err instanceof TypeError)interrupted()}}
     finally{if(controller===request)controller=null}
   }
 
   let kind="",availableOnly=false;
+  window.scFindLibraryRecovered=()=>{
+    const old=libraryInterrupted;libraryInterrupted=null;
+    if(old&&csrf&&old.session===csrf&&old.typed===input.value.trim()&&old.kind===kind&&old.availableOnly===availableOnly&&!stalePage&&!document.hidden&&location.hash==="#findPanel")void run();
+  };
   // #2070: the same kind chip filters loaded torrent groups too, without a new external query.
   const announceKind=()=>input.dispatchEvent(new CustomEvent("sc-find-kind",{detail:kind}));
   for(const chip of document.querySelectorAll("#findChips button")){
@@ -4851,7 +5033,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function submitFind(){
     input.dispatchEvent(new Event("sc-find-submit"));
     const q=input.value.trim();
-    // Only explicit submit sends a query to the search providers (suggestions ask Wikidata, #8909).
+    // A pause in typing sends the words the same way (#10772); suggestions ask Wikidata (#8909).
     // Launch both independently; local search and either provider may stall.
     if(csrf&&q.length>=3&&!/[\w-]+:(?=\S)/.test(q))
       input.dispatchEvent(new Event("sc-find-external"));
@@ -4951,7 +5133,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(libRefresh)libRefresh.addEventListener("click",showAll);
   window.addEventListener("sc-rejoined",()=>{if(lib.open&&!libLoaded)showAll()});
   lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
-  input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";syncClear();timer=setTimeout(run,120)});
+  input.addEventListener("input",()=>{clearTimeout(timer);stop();libraryInterrupted=null;out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";syncClear();timer=setTimeout(run,120)});
   // Recently added: shown with the empty Find page, loaded the first time that page is on screen.
   const recentBox=$("findRecent"),recentList=$("findRecentList");
   let recentLoaded=false,recentLoading=false,recentGeneration=0;
@@ -5012,15 +5194,20 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // The end of the list is said under the last row too: the status line is far above by then.
   function showEnd(text){const note=$("youtubeEnd");if(note){note.textContent=text||"";note.hidden=!text}}
   // The status sits above the rows: when its words wrap differently, hold the row being read (#9452).
-  function say(text){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{status.textContent=text}finally{restore()}}
-  function invalidate(){
+  function say(text){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{status.textContent=text;quiet()}finally{restore()}}
+  // A plain count is already in the line under the search; a screen reader still gets it here.
+  function quiet(){status.classList?.toggle("sr-only",/^\d+ YouTube results?\. (?:Choose a video|No further)/.test(status.textContent))}
+  function invalidate(event){
+    if(globalThis.scFindKeep?.("youtube",event))return;  // the same words
+    globalThis.scFindSource?.("youtube","idle");
     generation++;pending=null;paging=null;showMore("");showEnd("");panel.hidden=true;out.replaceChildren();
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
-  function request(){
+  function request(repeat){
     // An excluded source receives no request (#10133).
     if(typeof findSourceOff==="function"&&findSourceOff("youtube"))return;
+    if(globalThis.scFindKeep?.("youtube",repeat)){globalThis.scFindStarted?.("youtube",input.value.trim());return}
     const q=input.value.trim(),session=csrf;
     if(!session)return;
     panel.hidden=false;out.replaceChildren();showMore("");showEnd("");
@@ -5031,14 +5218,16 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       status.textContent="YouTube search is off: see the note under the YouTube button.";
       return;
     }
-    pending={q,session,current,offset:0,seen:new Set()};
-    status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";
+    pending={q,session,current,offset:0,seen:new Set(),repeat:repeat===true};
+    if(!pending.repeat)globalThis.scFindStarted?.("youtube",q);
+    globalThis.scFindSource?.("youtube","searching");
+    status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";quiet();
     void drain();
   }
   // Further pages keep the generation, so rows already shown stay usable.
   function more(){
     if(youtubeSearchBusy||!paging||paging.current!==generation||csrf!==paging.session)return;
-    pending=paging;showMore("Loading more…",true);void drain();
+    pending=paging;pending.repeat=false;pending.keep=document.activeElement===moreButton;globalThis.scFindStarted?.("youtube",pending.q);showMore("Loading more…",true);void drain();
   }
   async function drain(){
     if(youtubeSearchBusy||!pending)return;
@@ -5046,8 +5235,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     youtubeSearchBusy=true;updateLinkControls();
     say(offset?"Loading more YouTube results…":"Searching YouTube…");
     if(!offset){paging=null;showMore("");showEnd("")}
+    const signal=globalThis.scFindSignal?.("youtube");
     try{
-      const response=await post("/api/search/youtube",offset?{q,offset}:{q});
+      const response=await post("/api/search/youtube",offset?{q,offset}:{q},page.repeat,signal);
       if(current!==generation||csrf!==session)return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
@@ -5099,26 +5289,36 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       nextThumb();
       const total=seen.size,added=total-(page.total||0),count=total+" YouTube "+(total===1?"result":"results");
       page.total=total;page.offset=offset+10;paging=null;
+      globalThis.scFindSource?.("youtube","done",total);
       // Every row in this batch can be a live or upcoming stream while later ones are not.
       const further=response.more===true&&page.offset<=590;
       if(further&&!added){paging=page;status.textContent=(total?count+". ":"")+"Nothing new to add in this batch (live and upcoming streams are left out).";showMore("More YouTube results")}
       else if(!total){status.textContent="No YouTube videos found.";showMore("")}
       else if(!further){
         const end=page.offset>590?"That is the most SmoothCast fetches for one search; refine the words to see others.":"No further results from YouTube.";
-        status.textContent=count+". "+end;showMore("");showEnd("End of results. "+end)}
+        status.textContent=count+". "+end;showMore("");showEnd("End of results.")}
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
+      quiet();
+      // The button was off while it worked, which drops the keyboard focus: give it back, or go to the first new row.
+      if(page.keep){page.keep=false;if(document.activeElement===document.body||document.activeElement===moreButton)(moreButton?.hidden?out.children[total-added]?.querySelector("button"):moreButton)?.focus({preventScroll:true})}
       }finally{restore()}
     }catch(err){if(current===generation&&csrf===session){
+      if(err?.status===429)say("Waiting for another search to finish…");
+      if(await globalThis.scFindTurn?.(err,page,()=>current===generation&&csrf===session)){pending=page;return}
+      if(current!==generation||csrf!==session)return;
+      if(!offset)globalThis.scFindSource?.("youtube","failed");
+      const held=globalThis.scFindHeld?.();if(held){say(held);return}
       say((err.message||"YouTube search unavailable.")+(offset?" Results already shown are kept.":""));
       if(offset)showMore("Retry more YouTube results");
     }}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
-      if(pending)void drain();
+      if(pending)void drain();else globalThis.scFindSettled?.("youtube");
     }
   }
   search.addEventListener("click",()=>request());
   input.addEventListener("sc-find-external",request);
+  input.addEventListener("sc-find-resume-youtube",()=>request(true));
   input.addEventListener("sc-find-source-off",event=>{if(event.detail==="youtube")invalidate()});
 })();
 (()=>{
@@ -5136,8 +5336,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   let workBox=null,worksHeld=false,magnetIncomplete=false,magnetSetupNeeded=false,magnetCoverageText="";
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;magnetSetupNeeded=false;addonHint("");magnetCoverageText="";out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;magnetSetupNeeded=false;addonHint("");magnetCoverageText="";out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers();globalThis.scFindClear?.()}
   function invalidate(event){
+    if(globalThis.scFindKeep?.("magnet",event))return;  // the same words
+    globalThis.scFindSource?.("magnet","idle");
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
     activeMagnetController?.abort();activeMagnetController=null;
@@ -5148,9 +5350,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(event?.type==="sc-find-submit"&&csrf&&csrf===shownSession&&input.value.trim()===shownQuery)return;
     panel.hidden=true;forget();
   }
-  function request(){
+  function request(repeat){
     // An excluded source receives no request (#10133).
     if(typeof findSourceOff==="function"&&findSourceOff("magnet"))return;
+    if(globalThis.scFindKeep?.("magnet",repeat)){globalThis.scFindStarted?.("magnet",input.value.trim());return}
     const q=input.value.trim(),session=csrf;
     syncKindSession(session);
     if(!session){invalidate();return}
@@ -5159,6 +5362,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(q!==shownQuery||session!==shownSession)forget();
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";paintMagnetSummary(status.textContent);input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
+    pending.repeat=repeat===true;
+    if(!pending.repeat)globalThis.scFindStarted?.("magnet",q);
+    globalThis.scFindSource?.("magnet","searching");
     magnetSetupNeeded=false;addonHint("");magnetCoverageText="";
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
     panel.hidden=false;
@@ -5169,10 +5375,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const groupOpen={};
   let kindFilter="",lastStatus="",staleNote="",pickBar=null,pickSeq=0;
   // #8622: multiselect over the shown rows; the bar drives each row's own Add to queue button.
-  const pickedRows=()=>[...out.querySelectorAll(".find-pick:checked")].filter(c=>!c.closest(".find-group")?.hidden);
+  const pickedRows=()=>[...(globalThis.scFindAll?.(".find-pick:checked")??out.querySelectorAll(".find-pick:checked"))].filter(c=>!c.closest(".find-group")?.hidden);
+  // Select all means the rows on screen: nobody asks for a download still behind Show more.
+  const onScreen=list=>[...list.querySelectorAll(".find-pick")].filter(c=>!c.closest?.(".find-later"));
   function syncPicks(){
     for(const g of groupItems.values()){
-      const all=[...g.list.querySelectorAll(".find-pick")],on=all.filter(c=>c.checked).length;
+      const all=onScreen(g.list),on=all.filter(c=>c.checked).length;
       g.all.checked=Boolean(all.length)&&on===all.length;g.all.indeterminate=on>0&&on<all.length;
     }
     const n=pickedRows().length;
@@ -5196,11 +5404,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         for(const c of pickedRows()){const b=c.closest("li")?.querySelector(".queue-actions button");if(b&&!b.disabled)b.click();c.checked=false}
         syncPicks();
       });
-      clear.addEventListener("click",()=>{for(const c of out.querySelectorAll(".find-pick"))c.checked=false;syncPicks()});
-      bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text,add,cast};
+      clear.addEventListener("click",()=>{for(const c of pickedRows())c.checked=false;syncPicks()});
+      bar.append(text,add,cast,clear);(globalThis.scFindBarHome?.()||out).after(bar);pickBar={bar,text,add,cast};
     }
-    pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
-    pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
+    pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:"+(globalThis.scFindShort?.()?" (rows on screen only)":"");
+    pickBar.cast.disabled=linkCapabilities.magnet===false;
+    pickBar.add.disabled=pickBar.cast.disabled&&!linkWaitsForWorker("magnet");
   }
   // No stream addon is a setup step, not a failed search: the host gets the way there.
   function needsStreamAddon(message){return String(message||"").startsWith("No addon that lists torrents is installed")}
@@ -5208,16 +5417,36 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(!count&&!total&&setupNeeded)return (filmsOff?"Open films switched off":"No reviewed built-in match")+" · No enabled torrent-listing addon";
     return (count?count+" magnet "+(count===1?"result":"results"):total?"No magnets match this filter":"No magnets found")+(incomplete?" · Search incomplete":"");
   }
-  function magnetCoverageNote(coverage){
+  function magnetCoverageNote(coverage,report){
     if(!coverage||typeof coverage!=="object")return "";
     const labels={searched:"checked",partial:"partial",incomplete:"incomplete",cached:"cached",
       not_configured:"not configured",not_applicable:"no matching title",not_searched:"not checked",switched_off:"switched off",
-      no_title_lookup:"none enabled can look up this title",no_torrent_lookup:"none enabled lists torrents for this kind of title",no_torrents:"answered, no torrents listed"};
-    return [["webtorrent","Open films"],["addons","Addons"]]
+      no_title_lookup:"none enabled can look up this title",no_torrent_lookup:"none enabled lists torrents for this kind of title",no_torrents:"answered, no torrents listed",resting:"resting after a fault, not asked"};
+    const count=n=>Number.isSafeInteger(n)&&n>0?n:0,enabled=count(report?.enabled);
+    const some=["partial","incomplete"].includes(coverage.indexers)&&enabled?count(report.answered)+" of "+enabled+" answered"+
+      (count(report.failed)?", "+count(report.failed)+" failed":"")+(count(report.resting)?", "+count(report.resting)+" resting":""):"";
+    return [["webtorrent","Open films"],["addons","Addons"],["indexers","Indexers"]]
       .filter(([id])=>typeof coverage[id]==="string"&&Object.prototype.hasOwnProperty.call(labels,coverage[id]))
-      .map(([id,label])=>label+": "+labels[coverage[id]]).join(" · ");
+      .map(([id,label])=>label+": "+(id==="indexers"&&some||labels[coverage[id]])).join(" · ");
   }
-  function addonHint(message){
+  // #10463: what this search really asked the addons, and what to do next. Only a host reply carries the counts.
+  function addonAttemptsNote(attempts,state){
+    const names=["addons","title_lookups","title_answers","torrent_lookups","torrent_answers"];
+    if(!attempts||typeof attempts!=="object"||!names.every(name=>Number.isSafeInteger(attempts[name])&&attempts[name]>=0))return "";
+    const [on,titles,named,lists,listed]=names.map(name=>attempts[name]);
+    const next={no_title_lookup:"Add or switch on an addon that names titles, in Settings under Addons.",
+      not_applicable:"Check the spelling. Your addons may not cover this kind of title.",
+      no_torrent_lookup:"Add an addon that lists torrents for this kind of title, in Settings under Addons.",
+      no_torrents:"Your addons answered, but list no torrents for this title.",
+      partial:"Try again shortly. Test in Settings checks an addon's manifest only, not its searches.",
+      incomplete:"Try again shortly. Test in Settings checks an addon's manifest only, not its searches."};
+    return on+(on===1?" addon":" addons")+" on · Title lookups answered: "+named+" of "+titles+" · Torrent lists answered: "+listed+" of "+lists+
+      (Object.prototype.hasOwnProperty.call(next,state)?". "+next[state]:"");
+  }
+  function addonHint(message,attempts=""){
+    let line=$("magnetAddonAttempts");
+    if(!line&&attempts){line=document.createElement("p");line.id="magnetAddonAttempts";line.className="field-hint";$("magnetLiveSummary")?.after(line)}
+    if(line){line.textContent=attempts;line.hidden=!attempts}
     let link=$("magnetAddonHint");
     const show=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true&&needsStreamAddon(message);
     if(!link&&show){link=document.createElement("a");link.id="magnetAddonHint";link.href="#addonSection";link.textContent="Open Addons settings";$("magnetLiveSummary")?.after(link)}
@@ -5253,7 +5482,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(episodeGuide.seasons.some(s=>s.season===guide.season))episodeBox.season.value=String(guide.season);
     episodeBox.fill(guide.episode);episodeBox.box.hidden=false;
   }
-  function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
+  // Addons list torrents by episode, so a show searched by name alone is asked for its first one (#10604).
+  function episodeNote(on){
+    let line=$("magnetEpisodeNote");
+    if(!line&&on){line=document.createElement("p");line.id="magnetEpisodeNote";line.className="field-hint";$("magnetLiveSummary")?.after(line)}
+    if(!line)return;
+    line.textContent="You named no episode, so your addons were asked for season 1, episode 1 only. "+(episodeGuide?"Pick another with Season and Episode.":"Add one to the search, for example S02E03.");
+    line.hidden=!on;
+  }
+  function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||"";line.classList?.toggle("sr-only",/^\d+ magnet results?$/.test(text))}}  // the line above says the count
   function visibleProgressCount(){
     let shown=0;
     if(!progressBox||progressBox.hidden)return shown;
@@ -5266,11 +5503,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function applyKind(){
     applyWorkKind();
     let shown=0;
-    for(const group of out.querySelectorAll(".find-group")){
+    for(const group of (globalThis.scFindAll?.(".find-group")??out.querySelectorAll(".find-group"))){
       group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
       if(!group.hidden)shown+=group.querySelectorAll(".queue-item").length;
     }
-    const total=out.querySelectorAll(".queue-item").length,partial=visibleProgressCount();
+    const total=(globalThis.scFindAll?.(".queue-item")??out.querySelectorAll(".queue-item")).length,partial=visibleProgressCount();
+    globalThis.scFindSections?.();
     const provisional=progressBox&&!progressBox.hidden?progressRows.size:0;
     if(searchNote){
       const previous=total?" Showing "+shown+" of "+total+" previous "+(total===1?"result.":"results."):"";
@@ -5315,8 +5553,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function seedText(result){
     const count=seedRank(result);
     if(count>=0)return count+" seeds (tracker-reported)";
-    // An addon's own figure is not a measurement: shown apart and never ranked as one.
-    return Number.isSafeInteger(result.reported_seeders)&&result.reported_seeders>=0?result.reported_seeders.toLocaleString()+" seeds (reported by addon)":"Seeds not measured";
+    // An addon's or indexer's own figure is not a measurement: shown apart and never ranked as one.
+    return Number.isSafeInteger(result.reported_seeders)&&result.reported_seeders>=0?result.reported_seeders.toLocaleString()+" seeds (reported by "+(result.indexer===true?"indexer)":"addon)"):"Seeds not measured";
   }
   function expireSeeds(){
     seedTimer=0;seedTimerAt=Infinity;
@@ -5370,7 +5608,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(copied){copy.textContent="Copied";status.textContent="Magnet copied.";setTimeout(()=>{copy.textContent="Copy magnet"},2000)}
       else status.textContent="Select and copy the magnet link."
     });
-    actions.append(copy);info.append(link);
+    if(!result.id.startsWith("file-")){actions.append(copy);info.append(link)}   // no magnet is known for a file yet
     const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
     const cast=document.createElement("button");cast.type="button";cast.className="tiny secondary";cast.textContent="Cast now";
     cast.setAttribute("aria-label","Cast "+(result.title||"Open media")+" when downloaded");if(!discoveryOnly)actions.append(cast);
@@ -5380,19 +5618,24 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       add.disabled=true;cast.disabled=true;add.textContent="Submitting…";
       try{
         // A second request for the same download needs its own id, or it only replays the first receipt.
-        const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,
+        const receipt=await post("/api/link-jobs",{...(result.id.startsWith("file-")?{url:result.id}:{url:"magnet:?xt=urn:btih:"+result.id}),
           request_id:intent?"c-"+request_id:request_id,...(intent?{cast_when_ready:intent}:{})});
         if(alive()){
-          add.textContent="Download requested";cast.disabled=Boolean(intent);
-          status.textContent=intent&&!intent.rank?"Download requested; casts when ready if the TV is free.":receipt.message||"Download requested; follow Queue.";
+          const waits=linkCapabilities.magnet===false&&linkWaitsForWorker("magnet");
+          add.textContent=waits?"Waiting in Up Next":"Download requested";cast.disabled=Boolean(intent)||waits;
+          status.textContent=intent&&!intent.rank?"Download requested; takes over the TV when ready.":receipt.message||"Download requested; follow Queue.";
         }
         void refresh();
-      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;cast.disabled=false;add.textContent="Retry download"}}
+      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;cast.disabled=linkCapabilities.magnet===false;add.textContent="Retry download"}}
     };
     add.addEventListener("click",()=>submit(null));
     cast.addEventListener("click",()=>castRows([submit]));
-    // #9117: with no qualified download worker these can only fail; Copy still works.
-    if(linkCapabilities.magnet===false){add.disabled=cast.disabled=true;add.title=cast.title="No download worker is available; copy the magnet instead."}
+    // #9117: with no qualified download worker Cast now can only fail; Copy still works.
+    if(linkCapabilities.magnet===false){
+      add.disabled=cast.disabled=true;add.title=cast.title="No download worker is available; copy the magnet instead.";
+      // #10581: where the host allows magnets, the server keeps the add as a waiting row.
+      if(linkWaitsForWorker("magnet")){add.disabled=false;add.title="Waits in Up Next until the download worker is ready."}
+    }
     if(!discoveryOnly)row.castNow=submit;
     const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
     pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",()=>{pick.dataset.picked=pick.checked?String(++pickSeq):"";syncPicks()});
@@ -5412,10 +5655,18 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   // The recognised film the person typed goes above the video results. It moves
   // once per query, never from under the pointer and never past video rows in use.
+  // A compact set of TV and book identities is useful as a whole, not a choice
+  // between media kinds. Long lists still start collapsed as before.
+  function compactCrossMedia(records){
+    if(!Array.isArray(records))return false;
+    const count=kind=>records.filter(work=>work?.kind===kind&&work.format!=="audiobook"&&typeof work.title==="string"&&work.title.trim()&&work.title.length<=200).length;
+    const shows=count("show"),books=count("book");
+    return shows>0&&shows<=3&&books>0&&books<=3;
+  }
   function placeWorks(records){
     const videoPanel=$("youtubeResultsPanel"),videos=$("youtubeResults"),query=input.value.trim();
     if(!videoPanel||!videos||!workBox||worksHeld||workBox.nextSibling===videoPanel
-      ||!Array.isArray(records)||!records.some(work=>filmTitleHit(work,query)))return;
+      ||!Array.isArray(records)||(!compactCrossMedia(records)&&!records.some(work=>filmTitleHit(work,query))))return;
     worksHeld=panel.matches(":hover")
       ||Boolean(videos.children.length&&(videoPanel.matches(":hover")||videos.contains(document.activeElement)));
     if(!worksHeld)videoPanel.before(workBox);
@@ -5446,34 +5697,43 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // queue action until an authorised variant has been bound to its identity.
   function showWorks(works,coverage=null){
     const searched=coverage!==null&&typeof coverage==="object";
-    const records=Array.isArray(works)?works:[];
+    // An audiobook is an edition of its book; it also has a place of its own to filter by (#10604).
+    const spoken=[],records=(Array.isArray(works)?works:[]).filter(w=>{
+      if(w?.kind!=="book")return true;
+      if(w.format==="audiobook")spoken.push({...w,kind:"audiobook"});
+      else if(w.audiobook)spoken.push({...w.audiobook,kind:"audiobook",author:w.author,match_rank:w.match_rank,edition_of:w.title});
+      return w.format!=="audiobook";
+    }).concat(spoken);
     const signature=JSON.stringify([records,coverage]);
     if(workBox&&signature===workBox._workSignature){applyWorkKind();return}
-    if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true}return}
+    if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true;for(const kind of ["music","book"])globalThis.scFindWorkHome?.(kind)?.replaceChildren()}return}
     if(!workBox){
       if(typeof panel.after!=="function")return;
       workBox=document.createElement("section");workBox.className="find-work-catalogue";
       workBox.setAttribute("aria-label","Recognised media (not magnet results)");
       if(typeof homeWorks==="function")homeWorks();else panel.after(workBox);
     }
-    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
-    const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
-    const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
+    const previous=new Map([...workNodes("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
+    const previousWorks=new Map([...workNodes("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
+    const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"],["audiobook","Audiobooks"]];
     // #8908: keep loaded posters across redraws; replies are no-store.
-    const posters=new Map([...workBox.querySelectorAll("img")].map(img=>[img.getAttribute("src"),img]));
+    const posters=new Map([...workNodes("img")].map(img=>[img.getAttribute("src"),img]));
     const sections=[];
     for(const [kind,label] of categories){
-      const entries=records.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
-      if(!entries.length&&!searched)continue;
-      const prior=previous.get(kind),observed=searched?coverage[kind]:null;
-      const groupSignature=JSON.stringify([entries,searched,observed]);
+      const entries=records.slice(0,100).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
+      if(!entries.length&&(!searched||kind==="audiobook"))continue;
+      const prior=previous.get(kind),observed=searched?coverage[kind==="audiobook"?"book":kind]:null;
+      const linked=entries.map(w=>workLinks(w,records));
+      const groupSignature=JSON.stringify([entries,searched,observed,linked]);
       if(prior?.group._workSignature===groupSignature){sections.push(prior.group);continue}
       const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
       group._workSignature=groupSignature;
       group.className="find-work-group";group.dataset.kind=kind;head.dataset.findAnchor="work-group:"+kind;
       group.dataset.hasWorks=String(Boolean(entries.length));
-      // Long Music and Books lists start closed; the count stays on the summary.
-      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&kind!=="book";
+      group.dataset.blank=String(!entries.length&&observed==="searched");  // asked, and nothing to list
+      // Long Music and Books lists start closed. A small TV/book result set
+      // exposes both interpretations, but never overrides a reader's choice.
+      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&(!["book","audiobook"].includes(kind)||compactCrossMedia(records));
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
       head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")"+note;
@@ -5511,6 +5771,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
           summary.append(poster.hidden?tile():poster," ");
         }else if(kind==="film")summary.append(tile()," ");
         summary.append(title);details.append(summary,meta);
+        const relation=linked[entries.indexOf(work)];
+        if(relation){const line=document.createElement("span");line.className="find-work-link muted";line.textContent=relation;title.append(line)}
         if(work.details_source==="TMDB"&&typeof work.description==="string"){
           const synopsis=document.createElement("p");synopsis.textContent=work.description.slice(0,500);details.append(synopsis);
         }
@@ -5533,25 +5795,48 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       }
       sections.push(group);
     }
+    const away=new Map();
+    for(const group of sections.splice(0)){
+      const home=globalThis.scFindWorkHome?.(group.dataset.kind);
+      if(home)away.set(home,[...(away.get(home)||[]),group]);else sections.push(group);
+    }
     if(sections.length){
       const heading=workBox.children[0]?.tagName==="H3"?workBox.children[0]:document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
     }
     // Leave unchanged categories connected; a coverage update in Books must not
     // detach a film card the reader is using. Keep the fallback for small DOM harnesses.
-    if(typeof workBox.insertBefore==="function"){
-      for(let i=0;i<sections.length;i++)if(workBox.children[i]!==sections[i])workBox.insertBefore(sections[i],workBox.children[i]||null);
-      while(workBox.children.length>sections.length)workBox.lastElementChild.remove();
-    }else workBox.replaceChildren(...sections);
-    workBox._workSignature=signature;applyWorkKind();
+    const fill=(box,nodes)=>{
+      if(typeof box.insertBefore!=="function"){box.replaceChildren(...nodes);return}
+      for(let i=0;i<nodes.length;i++)if(box.children[i]!==nodes[i])box.insertBefore(nodes[i],box.children[i]||null);
+      while(box.children.length>nodes.length)box.lastElementChild.remove();
+    };
+    fill(workBox,sections);
+    for(const kind of ["music","book"]){const home=globalThis.scFindWorkHome?.(kind);if(home)fill(home,away.get(home)||[])}
+    workBox._workSignature=signature;workBox._booksChecked=searched&&coverage.book==="searched";applyWorkKind();
+  }
+  // The title groups, wherever their section is on the page.
+  function workNodes(selector){return [...(workBox?.querySelectorAll(selector)||[]),...(globalThis.scFindWorks?.(selector)||[])]}
+  // How a book, its audiobook and its TV series belong together: only what the host found evidence for.
+  function workLinks(work,records){
+    const name=w=>"“"+w.title+"”",ids=w=>Array.isArray(w.adapted_as)?w.adapted_as:[];
+    const listed=rows=>{const names=[...new Set(rows.map(name))];return names.slice(0,3).join(", ")+(names.length>3?" and "+(names.length-3)+" more":"")};
+    if(work.kind==="audiobook")return work.edition_of?"Audiobook edition of the book “"+work.edition_of+"”":"";
+    if(work.kind==="book"){
+      const series=records.filter(w=>w?.kind==="show"&&w.identity_id&&ids(work).includes(w.identity_id));
+      return [series.length?"Book of the TV series "+listed(series):"",work.audiobook?"Also an audiobook":""].filter(Boolean).join(" · ");
+    }
+    if(work.kind!=="show"||!work.identity_id)return "";
+    const books=records.filter(w=>w?.kind==="book"&&ids(w).includes(work.identity_id));
+    return books.length?"TV series of the "+(new Set(books.map(name)).size===1?"book ":"books ")+listed(books):"";
   }
   function workCataloguePage(work){
     if(!work||typeof work.identity_id!=="string"||typeof work.catalogue_url!=="string"||work.catalogue_url.length>1024)return "";
     if(/[^\x21-\x7e]/.test(work.identity_id)||/[^\x21-\x7e]/.test(work.catalogue_url))return "";
-    const match=/^(apple:(?:movie|song|ebook)|tvmaze:show):([1-9][0-9]{0,15})$/.exec(work.identity_id);
+    const match=/^(apple:(?:movie|song|ebook|audiobook)|tvmaze:show):([1-9][0-9]{0,15})$/.exec(work.identity_id);
     if(!match||Number(match[2])>Number.MAX_SAFE_INTEGER)return "";
     const [,kind,id]=match,page=work.catalogue_url;
     if(kind==="tvmaze:show")return new RegExp("^https://www\\.tvmaze\\.com/shows/"+id+"(?:/[A-Za-z0-9_-]+)?/?$").test(page)?page:"";
-    const rules={"apple:movie":["itunes\\.apple\\.com","movie"],"apple:song":["(?:music|itunes)\\.apple\\.com","song"],"apple:ebook":["(?:books|itunes)\\.apple\\.com","book"]};
+    const rules={"apple:movie":["itunes\\.apple\\.com","movie"],"apple:song":["(?:music|itunes)\\.apple\\.com","song"],"apple:ebook":["(?:books|itunes)\\.apple\\.com","book"],"apple:audiobook":["(?:books|itunes)\\.apple\\.com","audiobook"]};
     const [host,route]=rules[kind],prefix="^https://"+host+"/[a-z]{2}/";
     const direct=new RegExp(prefix+route+"(?:/[A-Za-z0-9_-]+)?/id"+id+"/?$");
     if(direct.test(page))return page;
@@ -5560,13 +5845,23 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   function applyWorkKind(){
     if(!workBox)return;
-    let shown=false;
-    for(const group of workBox.querySelectorAll("details[data-kind]")){
-      const hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+    let shown=false,own=false;
+    for(const group of workNodes("details[data-kind]")){
+      // A kind that was asked for and had nothing is not an empty panel: its section says so in one line.
+      const hidden=kindFilter?group.dataset.kind!==kindFilter:group.dataset.blank==="true";
       if(group.hidden!==hidden)group.hidden=hidden;
       shown=shown||!group.hidden;
+      own=own||(!group.hidden&&!globalThis.scFindWorkHome?.(group.dataset.kind));
     }
-    if(workBox.hidden===shown)workBox.hidden=!shown;
+    const books=globalThis.scFindWorkHome?.("audiobook");
+    const none=kindFilter==="audiobook"&&!shown&&workNodes("details[data-kind]").length>0;
+    let line=workBox._noAudio;
+    if(none&&!line){line=workBox._noAudio=document.createElement("p");line.className="muted find-work-empty"}
+    if(none)line.textContent=workBox._booksChecked?"No audiobooks found online for this search.":"No audiobooks found online so far. The lookup is not complete.";
+    if(line&&!none){line.remove();workBox._noAudio=null}else if(none&&!line.isConnected)(books||workBox).append(line);
+    own=own||(none&&!books);
+    if(workBox.hidden===own)workBox.hidden=!own;
+    globalThis.scFindSections?.();
   }
   function boundedMagnetRows(response){
     return Array.isArray(response.results)?response.results.slice(0,magnetResultLimit):[];
@@ -5619,7 +5914,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     return out_;
   }
   function coverageNote(response){
-    const metadata=response.metadata_coverage;
+    const metadata=response.metadata_coverage,short=["partial","incomplete","resting"],from=response.magnet_coverage||{};
+    const quiet=short.includes(from.indexers)&&!short.includes(from.addons);
     const kinds=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     const unavailableMetadata=metadata&&typeof metadata==="object"?kinds.filter(([id])=>metadata[id]==="unavailable").map(([,label])=>label):[];
     const missing=metadata&&typeof metadata==="object"?kinds.filter(([id])=>metadata[id]==="not_searched").map(([,label])=>label):[];
@@ -5628,7 +5924,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
       incomplete.length?"Partial live metadata: "+incomplete.join(", ")+". More titles may exist.":"",
       typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",
-      response.incomplete===true&&!response.discovery_error?"Incomplete search: one of the addons did not answer. The others may have more results.":""].filter(Boolean).join(" ");
+      response.incomplete===true&&!response.discovery_error?"Incomplete search: one of the "+(quiet?"indexers":"addons")+" did not answer. The others may have more results.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
@@ -5730,8 +6026,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       out.before(progressBox);
     }
     progressBox.hidden=false;
+    // "file-…" names an indexer's .torrent that the computer reads when it is picked (#10479).
     for(const result of payload.results.slice(0,magnetResultLimit)){
-      if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
+      if(!result||typeof result.id!=="string"||!/^(?:file-)?[a-f0-9]{40}$/.test(result.id))continue;
       const id=result.id;
       if(rows.has(id))continue;
       let row=progressRows.get(id);
@@ -5751,8 +6048,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
           copy.textContent=copied?"Copied":"Copy magnet";
           status.textContent=copied?"Magnet copied.":"Select and copy the magnet link.";
         });
-        meta.className="muted";actions.className="queue-actions";actions.append(copy);
-        info.append(title,meta,link);row.append(info,actions);row._title=title;row._meta=meta;
+        meta.className="muted";actions.className="queue-actions";info.append(title,meta);
+        if(!id.startsWith("file-")){actions.append(copy);info.append(link)}
+        row.append(info,actions);row._title=title;row._meta=meta;
         progressRows.set(id,row);progressBox.append(row);
       }
       row.dataset.kind=groupKind(result);
@@ -5777,7 +6075,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
         try{
         // #9237: preserve query identity, disclosure state and visible anchor.
-        if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
+        if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works);if(payload.works.length)worksHeld=true;return}  // its place is settled as its first rows appear (#10772)
         if(!Array.isArray(payload.results))return;
         updateProgressRows(payload,current);
         searchNote="Searching SmoothCast’s known sources…";
@@ -5785,7 +6083,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         }finally{restore()}
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
-        activeMagnetController.signal,showProgress);
+        activeMagnetController.signal,showProgress,job.repeat);
       rejoinedFor="";
       if(!current())return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
@@ -5795,7 +6093,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const named=(Array.isArray(response.works)?response.works:[]).filter(w=>w&&w.kind==="film"&&w.match_rank===0&&typeof w.title==="string");
       // Editions share a title ("The Godfather", "Godfather"): search it once.
       if(new Set(named.map(w=>w.title.toLowerCase().replace(/^the /,""))).size===1&&(!job.kind||job.kind==="film")&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
-        corrected={from:job.q,title:named[0].title};input.value=named[0].title;request();return;
+        corrected={from:job.q,title:named[0].title};input.value=named[0].title;request(job.repeat);return;
       }
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
       // A title sharing no word with the search goes below those that do.
@@ -5806,18 +6104,18 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         const row=r?{...r,seed_clock:response.seed_clock}:r;
         return [row&&[0,1,2].includes(rank)?{...row,title_match_rank:rank}:row,i];
       }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||unrelated(a[0])-unrelated(b[0])||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
-      const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
+      const active=document.activeElement,hadFocus=Boolean(active&&(out.contains(active)||active.closest?.(".find-rows")));
       // request() already reset for a first answer: forgetting again would wipe its search links (#9731).
       if(shownQuery&&(job.q!==shownQuery||job.session!==shownSession))forget();
       shownQuery=job.q;shownSession=job.session;
-      showKind(response.classification);paintEpisodes(response.episode_guide);
+      showKind(response.classification);paintEpisodes(response.episode_guide);episodeNote(response.episode_assumed===true);
       showWorks(response.works,response.metadata_coverage||{});
       // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
       void showWatch(response,job,current);
-      const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
+      const groups={film:[],show:[],other:[],related:[],music:[],book:[]},seen=new Set();
       for(const result of results){
-        if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
+        if(!result||typeof result.id!=="string"||!/^(?:file-)?[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
         seen.add(result.id);
         let entry=rows.get(result.id);
         if(entry&&entry.kind!==groupKind(result)){entry.row.remove();entry=null}
@@ -5842,7 +6140,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
           // The checkbox sits in the summary: stop it toggling the details.
           all.addEventListener("click",e=>e.stopPropagation());
           all.addEventListener("keydown",e=>e.stopPropagation());all.addEventListener("keyup",e=>e.stopPropagation());
-          all.addEventListener("change",()=>{for(const c of list.querySelectorAll(".find-pick"))c.checked=all.checked;syncPicks()});
+          all.addEventListener("change",()=>{for(const c of onScreen(list))c.checked=all.checked;syncPicks()});
           head.append(all,name);
           box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
           box.append(head,list);item.append(box);group={item,head:name,list,all};groupItems.set(kind,group);
@@ -5853,17 +6151,23 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(now.length!==kindRows.length||kindRows.some((row,n)=>now[n]!==row))group.list.append(...kindRows);
         order.push(group.item);
       }
-      const placed=out.children;
-      if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
+      // Films and shows stay with the magnets; music and books have their own places below YouTube.
+      const homeOf=kind=>globalThis.scFindHome?.(kind)||out;
+      for(const home of new Set([out,...Object.keys(groups).map(homeOf)])){
+        const items=order.filter(item=>homeOf(item.dataset.kind)===home),placed=home.children;
+        if(placed.length!==items.length||items.some((item,n)=>placed[n]!==item))home.append(...items);
+      }
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);magnetSetupNeeded=needsStreamAddon(response.discovery_error);addonHint(response.discovery_error);
-      magnetCoverageText=magnetCoverageNote(response.magnet_coverage);
+      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);magnetSetupNeeded=needsStreamAddon(response.discovery_error);
+      addonHint(response.discovery_error,!results.length||magnetIncomplete?addonAttemptsNote(response.addon_attempts,response.magnet_coverage?.addons):"");
+      magnetCoverageText=magnetCoverageNote(response.magnet_coverage,response.indexer_report);
       staleNote=[coverageNote(response),magnetCoverageText].filter(Boolean).join(" ")+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
-      const shown=out.querySelectorAll(".queue-item").length;
+      const shown=(globalThis.scFindAll?.(".queue-item")??out.querySelectorAll(".queue-item")).length;
+      globalThis.scFindSource?.("magnet",!shown&&magnetIncomplete?"failed":"done",shown);
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
+      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":linkWaitsForWorker("magnet")?"No download worker yet: what you add waits in Up Next. Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       if(!shown&&magnetSetupNeeded)status.textContent=response.discovery_error+(magnetCoverageText?" "+magnetCoverageText:"");
       applyKind();
@@ -5872,11 +6176,16 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;
         status.textContent="SmoothCast restarted. Rejoining and searching again…";paintMagnetSummary(status.textContent);
-        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request();return}
+        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request(job.repeat);return}
       }
       if(!current())return;
+      if(err?.status===429){searchNote="Waiting for another search to finish…";applyKind()}
+      if(await globalThis.scFindTurn?.(err,job,current)){pending=job;return}
+      if(!current())return;
+      globalThis.scFindSource?.("magnet","failed");
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
+      const held=globalThis.scFindHeld?.();if(held){searchNote=held;status.textContent=held;applyKind();return}
       searchNote="";magnetIncomplete=true;
       const message=err.message||"Magnet search unavailable.";
       magnetCoverageText=message.includes("open films are switched off")?magnetCoverageNote({webtorrent:"switched_off"}):"";
@@ -5890,12 +6199,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       paintMagnetSummary(!kept.count&&!kept.total&&magnetSetupNeeded?magnetSummary(0,0,true,true):(kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete"+(kept.total?"":": "+message));  // #9138: the sr-only status is not enough
       }finally{restore()}
     }
-    finally{activeMagnetController=null;busy=false;if(pending)void drain()}
+    finally{activeMagnetController=null;busy=false;if(pending)void drain();else globalThis.scFindSettled?.("magnet")}
   }
   input.addEventListener("input",invalidate);
-  input.addEventListener("input",()=>paintEpisodes(null));
+  input.addEventListener("input",event=>{if(globalThis.scFindKeep?.("magnet",event))return;paintEpisodes(null);episodeNote(false)});
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
+  input.addEventListener("sc-find-resume-magnet",()=>request(true));
+  input.addEventListener("sc-find-shown",()=>syncPicks());  // Show more changes what Select all covers
   button.addEventListener("click",()=>request());
   input.addEventListener("sc-find-source-off",event=>{if(event.detail==="magnet")invalidate()});
 })();
@@ -5907,12 +6218,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const title=$("title"),state=$("state"),dash=$("dashboard");
   if(!home||!top||!pill||!pillTitle||!title||!state||!dash||!home.addEventListener)return;
   let lastNavigatedHash=null;
+  let focusDuringNavigation=null;
   function syncRoomBlade(navigate=false,focusHeading=navigate){
     const target=$(location.hash.slice(1));
     const owner=target&&dash.contains(target)&&target.closest("#homePanel,#projectsPanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
     const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
-    if(selected!=="queuePanel"&&$("queueAddDialog")?.open)$("queueAddDialog").close();
     const previous=dash.getAttribute("data-room-blade")||"";
     if(selected!==previous){
       if(selected)dash.setAttribute("data-room-blade",selected);
@@ -5928,7 +6239,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(!blade||target===blade)window.scrollTo({top:0,behavior:"auto"});
       else if(target.getClientRects().length)target.scrollIntoView({block:"start",behavior:"auto"});
     }
-    if(newNavigation&&focusHeading&&blade&&target){
+    const alreadyFocused=focusDuringNavigation&&focusDuringNavigation===document.activeElement;
+    if(newNavigation)focusDuringNavigation=null;
+    if(newNavigation&&focusHeading&&blade&&target&&!alreadyFocused){
       if((blade===target||["uploadCard","queuePanel","playback","screensPanel"].includes(target.id))&&!target.contains(document.activeElement)){
         const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="projectsPanel"?"projectsHeading":selected==="findPanel"?"findHeading":selected==="mediaPanel"?"mediaHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="videoPanel"?"videoHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
         if(heading&&heading.focus)heading.focus({preventScroll:true});
@@ -5941,6 +6254,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     window.scRestoreScroll?.();
   };
   window.addEventListener("hashchange",()=>syncRoomBlade(true));
+  // A keyboard user can reach the next control before hashchange runs.
+  window.addEventListener("focusin",event=>{
+    if(location.hash!==lastNavigatedHash)focusDuringNavigation=event.target;
+  });
   $("openFindEntry")?.addEventListener("click",event=>{
     // The input is hidden until the blade switches. Preserve modified-link navigation.
     if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
@@ -6078,6 +6395,10 @@ from portal_pane_fingerprint_js import SCRIPT as PANE_FINGERPRINT_JS
 
 JS = JS.replace("@@PANE_FINGERPRINT_JS@@\n", PANE_FINGERPRINT_JS, 1)  # #8237
 
+from portal_page_refresh_carry_js import SCRIPT as REFRESH_CARRY_JS
+
+JS = JS.replace("@@REFRESH_CARRY_JS@@\n", REFRESH_CARRY_JS, 1)  # #8352
+
 from portal_page_build_js import SCRIPT as PAGE_BUILD_JS
 
 JS = JS.replace("@@PAGE_BUILD_JS@@\n", PAGE_BUILD_JS, 1)  # #8237
@@ -6122,6 +6443,18 @@ JS += FIND_HOLD_JS  # #10131
 from portal_find_sources_js import JS as FIND_SOURCES_JS
 
 JS += FIND_SOURCES_JS  # #10133
+
+from portal_find_online_js import JS as FIND_ONLINE_JS
+
+JS += FIND_ONLINE_JS  # #10772, after the scripts whose searches it starts
+
+from portal_find_sections_js import JS as FIND_SECTIONS_JS
+
+JS += FIND_SECTIONS_JS  # #10772, the order of the results and Show more
+
+from portal_media_servers_js import JS as MEDIA_SERVERS_JS
+
+JS += MEDIA_SERVERS_JS  # #493
 
 from portal_page_update_js import JS as UPDATE_JS
 

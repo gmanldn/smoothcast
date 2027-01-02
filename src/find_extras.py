@@ -23,7 +23,9 @@ from store import Store
 # id -> (row title, what it does). Every switch is on until the host unticks it.
 FEATURES = {
     "auto_search": ("Automatic search",
-                    "Each imported title, episode or new release is searched with your addons, one at a time."),
+                    "Find searches online by itself after a pause in typing, and each imported title, episode "
+                    "or new release is searched with your addons, one at a time. Off: only SmartFind, Enter and "
+                    "the source buttons search online."),
     "film_lists": ("Film list import",
                    "Paste titles, or a Letterboxd or Rotten Tomatoes list copied or exported as CSV. "
                    "SmoothCast does not fetch list pages from those sites."),
@@ -71,6 +73,23 @@ class Features:
 
     def save(self, value: dict) -> bool:
         return self.store.write({"features": {**self.read(), **value}})
+
+
+_switches: tuple[tuple, dict] = ((), {})
+
+
+def switch_on(name: str) -> bool:
+    """One saved switch, re-read only when the file changed: room status asks several times a second."""
+    global _switches
+    features = Features()
+    try:
+        found = features.store.path.stat()
+        key: tuple = (str(features.store.path), found.st_ino, found.st_mtime_ns, found.st_size)
+    except OSError:
+        key = (str(features.store.path),)
+    if _switches[0] != key:
+        _switches = (key, features.read())
+    return _switches[1][name]
 
 
 def _state(path: Path | None) -> Store:

@@ -323,3 +323,80 @@ def test_launcher_emitting_invalid_utf8_never_crashes_or_qualifies(tmp_path):
 printf '%s\n' 'QUALIFY {"ran":true}'""")
     result = probe.qualify(launcher, lan_ip=None)
     assert not result.verified and set(result.checks.values()) == {"not_run"}
+
+
+def test_the_isolation_test_runs_fixed_code_with_plain_data(monkeypatch, tmp_path):
+    """Through the Ubuntu helper only data is passed; other launchers also get the file's own text."""
+    import json
+    import subprocess
+    import sys
+    import link_ubuntu_limit
+    wrapper = tmp_path / "launcher"
+    wrapper.write_text(f'#!/bin/sh\nexec {link_ubuntu_limit.HELPER} peer "$@"\n', encoding="utf-8")
+    spec = {"test": "peer", "targets": []}
+    assert probe._test_command(str(wrapper), "/py", spec) == [str(wrapper), "isolation-test", json.dumps(spec)]
+    wrapper.write_text('#!/bin/sh\nexec /py script "$@"\n', encoding="utf-8")
+    command = probe._test_command(str(wrapper), "/py", spec)
+    source = Path(__file__).resolve().parents[1] / "scripts" / "link_isolation_test.py"
+    assert command == [str(wrapper), "/py", "-I", "-c", source.read_text(encoding="utf-8"), json.dumps(spec)]
+    hostile = {"test": "isolation", "loopback": 1, "metadata": "127.0.0.1", "canary": "/nonexistent",
+               "tag": "smoothcast-qualify-0\nprint('RAN')"}
+    for data in (json.dumps(hostile), json.dumps({"test": "__import__"}), "print('RAN')"):
+        done = subprocess.run([sys.executable, "-I", str(source), data], capture_output=True, text=True, timeout=30)
+        assert done.returncode != 0 and "QUALIFY" not in done.stdout and "RAN" not in done.stdout
+
+
+def test_a_tool_one_byte_over_the_limit_is_refused(tmp_path, monkeypatch):
+    assert 110_374_912 < probe.TOOL_LIMIT <= 112 << 20  # FFprobe 9.1 for Windows is the largest
+    tool = tmp_path / "ffprobe"
+    with tool.open("wb") as handle:
+        handle.truncate(probe.TOOL_LIMIT + 1)
+    assert probe._identity(str(tool)) is None
+    monkeypatch.setattr(probe, "TOOL_LIMIT", 64)
+    tool.write_bytes(b"x" * 64)
+    assert probe._identity(str(tool))["size"] == 64
+    tool.write_bytes(b"x" * 65)
+    assert probe._identity(str(tool)) is None
+
+
+def test_a_large_tool_is_hashed_whole_and_again_after_any_change(tmp_path, monkeypatch):
+    import hashlib
+    import os
+    monkeypatch.setattr(probe, "_HASH_EACH_TIME", 1 << 20)
+    tool, data = tmp_path / "ffprobe", bytearray(3 << 20)
+    tool.write_bytes(data)
+    first = probe._identity(str(tool))
+    assert first["sha256"] == hashlib.sha256(data).hexdigest() and probe._identity(str(tool)) == first
+    times = tool.stat()
+
+    def changed():
+        with tool.open("rb") as handle:
+            return probe._changed_at(handle)
+
+    before = changed()
+    data[-1] = 1  # the last byte only; the same size and the old time
+    until = time.monotonic() + 5
+    while changed() == before and time.monotonic() < until:  # a coarse clock
+        with tool.open("r+b") as handle:
+            handle.seek(-1, 2)
+            handle.write(b"\x01")
+        os.utime(tool, ns=(times.st_atime_ns, times.st_mtime_ns))
+    second = probe._identity(str(tool))
+    assert second["mtime_ns"] == first["mtime_ns"] and second["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+def test_earlier_receipts_stay_valid(tmp_path, monkeypatch):
+    """The larger limit changes no field of a receipt, so nobody has to qualify again."""
+    import hashlib
+    import json
+    monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "receipt.json")
+
+    def written_before(path):
+        found, data = Path(path).stat(), Path(path).read_bytes()
+        return {"path": str(path), "size": len(data), "mtime_ns": found.st_mtime_ns,
+                "sha256": hashlib.sha256(data).hexdigest()}
+    launcher, tool = script(tmp_path, "exit 0"), script(tmp_path, "exit 0", "yt-dlp")
+    probe.cache_path().write_text(json.dumps({
+        "schema": 3, "launcher": written_before(launcher), "engines": {"yt-dlp": written_before(tool)},
+        "verified": True, "checks": {name: "pass" for name in probe.CHECKS}, "detail": ""}))
+    assert probe.is_verified(launcher, {"yt-dlp": tool})

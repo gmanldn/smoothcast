@@ -1,7 +1,7 @@
 """Daemon room acquisition (#3439, #2007), independent of playback.
 
 Owner permissions are captured at room creation. Completed downloads go to
-Up Next; only explicit Cast now can cast to a free TV (#8641). Qualification
+Up Next; only explicit Cast now casts, taking over the TV (#10638). Qualification
 runs off-thread; tests skip it unless injected. The journal remains the
 single admission and delivery authority across worker refreshes.
 """
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import threading
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -19,6 +20,7 @@ import task_runtime
 from config_defaults import DEFAULTS
 
 KINDS = ("youtube", "magnet")
+CLOSE_SECONDS = 4.0  # below the grace a service manager or container gives before it kills
 
 
 def link_kinds(cfg: dict) -> tuple[str, ...]:
@@ -39,7 +41,7 @@ class DaemonLinks:
                  provider_factory: Callable | None = None,
                  prepare: Callable | None = None,
                  spawn: Callable[[str, Callable[[], None]], None] = _start_thread,
-                 log: Callable[[str], object] = print,
+                 log: Callable[[str], object] = partial(print, flush=True),  # a pipe would hold it until exit
                  playback: Callable[[], object] = lambda: None) -> None:
         self.server = server
         self.root = Path(uploads_root) / "link-acquisitions"
@@ -52,6 +54,7 @@ class DaemonLinks:
         self._closed = False
         self._catalogue_scope: task_runtime.Scope | None = None
         self._deferred_scope: task_runtime.Scope | None = None
+        self._setup_scope: task_runtime.Scope | None = None
         self.provider: Any = None
         # One feed for every provider: it holds the throttle hysteresis (#10113).
         self._playback = link_playback_feed.PlaybackFeed(playback)
@@ -62,20 +65,24 @@ class DaemonLinks:
         return provider
 
     def attach(self) -> None:
-        """Publish the provider, jobs when a worker is ready, then qualify search off-thread."""
+        """Publish the provider and, for allowed kinds, the job store; then qualify search off-thread."""
         try:
             import link_acquisition
             factory = self._factory or link_acquisition.CommandProvider
             provider = self.provider = self._new_provider(factory, link_kinds(self.cfg))
             self.server.link_readiness_provider = provider
             self.server.refresh_link_readiness = self.refresh_readiness
-            if any(provider.capabilities().values()):
+            if provider.kinds:  # before any worker is ready: links wait as visible rows (#10581)
                 self._publish()
         except Exception as exc:  # noqa: BLE001 - optional; the room serves without links
             self._report("SmoothCast link acquisition unavailable: " + type(exc).__name__)
             return
         self._start_search(provider)
         self._start_catalogue_maintenance()
+        if self._prepare is None:
+            import link_auto
+            from link_setup import prepare_room
+            self._setup_scope = link_auto.start(self, prepare_room, link_acquisition.CommandProvider)
 
     def _current_catalogue_provider(self):
         with self._lock:
@@ -112,12 +119,17 @@ class DaemonLinks:
         if not provider.kinds and not metadata:
             return
         if prepare is None:
-            from functools import partial
             from link_setup import prepare_room
             prepare = partial(prepare_room, metadata=metadata)
 
         def work() -> None:
             try:
+                if "magnet" in provider.kinds:
+                    # Every automatic update restarts the room, so this repeats until repaired (#9905).
+                    import link_diagnostics
+                    notice = link_diagnostics.download_tools_notice()
+                    if notice:
+                        self._report("SmoothCast: " + notice)
                 _ok, message = prepare(provider)
                 self._report("SmoothCast external search: " + message)
                 self._publish()
@@ -201,7 +213,7 @@ class DaemonLinks:
                     self.provider = self.server.link_readiness_provider = candidate
                     self.server.link_restart_kinds = frozenset()
                     self._clear_deferred_locked()
-                    return "ready"
+                    return "ready" if any(fresh.values()) else "search_only"
                 # Busy or unavailable journals remain untouched.
                 self.server.link_restart_kinds = frozenset(k for k, ok in fresh.items() if ok and not live.get(k))
                 if (not any(ok and not fresh.get(k) for k, ok in live.items())
@@ -232,8 +244,8 @@ class DaemonLinks:
             stopping = getattr(server, "stopping", None)
             if stopping is not None and stopping.is_set():
                 return
-            if not (provider.search_available() or provider.magnet_search_available()
-                    or any(provider.capabilities().values())):
+            # Opening the store reads its journal; it starts no worker and no network traffic.
+            if not (provider.kinds or provider.search_available() or provider.magnet_search_available()):
                 return
 
             server.link_jobs = link_acquisition.LinkJobs(
@@ -243,11 +255,12 @@ class DaemonLinks:
         with self._lock:
             self._closed = True
             self._clear_deferred_locked()
-            if self._catalogue_scope is not None:
-                self._catalogue_scope.cancel()
+            for scope in (self._catalogue_scope, self._setup_scope):
+                if scope is not None:
+                    scope.cancel()
             jobs = getattr(self.server, "link_jobs", None)
         if jobs is not None:
-            jobs.close()
+            jobs.close(wait=CLOSE_SECONDS)  # the process ends next, and would cut the clean-up short
 
     def _report(self, message: str) -> None:
         try:

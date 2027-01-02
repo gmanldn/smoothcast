@@ -35,7 +35,7 @@ def check(executable: Path, arguments: list[str], expected: str) -> None:
         )
 
 
-def check_media_probe(executable: Path) -> None:
+def check_media_probe(executable: Path) -> bool:
     """Prove the frozen CLI's media probe is wired and self-consistent (#530).
 
     Only ``<tool> -version`` runs; no media, display or receiver. The report
@@ -62,6 +62,37 @@ def check_media_probe(executable: Path) -> None:
         raise RuntimeError(
             f"media probe exit {result.returncode} disagrees with ok={report['ok']}"
         )
+    return bool(report["ok"])
+
+
+def check_media_selftest(executable: Path) -> None:
+    """Convert a short film with the frozen app's real cast commands (#530); no GUI or receiver."""
+    result = subprocess.run(
+        [str(executable), "--_smoothcast-media-selftest"], stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=300, cwd=executable.parent,
+    )
+    if result.returncode:
+        raise RuntimeError(f"frozen media self-test failed ({result.returncode}): "
+                           f"{result.stderr[-1500:]} {result.stdout[-1500:]}")
+
+
+def _compare(legal: Path, name: str, source: Path) -> None:
+    packaged = legal / name
+    if (not packaged.is_file()
+            or packaged.read_bytes().replace(b"\r\n", b"\n")
+            != source.read_bytes().replace(b"\r\n", b"\n")):
+        raise RuntimeError(f"Missing or modified SmoothCast legal file: {packaged}")
+
+
+def legal_folder(executable: Path) -> Path:
+    if executable.parent.parent.name == "Contents":
+        return executable.parent.parent / "Resources" / "legal"
+    return executable.parent / "_internal" / "legal"
+
+
+def check_third_party_legal(executable: Path, source_root: Path = ROOT) -> None:
+    """The same for the licence of the tables taken from OpenCC."""
+    _compare(legal_folder(executable), "OpenCC-LICENSE.txt", source_root / "src" / "smoothcast_assets" / "OpenCC-LICENSE.txt")
 
 
 def check_project_legal(executable: Path, source_root: Path = ROOT) -> None:
@@ -71,31 +102,29 @@ def check_project_legal(executable: Path, source_root: Path = ROOT) -> None:
     manifest still verifies exact packaged bytes against the native artifact;
     this source comparison normalizes that platform line-ending difference.
     """
-    if executable.parent.parent.name == "Contents":
-        legal = executable.parent.parent / "Resources" / "legal"
-    else:
-        legal = executable.parent / "_internal" / "legal"
     for name, source in (
         ("LICENSE", source_root / "LICENSE"),
         ("SmoothCast-NOTICE.txt", source_root / "packaging" / "SmoothCast-NOTICE.txt"),
     ):
-        packaged = legal / name
-        if (not packaged.is_file()
-                or packaged.read_bytes().replace(b"\r\n", b"\n")
-                != source.read_bytes().replace(b"\r\n", b"\n")):
-            raise RuntimeError(f"Missing or modified SmoothCast legal file: {packaged}")
+        _compare(legal_folder(executable), name, source)
 
 
 def verify(dist: Path) -> None:
     executable = console_executable(dist)
     check_project_legal(executable)
+    check_third_party_legal(executable)
     # Do not launch the normal GUI or the HLS server. All probes exit promptly.
     check(executable, ["--version"], "SmoothCast v")
     check(executable, ["--version"], "+g")  # the artefact must name its commit
     check(executable, ["--_smoothcast-catt", "--help"], "Usage:")
     expected = hashlib.sha256(ICON.read_bytes()).hexdigest()
     check(executable, ["--_smoothcast-package-check"], expected)
-    check_media_probe(executable)
+    # The MSI job checks Windows after FFmpeg is added; Homebrew's FFmpeg may lack captions.
+    if check_media_probe(executable) and sys.platform == "linux":
+        check_media_selftest(executable)
+        print("frozen media self-test: passed")
+    else:
+        print("frozen media self-test: NOT RUN here (needs Linux with FFmpeg)")
 
 
 if __name__ == "__main__":

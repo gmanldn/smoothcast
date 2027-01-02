@@ -115,6 +115,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #findChips button{min-height:44px;padding:var(--sc-space-sm) 13px}
 #findPanel #findChips button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
 #findPanel .find-results-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sc-space-sm);margin-top:18px}
+#findPanel #findOnlineStatus{margin:var(--sc-space-md) 0 0;font-weight:600}
 #findPanel .find-results-head h3{margin:0;font-size:1.1rem}
 #findPanel #findStatus{margin:6px 0 var(--sc-space-md);overflow-wrap:anywhere}
 #findPanel .find-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 18px}
@@ -146,6 +147,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel .find-work-noposter{display:inline-block;background:var(--line);border-radius:var(--sc-radius-sm)}
 #findPanel .find-work-details>summary img[hidden]{display:none}
 #findPanel .find-list .find-work-details strong{font-size:.9rem;line-height:1.25;min-width:0;flex:1}
+#findPanel .find-list .find-work-link{display:block;font-size:.8rem;font-weight:400}
 #findPanel .find-work-details>.muted,#findPanel .find-work-empty{font-size:.8rem;line-height:1.3;padding:var(--sc-space-xs) var(--sc-space-sm) 6px;overflow-wrap:anywhere}
 #findPanel #magnetResults .queue-item{padding:var(--sc-space-xs) var(--sc-space-sm);gap:var(--sc-space-sm)}
 #findPanel #magnetResults .find-pick{width:20px;min-width:20px;flex:0 0 20px}
@@ -182,7 +184,6 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #queuePanel .queue-add-links :is(a,button):focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 @media(max-width:560px){#queuePanel .queue-add-links{flex-basis:100%}#queuePanel .queue-add-links :is(a,button){flex:1 1 auto}}
 #queuePanel #linkAcquisition{margin-top:var(--sc-space-md);min-width:0;box-shadow:none;border:1px solid var(--line);padding:var(--sc-space-md)}
-#linkAcquisition>summary{font-weight:750;cursor:pointer;min-height:44px;align-content:center}
 #linkForm{display:grid;gap:var(--sc-space-sm)}#linkForm label{margin:0}#linkForm input[type="text"]{min-width:0}#linkForm button{justify-self:start;max-width:100%}
 #linkForm .toggle{border-top:1px solid var(--line);padding-top:10px}#linkAvailability{margin:var(--sc-space-sm) 0;overflow-wrap:anywhere}
 #libraryCopiesPanel,#linkJobPanel{margin:var(--sc-space-md) 0 0;padding:10px;border:1px solid var(--line);border-radius:var(--sc-radius-sm);box-shadow:none}
@@ -447,9 +448,50 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .host-setting{display:grid;gap:6px;align-content:start}
 .tracker-manager{display:grid;gap:var(--sc-space-sm);min-width:0;margin-top:var(--sc-space-md)}
 .tracker-heading{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sc-space-sm)}
-#magnetSettingsPanel #addonRows button{min-width:44px}
-#magnetSettingsPanel #addonStatus[data-ok="true"]{color:var(--ok)}
-#magnetSettingsPanel #addonStatus[data-ok="false"]{color:var(--danger)}
+#magnetSettingsPanel :is(#addonRows,#indexerRows) button{min-width:44px}
+#magnetSettingsPanel :is(#addonStatus,#indexerStatus,#dhtStatus)[data-ok="true"]{color:var(--ok)}
+#magnetSettingsPanel :is(#addonStatus,#indexerStatus,#dhtStatus)[data-ok="false"]{color:var(--danger)}
+#magnetSettingsPanel>#sourceSummary{margin:0 0 var(--sc-space-sm);padding:var(--sc-space-md);border-left:3px solid var(--ok);background:var(--input);font-weight:600}
+#magnetSettingsPanel>#sourceSummary[data-tone="bad"]{border-left-color:var(--warn)}
+#magnetSettingsPanel>#sourceSummary:empty{display:none}
+#magnetSettingsPanel .source-group{margin-top:var(--sc-space-xl)}
+#magnetSettingsPanel .source-group>h5{margin:0;font-size:1.05rem}
+#magnetSettingsPanel .source-group>p{margin:var(--sc-space-xs) 0 0;color:var(--muted)}
+#magnetSettingsPanel .source-card{padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
+#magnetSettingsPanel .source-card>p{margin:0}
+#magnetSettingsPanel .source-card .tracker-heading h6{font-size:.95rem}
+#magnetSettingsPanel .source-state{margin:0;font-size:.84rem;font-weight:600;color:var(--muted)}
+#magnetSettingsPanel .source-state[data-tone="good"]{color:var(--ok)}
+#magnetSettingsPanel .source-state[data-tone="bad"]{color:var(--danger)}
+#magnetSettingsPanel .source-state[data-tone="todo"]{color:var(--text)}
+#indexerForm{display:grid;gap:var(--sc-space-md);min-width:0;padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
+#indexerForm[hidden],#indexerMore[hidden],#prowlarrKeyForm[hidden],#prowlarrActions>[hidden],#magnetSettingsPanel .source-second[hidden]{display:none}
+#indexerForm p,#magnetSettingsPanel .source-second p{margin:0}
+#magnetSettingsPanel .setup-steps{display:grid;gap:var(--sc-space-xs);margin:0;padding-left:1.4em}
+#magnetSettingsPanel .setup-steps[hidden]{display:none}
+#magnetSettingsPanel .setup-steps li{display:list-item;padding-left:var(--sc-space-xs);font-size:.9rem;line-height:1.5}
+#magnetSettingsPanel .indexer-elsewhere{display:grid;gap:var(--sc-space-md);min-width:0}
+#prowlarrHere p{margin:0}
+#prowlarrHere #indexerState{font-size:1rem}
+#prowlarrStep:not(:empty){margin-top:var(--sc-space-xs)}
+#prowlarrLink{display:inline-flex;align-items:center;min-height:44px;padding:0 var(--sc-space-md);border:1px solid var(--entry-outline);border-radius:var(--r-md);background:var(--entry-fill);color:var(--entry-text);font-weight:650;text-decoration:none}
+#prowlarrActions:not(:has(>:not([hidden]))){display:none}
+#indexerForm .source-field,#prowlarrKeyForm{display:grid;gap:var(--sc-space-xs);min-width:0}
+#indexerForm .source-field label,#prowlarrKeyForm label{margin:0;font-weight:600}
+#indexerForm .source-field input,#prowlarrKeyForm input{width:100%;min-width:0;min-height:44px;margin:0}
+#indexerForm code{overflow-wrap:anywhere}
+#magnetSettingsPanel .indexer-row>details{flex:1 1 100%;min-width:0}
+#indexerAddressNote:empty,#indexerStatus:empty{display:none}
+#magnetSettingsPanel .setup-result{margin:0;padding:var(--sc-space-md);border-left:3px solid var(--line);background:var(--input);font-weight:600}
+#magnetSettingsPanel .setup-result[data-ok="true"]{border-left-color:var(--ok)}
+#magnetSettingsPanel .setup-result[data-ok="false"]{border-left-color:var(--danger)}
+#magnetSettingsPanel .indexer-row .indexer-about{display:grid;flex:1 1 200px;gap:var(--sc-space-xs);min-width:0}
+#magnetSettingsPanel .indexer-row .indexer-about>*{overflow-wrap:anywhere}
+#magnetSettingsPanel .indexer-ticks{display:flex;flex:1 1 100%;flex-wrap:wrap;gap:0 var(--sc-space-md);min-width:0;margin:0;padding:0;border:0}
+#magnetSettingsPanel .indexer-ticks legend{padding:0;font-weight:600}
+#magnetSettingsPanel .indexer-note{color:var(--danger);font-size:.84rem}
+#magnetSettingsPanel .indexer-ticks label{display:flex;align-items:center;gap:var(--sc-space-xs);min-height:44px;margin:0}
+#magnetSettingsPanel :is(#addonRows,#indexerRows) input[type="checkbox"]{flex:0 0 20px;width:20px;height:20px;min-height:20px;margin:0;padding:0;accent-color:var(--accent)}
 #magnetEpisodes{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}
 #magnetEpisodes[hidden]{display:none}
 #magnetEpisodes label{display:flex;align-items:center;gap:6px;min-width:0;margin:0;font-size:.85rem}
@@ -485,7 +527,7 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .tracker-manager details{min-width:0}
 .tracker-manager details>summary{cursor:pointer;padding:6px 0}
 #magnetTrackerRows{max-height:420px;overflow:auto;overscroll-behavior:contain;grid-auto-rows:max-content}
-@media(max-width:760px){.tracker-row-actions button{min-height:44px;min-width:44px}}
+@media(max-width:760px){.tracker-row-actions button{min-height:44px;min-width:44px}.tracker-manager .row-tick{display:flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}}
 .host-setting select{width:100%;min-height:40px}
 #homePanel .home-action{min-height:44px;flex-direction:row;align-items:center;gap:var(--sc-space-sm);padding:9px 10px;border-color:var(--line);background:transparent;transition:none}
 #homePanel .home-action:hover,#homePanel .home-action:active{transform:none}
@@ -722,7 +764,6 @@ input[type="file"]:disabled::file-selector-button{background:var(--button-disabl
 #queuePanel .queue-actions button[data-queue-action="remove"]{margin-left:auto;background:transparent;color:var(--danger)}
 #queuePanel #uploadCard,#queuePanel #linkAcquisition{padding:14px var(--sc-space-lg)}
 #queuePanel #linkAcquisition{padding-block:2px}
-#queuePanel #linkAcquisition[open]{padding-bottom:14px}
 /* Find, Mesh and Settings. */
 #findPanel .find-search{margin:14px 0 18px}
 #findPanel #findInput{background:var(--input)}
@@ -881,6 +922,7 @@ input[type="file"]:disabled::file-selector-button{background:var(--button-disabl
 #scBoot strong{font-size:clamp(2rem,7vw,4rem);letter-spacing:-.045em}
 #scBoot span{color:var(--boot-text);font-size:clamp(1rem,3vw,1.45rem);max-width:min(90vw,42rem);margin-inline:auto;text-wrap:balance}
 html.sc-boot body>:not(#scBoot):not(script){visibility:hidden}
+html.sc-boot.sc-same-pane body>#appBar{visibility:visible;pointer-events:none}
 html.sc-boot #scBoot{visibility:visible}
 #scBoot.sc-boot-fade{opacity:0;pointer-events:none;transition:opacity 150ms ease-out}
 #scBootHint{color:var(--boot-text);max-width:min(85vw,30rem);margin:var(--sc-space-lg) auto 0}
@@ -994,6 +1036,11 @@ CSS += r"""
 from portal_page_update_details_js import CSS as UPDATE_DETAILS_CSS  # noqa: E402
 
 CSS += UPDATE_DETAILS_CSS
+
+# Films from the home's own media servers (#493).
+from portal_media_servers_js import CSS as MEDIA_SERVERS_CSS
+
+CSS += MEDIA_SERVERS_CSS
 
 # Live front page layout (#3983, #3985): its own module, appended last (#4123).
 from portal_page_live_css import LIVE_CSS  # noqa: E402

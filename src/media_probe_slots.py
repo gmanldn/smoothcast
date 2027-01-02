@@ -8,6 +8,7 @@ import time
 from typing import Any, Callable, Iterator, TypeVar
 
 from async_jobs import UserFacingError
+import errors
 
 
 class StreamError(RuntimeError):
@@ -20,6 +21,12 @@ class StreamPreparationError(StreamError, UserFacingError):
 
 class ProbeBusy(StreamPreparationError):
     """No probe slot came free in time. Nothing is known about the file: never discard it for this."""
+
+
+def refusal_words(exc: BaseException) -> str:
+    """What to tell the room when the probe refused a file, or "" for any other failure."""
+    code = str(getattr(exc, "code", ""))
+    return errors.CATALOGUE[code].message if code.startswith("media.probe_") and code in errors.CATALOGUE else ""
 
 
 BUSY = "SmoothCast is busy checking other files. Try again in a moment."

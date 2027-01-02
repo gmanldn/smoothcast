@@ -373,6 +373,15 @@ def _magnet_answer_cache_forgotten():
 
 
 @pytest.fixture(autouse=True)
+def _no_download_tools_of_our_own(monkeypatch):
+    """A test never downloads aria2c, slirp4netns or bwrap (#10788); test_link_tools.py turns them on, with a fake web."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "src"))
+    import link_tools
+
+    monkeypatch.setattr(link_tools, "_row", lambda _name: {})
+
+
+@pytest.fixture(autouse=True)
 def _no_real_owner_checkout_sync(monkeypatch):
     """Lifecycle tests must never fast-forward the developer's real checkout (#2961)."""
     monkeypatch.setenv("SMOOTHCAST_NO_OWNER_SYNC", "1")
@@ -757,7 +766,8 @@ def _run_node_from_file(real_run, args, *a, **kw):
         script = os.path.join(directory, "script.js")
         with open(script, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(source)
-        kw["stdin"] = _sp.DEVNULL
+        if kw.get("input") is None:  # subprocess refuses both; an -e script may read its input
+            kw["stdin"] = _sp.DEVNULL
         tail = args[2:] if args[1] == "-" else []
         return real_run([args[0], script, *tail], *a, **kw)
 

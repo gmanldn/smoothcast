@@ -69,11 +69,13 @@ def test_failed_cast_offers_one_click_try_again_that_recovers_once(journey):  # 
     assert until(lambda: not _offer(host)["shown"], 10), "the spent offer is still shown"
 
     # The same offer pressed again (a stale tab, a double click): the room refuses it with 409.
-    assert not j.problems, j.problems
+    # A picture asked for as the track restarts is answered "media changed" (src/portal_cover_route.py).
+    cover = "host POST /api/cover -> 409"
+    assert set(j.problems) <= {cover}, j.problems
     with host.expect_response(lambda r: r.url.endswith("/api/action") and r.request.method == "POST",
                               timeout=15000) as reply:
         host.evaluate("""token => { const b = document.getElementById('recoverCast');
           b.dataset.token = token; b.hidden = false; b.disabled = false; b.click(); }""", spent)
     assert reply.value.status == 409, f"a spent recovery offer returned {reply.value.status}"
-    assert j.problems == ["host POST /api/action -> 409"], j.problems
+    assert [p for p in j.problems if p != cover] == ["host POST /api/action -> 409"], j.problems
     assert ".m3u8" in (j.receiver._content_id or ""), "the refused second press disturbed playback"

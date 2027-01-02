@@ -10,6 +10,7 @@ migrate; never read these keys by literal outside this module.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import math
 
@@ -88,6 +89,8 @@ class PortalSettings:
     library_indexer: bool = True   # index the house libraries in the background
     port_custom: bool = False      # the user chose `port` (otherwise it is an automatic leftover)
     survey_scan: bool = True       # Room site survey may run its light LAN sweep (#710)
+    tv_apps: bool = False          # answer the Jellyfin apps on this house's TVs and phones (#435)
+    https: bool = False            # also serve the room over HTTPS with the owner's certificate (#340)
 
     @classmethod
     def from_config(cls, cfg: dict) -> "PortalSettings":
@@ -99,7 +102,21 @@ class PortalSettings:
                    house_pin=_flag(cfg, "house_pin_enabled", False),
                    library_indexer=_flag(cfg, "library_indexer", True),
                    port_custom=_flag(cfg, "portal_port_custom", False),
-                   survey_scan=_flag(cfg, "survey_scan", True))
+                   survey_scan=_flag(cfg, "survey_scan", True),
+                   tv_apps=_flag(cfg, "tv_apps", False),
+                   https=_flag(cfg, "portal_https", False))
+
+
+def tv_apps_wanted(cfg: dict, env: Mapping[str, str]) -> bool:
+    """Whether to answer Jellyfin apps: ``SMOOTHCAST_TV_APPS`` of 0 or 1 wins over the saved setting."""
+    forced = env.get("SMOOTHCAST_TV_APPS", "").strip()
+    return forced == "1" if forced in ("0", "1") else PortalSettings.from_config(cfg).tv_apps
+
+
+def https_wanted(cfg: dict, env: Mapping[str, str]) -> bool:
+    """Whether to serve HTTPS as well: ``SMOOTHCAST_HTTPS`` of 0 or 1 wins over the saved setting."""
+    forced = env.get("SMOOTHCAST_HTTPS", "").strip()
+    return forced == "1" if forced in ("0", "1") else PortalSettings.from_config(cfg).https
 
 
 def _number(cfg: dict, key: str, default: float, lo: float, hi: float) -> float:
@@ -128,6 +145,22 @@ def _deadline(cfg: dict, key: str) -> float:
 STRIP_MODES = ("autogain", "manual")   # Live master strip mode (#5044)
 STRIP_DB = 12.0                        # dB bound; mirrors tone_knobs.MAX_DB (tested)
 LOUDNESS_MODES = ("off", "programme", "album", "streaming")
+
+
+@dataclass(frozen=True)
+class TranscriptSettings:
+    """The host's choices: keep transcripts on this computer's disk, read films without a press, and with which model."""
+
+    keep: bool
+    unasked: bool
+    model: str  # a larger speech model by its name, or "standard"
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "TranscriptSettings":
+        from config_defaults import DEFAULTS
+        return cls(keep=cfg.get("keep_transcripts", DEFAULTS["keep_transcripts"]) is True,
+                   unasked=cfg.get("transcribe_unasked", DEFAULTS["transcribe_unasked"]) is True,
+                   model=str(cfg.get("speech_model", DEFAULTS["speech_model"])))
 
 
 @dataclass(frozen=True)
@@ -224,6 +257,7 @@ class PlaybackSettings:
     auto_next: bool = DEFAULT_AUTO_NEXT  # play the next queued item when one finishes
     auto_shutdown: bool = False    # close the app once playback is cleaned up
     skip_intro_auto: bool = False  # jump past chapter-named intros without a press (#9330)
+    auto_transcript: bool = False  # transcribe film files without a press (#10178)
     auto_crop: bool = False        # detect and crop black bars before casting (#54)
     auto_deinterlace: bool = False  # deinterlace clearly interlaced films (#54)
 
@@ -237,6 +271,7 @@ class PlaybackSettings:
                    shuffle_seed=int(_number(cfg, "shuffle_seed", 1, 1, 9999)),
                    auto_shutdown=_flag(cfg, "auto_shutdown", False),
                    skip_intro_auto=_flag(cfg, "skip_intro_auto", False),
+                   auto_transcript=_flag(cfg, "auto_transcript", False),
                    auto_crop=_flag(cfg, "auto_crop", False),
                    auto_deinterlace=_flag(cfg, "auto_deinterlace", False))
 

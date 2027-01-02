@@ -86,7 +86,7 @@ def mock_torrent(monkeypatch, tmp_path):
                                         "behaviorHints": {"videoSize": len(PAYLOAD)}}]}).encode()
 
     def run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-            retune=None, started=None):
+            retune=None, started=None, peers=None):
         assert tool == provider.tools["magnet"]
         assert not cancelled()
         assert "--enable-rpc=false" in args and "--seed-time=0" in args
@@ -108,6 +108,9 @@ def mock_torrent(monkeypatch, tmp_path):
             payload = PAYLOAD[:-1] if fixture.failure == "size" else PAYLOAD
             (directory / "payload" / NAME).write_bytes(payload)
             progress(len(payload), len(PAYLOAD))
+            peers(5, 2)
+            row = fixture.jobs.snapshot(OWNER)[0]
+            fixture.counted = (row["stage"], row["connections"], row["live_seeds"])
 
     def media_probe(command, cancel, **kwargs):
         fixture.probes.append(command)
@@ -189,6 +192,15 @@ def test_mock_torrent_reaches_queue_once(mock_torrent, entry):
     assert len(fixture.delivered) == 1 and len(fixture.scheduled) == 1
 
 
+def test_mock_torrent_row_counts_its_peers_only_while_it_runs(mock_torrent):
+    fixture = mock_torrent
+    fixture.jobs.submit(OWNER, "magnet:?xt=urn:btih:" + fixture.digest, "fixture-request")
+    _drain(fixture)
+    assert fixture.counted == ("downloading", 5, 2)
+    row = fixture.jobs.snapshot(OWNER)[0]
+    assert row["stage"] == "ready" and row["connections"] is row["live_seeds"] is None
+
+
 @pytest.mark.parametrize("failure,commands,probes,terminal", [
     ("infohash", ["metadata"], 0, "failed"),
     ("revoked", ["metadata"], 0, "cancelled"),
@@ -215,10 +227,11 @@ def test_mock_torrent_search_remains_available_when_worker_identity_changes(mock
     Path(fixture.provider.tools["magnet"]).write_text("replaced engine", encoding="utf-8")
     url = _search(fixture)
     assert not fixture.jobs.capabilities()["magnet"]
-    with pytest.raises(links.LinkError) as error:
-        fixture.jobs.submit(OWNER, url, "fixture-request")
-    assert error.value.status == 503
-    assert not fixture.jobs.snapshot() and not fixture.scheduled and not fixture.delivered
+    receipt = fixture.jobs.submit(OWNER, url, "fixture-request")
+    # #10581: kept as one waiting row; the unverified engine is never started.
+    (row,) = fixture.jobs.snapshot(OWNER)
+    assert row["id"] == receipt and row["stage"] == "blocked" and row["error"]
+    assert not fixture.scheduled and not fixture.commands and not fixture.delivered
 
 
 @pytest.mark.parametrize("peer", [False, True])
@@ -300,9 +313,8 @@ def test_mock_torrent_replays_accepted_receipt_after_worker_identity_changes(moc
     assert pending["id"] == receipt and pending["stage"] == "pending"
     assert len(fixture.scheduled) == 1 and not fixture.commands and not fixture.delivered
 
-    with pytest.raises(links.LinkError) as error:
-        jobs.submit(OWNER, url, "new-request")
-    assert error.value.status == 503
+    # #10581: a second request for the same source joins its row and starts nothing more.
+    assert jobs.submit(OWNER, url, "new-request") == receipt and len(jobs.snapshot(OWNER)) == 1
 
     different = "magnet:?xt=urn:btih:" + "f" * 40
     with pytest.raises(links.LinkError) as error:

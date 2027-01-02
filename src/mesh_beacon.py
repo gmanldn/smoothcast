@@ -16,6 +16,7 @@ Behaviour
 * Seeds: when multicast yields nothing, configured seed addresses and addresses
   gossiped in ``WELCOME`` are contacted by unicast, and peers not heard over
   multicast get unicast heartbeats, so a multicast-hostile network still works.
+  A seed that has not answered is greeted again quickly, then every 5 s.
 * Loop and abuse protection: own beacons ignored, datagrams limited to 512 bytes,
   per-source token buckets, bounded peer table (the newest unknown node is
   refused, never an established one), non-LAN sources ignored.
@@ -42,8 +43,9 @@ MAX_PEERS = mesh_model.MAX_NODES
 MAX_HINTS = 6
 HEARTBEAT_S = 1.0
 BURST_OFFSETS_S = (0.0, 0.1, 0.3, 0.7, 1.5)
-SEED_DELAY_S = 2.0
+SEED_DELAY_S = 1.1                # after the multicast burst has had its answers
 SEED_RETRY_S = 5.0
+SEED_REPEATS_S = (0.55, 0.55, 0.55)  # after the first hello: one lost datagram must not cost a whole retry
 UNICAST_AFTER_S = 2.5            # no multicast from a peer for this long -> unicast beats
 PEER_FORGET_S = 300.0
 RIVAL_WINDOW_S = 5.0
@@ -284,6 +286,7 @@ class BeaconConfig:
     burst_offsets_s: tuple[float, ...] = BURST_OFFSETS_S
     seed_delay_s: float = SEED_DELAY_S
     seed_retry_s: float = SEED_RETRY_S
+    seed_repeats_s: tuple[float, ...] = SEED_REPEATS_S
     jitter: float = 0.2
     seeds: tuple[str, ...] = ()           # "ip" or "ip:port"
     welcome_jitter_s: float = 0.05
@@ -308,6 +311,7 @@ class Beacon:
         self._timers: dict[Callable[[], None], TimerHandle] = {}
         self._burst_timers: list[TimerHandle] = []
         self._burst_generation = 0
+        self._seed_repeats = 0
         self._welcomed: dict[str, float] = {}
         self._contacted: dict[str, float] = {}
         self._dup_reported: dict[str, float] = {}
@@ -428,7 +432,10 @@ class Beacon:
         if self._heartbeat_tick not in self._timers:
             self._schedule(self._jittered(self.config.heartbeat_s), self._heartbeat_tick)
         if self._seed_tick not in self._timers:
-            self._schedule(self.config.seed_retry_s, self._seed_tick)
+            repeats = self.config.seed_repeats_s
+            self._schedule(repeats[self._seed_repeats] if self._seed_repeats < len(repeats)
+                           else self.config.seed_retry_s, self._seed_tick)
+            self._seed_repeats += 1
         if self._housekeeping not in self._timers:
             self._schedule(10.0, self._housekeeping)
 

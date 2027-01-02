@@ -9,7 +9,6 @@ import re
 
 import design_tokens
 import portal_reduce_motion
-import portal_screen_karaoke_js
 import smoothcast_assets
 import ui_tokens
 import version
@@ -61,7 +60,23 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
     """The standalone screen page. ``client_schema`` and ``client_build`` are the room's
     current page identity: joining is a browser write, and the room refuses browser
     writes that do not say which build they came from."""
+    import portal_screen_captions  # first use: keep these off the start-up import path
+    import portal_screen_karaoke_js
+    import portal_screen_prepare_js
+    import portal_screen_sing
+    import portal_screen_song
+    import portal_screen_sound
     return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)
+            .replace("/*KARAOKE_CSS*/\n", portal_screen_karaoke_js.CSS + portal_screen_sing.CSS)
+            .replace("<!--KARAOKE_VIEW-->", portal_screen_karaoke_js.VIEW)
+            .replace("<!--KARAOKE_OPEN-->", portal_screen_karaoke_js.OPEN)
+            .replace("<!--KARAOKE_PANEL-->", portal_screen_karaoke_js.PANEL)
+            .replace("<!--SING_LANE-->", portal_screen_sing.LANE)
+            .replace("<!--SING_PANEL-->", portal_screen_sing.PANEL)
+            .replace("<!--SONG_PANEL-->", portal_screen_song.PANEL)
+            .replace("<!--PREPARE_PANEL-->", portal_screen_prepare_js.PANEL)
+            .replace("/*PREPARE_CSS*/\n", portal_screen_prepare_js.CSS)
+            .replace("/*PREPARE_JS*/\n", portal_screen_prepare_js.PREPARE_JS)
             .replace("__MIMES__", KNOWN_MIMES_JS)
             .replace("__SC_SCREEN_SCHEMA__", str(int(client_schema)))
             .replace("__SC_SCREEN_BUILD__", client_build if re.fullmatch(r"[0-9A-Za-z.+_-]{0,64}", client_build) else "")
@@ -73,7 +88,9 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
             .replace("__SC_SCREEN_JOIN_BRAND__", smoothcast_assets.brand_svg("scScreenJoin"))
             .replace("__SC_SCREEN_START_BRAND__", smoothcast_assets.brand_svg("scScreenStart"))
             .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
-            .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)).encode("utf-8")
+            .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)
+            .replace("<!--SING_CARD-->", portal_screen_sing.CARD)
+            .replace("</body></html>", portal_screen_sound.SCRIPT + portal_screen_song.SCRIPT + portal_screen_sing.SCRIPT + portal_screen_captions.PART + "</body></html>")).encode("utf-8")
 
 
 def panel_html() -> str:
@@ -142,22 +159,8 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 @keyframes eq{50%{height:100%}}
 @media(prefers-reduced-motion:reduce){.bars i,.dot{animation:none}}
 html[__SC_MOTION_ATTR__] .bars i,html[__SC_MOTION_ATTR__] .dot{animation:none}
-#karaokeView{position:absolute;inset:auto 5% 24%;display:grid;justify-items:center;gap:var(--sc-space-sm);pointer-events:none;text-align:center}
-#karaokeView p{margin:0;max-width:100%;overflow-wrap:anywhere;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm) var(--sc-space-lg)}
-#karaokeLine{font-size:clamp(1.4rem,5vw,3.6rem);font-weight:800;line-height:1.25}
-#karaokeNext{font-size:clamp(1rem,2.6vw,1.8rem);opacity:.85}
-#karaokeLine .sung{color:var(--accent);text-decoration:underline;text-underline-offset:.12em}
-#karaokeCadence{width:min(100%,42rem);box-sizing:border-box;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);text-align:center}
-#karaokeCadenceRail{height:34px;position:relative;margin:0 10px 2px;border-bottom:2px solid var(--media-text)}
-#karaokeBall{position:absolute;left:var(--cadence-x,0%);bottom:0;width:18px;height:18px;border:2px solid var(--media-text);border-radius:50%;background:var(--accent);transform:translate(-50%,var(--cadence-y,0px));box-shadow:0 0 9px var(--accent)}
-#karaokeCadenceLabel{font-size:.75rem;font-variant-numeric:tabular-nums}
-@media(prefers-reduced-motion:reduce){#karaokeBall{transform:translate(-50%,0)}}
-html[__SC_MOTION_ATTR__] #karaokeBall{transform:translate(-50%,0)}
-#karaokeControls{display:flex;align-items:center;gap:var(--sc-space-xs);flex-wrap:wrap;justify-content:flex-end}
-#karaokePitchView{position:absolute;inset:16% 5% auto;text-align:center;pointer-events:none}
-#karaokePitchView output{display:inline-block;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);font-size:clamp(1rem,3vw,1.8rem);font-variant-numeric:tabular-nums}
-#karaokePitchGuide{width:6rem;max-width:100%;font:inherit}
-#karaokeStatus{font-size:.85rem;background:var(--media-surface);color:var(--media-text);padding:var(--sc-space-xs)}
+/*KARAOKE_CSS*/
+/*PREPARE_CSS*/
 #hud{position:absolute;left:0;right:0;bottom:0;padding:var(--sc-space-lg) max(var(--sc-space-xl),env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(var(--sc-space-xl),env(safe-area-inset-left));background:var(--media-surface);color:var(--media-text);transition:opacity .3s}
 #hud.hide{opacity:0;pointer-events:none}
 #hud .title{font-size:1.15rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -175,12 +178,11 @@ html[__SC_MOTION_ATTR__] #karaokeBall{transform:translate(-50%,0)}
 .screen-version.hide{opacity:0}
 /* Reserve the corner so Home and the version never cover a card or the slate. */
 .stage{padding-top:max(80px,calc(env(safe-area-inset-top) + 70px))}
-/* On a phone, keep video tools clear of the Home/version strip. */
-@media(max-width:600px){
-  #tools{top:max(68px,calc(env(safe-area-inset-top) + 54px));flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}
-  #banner{top:max(172px,calc(env(safe-area-inset-top) + 158px));width:max-content;max-width:calc(100% - 28px);overflow-wrap:anywhere;border-radius:var(--sc-radius-md)}
-  .card{padding:20px}
-}
+/* Home and the version strip lie above the video tools, so the tools go below them: a
+   lyric button under the strip could be seen but not pressed. */
+#tools{top:max(68px,calc(env(safe-area-inset-top) + 54px));flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}
+#banner{top:max(172px,calc(env(safe-area-inset-top) + 158px));width:max-content;max-width:calc(100% - 28px);overflow-wrap:anywhere;border-radius:var(--sc-radius-md)}
+@media(max-width:600px){.card{padding:20px}}
 @media(prefers-reduced-motion:reduce){#hud,#tools,.home-link,.screen-version{transition:none}}
 html[__SC_MOTION_ATTR__] #hud,html[__SC_MOTION_ATTR__] #tools,html[__SC_MOTION_ATTR__] .home-link,html[__SC_MOTION_ATTR__] .screen-version{transition:none}
 @media(forced-colors:active){.home-link{border:2px solid ButtonText}}
@@ -214,10 +216,10 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 
 <div id="player" hidden><video id="video" playsinline preload="auto"></video>
 <div id="audioArt" hidden><div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p class="big" id="audioTitle"></p></div>
-<div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><div id="karaokeCadence" hidden><div id="karaokeCadenceRail" aria-hidden="true"><i id="karaokeBall"></i></div><span id="karaokeCadenceLabel">Lyric timing guide</span></div><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
+<!--KARAOKE_VIEW-->
 <div id="banner" role="status" aria-live="polite" hidden></div>
-<div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><button class="ghost" id="karaokeFind" type="button" title="Check the loaded recording for a local lyric sidecar; playback continues">Find lyrics</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
-<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeCadenceToggle" type="button" aria-pressed="true" title="Show or hide the lyric timing ball; word timing is used only when supplied in the lyric file">Timing ball</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<div id="tools"><!--KARAOKE_OPEN--><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<!--KARAOKE_PANEL--><!--SING_CARD-->
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 
@@ -299,6 +301,7 @@ async function loop(){
       if(failures){failures=0;banner("");if(!current)setSlate(READY,"ok")}
       if(d.resync){seq=d.resync.from;stopPlayback()}
       for(const o of d.orders){if(o.seq>seq){seq=o.seq;apply(o)}}
+      globalThis.scSongOrder?.(d.karaoke);
       slateLayout(d.queue_empty)
     }catch(err){
       if(err.status===401||err.status===403){polling=false;return relogin()}
@@ -327,13 +330,24 @@ function apply(o){
   }
   report(true,o.seq)}
 const RECOVERY_ERROR="Playback stalled on this screen. Stop and start again.";
+const CUT_ERROR="The room could not convert the rest of this film. Play it again, or choose another.";
+let cutOff=0;   // the film broke off: milliseconds between tries to go on with it
 let transcoded=false,baseStart=0,activeUrl=null,recoverBudget=2,recoveryFailed=false;
 let recoverAt=-Infinity,stallTimer=null,progressMark=0,pauseRequested=false;
 function cancelRecovery(){
   clearTimeout(stallTimer);stallTimer=null;
 }
 function resetRecovery(){
-  cancelRecovery();recoverBudget=2;recoveryFailed=false;recoverAt=-Infinity;pauseRequested=false;
+  cancelRecovery();recoverBudget=2;recoveryFailed=false;cutOff=0;recoverAt=-Infinity;pauseRequested=false;
+}
+// Whether a film that has played can still be asked for again.
+function canTry(){return !!current&&transcoded&&!pauseRequested&&!recoveryFailed&&recoverBudget>0&&position()>(current.start||0)+1}
+// The room says that this was not the end of the film: its conversion broke off, or could not begin.
+function goOn(slot,rest){
+  if(!current||!transcoded||recoveryFailed||!(video.ended||video.error))return;
+  slot.ended=false;slot.lastState="";cutOff=rest*1000;
+  // A media server that just went away is left alone for a while: asking at once would waste a try.
+  if(rest>9){banner("Waiting for the rest of this film…");cancelRecovery();scheduleRecovery(cutOff)}else recover();
 }
 function load(url,start,convert){
   activeUrl=url;transcoded=!!convert;baseStart=start||0;progressMark=0;cancelRecovery();
@@ -348,8 +362,8 @@ function stopPlayback(){current=null;globalThis.scKaraokeSync?.();activeUrl=null
 document.addEventListener("click",()=>{if(current&&video.paused&&!$("banner").hidden)tryPlay();wake()});
 function state(){
   if(!current)return"idle";if(recoveryFailed)return"error";if(pauseRequested)return"paused";
-  if(video.error)return video.error.code===2&&canRecover()?"buffering":"error";
-  if(video.ended)return"ended";
+  if(video.error)return(video.error.code===2||cutOff)&&canRecover()?"buffering":"error";
+  if(video.ended)return cutOff&&stallTimer!==null?"buffering":"ended";
   if(video.paused)return video.readyState<3&&video.currentTime===0?"loading":"paused";
   return video.readyState<3?"buffering":"playing"}
 let reportSlot=null;
@@ -367,8 +381,9 @@ function report(force,ack){
   if(slot.ended&&s!=="ended"&&ack===undefined)return;
   if(!force&&s===slot.lastState&&now-slot.lastReport<2000)return;
   slot.lastReport=now;slot.lastState=s;slot.ended=s==="ended";
-  const body={state:s,position:position(),duration:(current&&current.duration)||(isFinite(video.duration)&&!transcoded?video.duration:0),volume:Math.round(video.volume*100),play_seq:playSeq};
+  const body={state:s,position:position(),duration:(current&&current.duration)||(isFinite(video.duration)&&!transcoded?video.duration:0),volume:Math.round(video.volume*100),play_seq:playSeq,tries:canTry()};
   if(s==="error")body.error=errorText();
+  const song=globalThis.scSongReport?.();if(song)body.karaoke=song;
   if(s==="ended"||s==="error"){
     // A terminal transition supersedes progress but must reach the room
     // in order, even when a previous POST is still waiting for a reply.
@@ -384,12 +399,14 @@ async function flushReports(slot){
     const body=slot.terminal.length?slot.terminal.shift():slot.pending;
     if(body===slot.pending)slot.pending=null;
     if(slot.ack)body.ack=slot.ack;
-    try{await api("POST","/api/screens/"+slot.id+"/report",body)}
+    try{const said=await api("POST","/api/screens/"+slot.id+"/report",body);
+      // The room knows whether an end was one: go on with the film, or say why it cannot.
+      if(slot===reportSlot&&body.play_seq===playSeq){if(said?.again)goOn(slot,said.again);else if(said?.lost)banner(said.lost)}}
     catch(err){if(slot===reportSlot&&(err.status===401||err.status===403))relogin()}
   }
   slot.sending=false;
 }
-function errorText(){if(recoveryFailed)return RECOVERY_ERROR;const c=video.error&&video.error.code;return c===3||c===4?"This device cannot decode that file":c===2?"Network problem while loading":"Playback failed"}
+function errorText(){if(recoveryFailed)return cutOff?CUT_ERROR:RECOVERY_ERROR;const c=video.error&&video.error.code;return c===3||c===4?"This device cannot decode that file":c===2?"Network problem while loading":"Playback failed"}
 let beat=null;function heartbeat(){if(!beat)beat=setInterval(()=>{if(started)report(false);hud()},1000)}
 function hud(){
   if(!current)return;const dur=current.duration||(isFinite(video.duration)&&!transcoded?video.duration:0),pos=position();
@@ -404,9 +421,10 @@ video.addEventListener("timeupdate",()=>{
   if(!canRecover()||video.paused||video.seeking||video.currentTime-progressMark<1)return;
   // Measure playback within this load. Reload and seek offsets cannot count
   // as forward playback or replenish the retry budget.
-  progressMark=video.currentTime;recoverBudget=2;cancelRecovery();
+  progressMark=video.currentTime;recoverBudget=2;cutOff=0;cancelRecovery();
 });
-video.addEventListener("pause",()=>{cancelRecovery();if(!recoveryFailed)report(true)});
+// After an error the browser pauses by itself: that must not call off the next try.
+video.addEventListener("pause",()=>{if(!video.error)cancelRecovery();if(!recoveryFailed)report(true)});
 video.addEventListener("ended",()=>{cancelRecovery();if(!recoveryFailed)report(true)});
 video.addEventListener("waiting",()=>{if(!recoveryFailed)report(true);scheduleRecovery()});
 video.addEventListener("stalled",()=>scheduleRecovery());
@@ -419,10 +437,11 @@ video.addEventListener("error",()=>{
     if(delay<=0)recover();else scheduleRecovery(delay);
     return;
   }
+  if(cutOff){cancelRecovery();if(recoverBudget>0)scheduleRecovery(cutOff);else recover();return}
   report(true);
 });
 function canRecover(){
-  return current&&transcoded&&activeUrl&&!pauseRequested&&!recoveryFailed&&!video.ended;
+  return current&&transcoded&&activeUrl&&!pauseRequested&&!recoveryFailed&&(cutOff||!video.ended);
 }
 function scheduleRecovery(delay=15000){
   if(canRecover()&&stallTimer===null)stallTimer=setTimeout(recover,delay);
@@ -431,10 +450,11 @@ function recover(){
   cancelRecovery();
   if(!canRecover())return;
   if(recoverBudget<=0){
-    recoveryFailed=true;video.pause();banner(RECOVERY_ERROR);report(true);
+    recoveryFailed=true;video.pause();banner(errorText());report(true);
     return;
   }
-  recoverBudget--;recoverAt=Date.now();load(activeUrl,position(),true);
+  // A broken connection can set the browser's clock back to 0: go on from where the film really was.
+  recoverBudget--;recoverAt=Date.now();load(activeUrl,Math.max(position(),baseStart+progressMark),true);
 }
 function wake(){const hud=$("hud"),tools=$("tools"),home=$("homeLink"),ver=$("scVersion");hud.classList.remove("hide");tools.classList.remove("hide");home.classList.remove("hide");ver.classList.remove("hide");clearTimeout(hideTimer);
   hideTimer=setTimeout(()=>{if(!video.paused&&!$("player").hidden){hud.classList.add("hide");tools.classList.add("hide");home.classList.add("hide");ver.classList.add("hide")}},3500)}
@@ -511,6 +531,7 @@ async function resumeFromBoard(){
 }
 resumeFromBoard();
 /*KARAOKE_JS*/
+/*PREPARE_JS*/
 </script></body></html>
 """
 
@@ -522,10 +543,27 @@ _PANEL_HTML = r"""
 #screensList .state-error{color:var(--danger)}
 #screensList li[aria-busy="true"] button{cursor:wait}
 #screensList button[aria-disabled="true"]{opacity:.65}
+#screensList .screen-song{grid-column:1/-1;width:100%}
+#screensList .screen-song .queue-actions{align-items:center;margin-bottom:var(--sc-space-xs)}
+#screensList .screen-song output{flex:2 1 auto;text-align:center}
+#screensList .screen-song p{flex:1 0 100%;margin:0}#screensList .screen-song p:empty{display:none}
+#tvCodeForm{margin-top:var(--sc-space-lg)}
+#tvCodeForm .queue-actions{align-items:center;justify-content:flex-start}
+#tvCodeAddress strong{overflow-wrap:anywhere;user-select:all}
+#tvCode{width:9em;min-height:44px;letter-spacing:.15em}
+#tvCodeForm button{min-height:44px}
 </style>
 <section id="screensPanel" aria-labelledby="screensPanelHeading"><div class="row"><h2 id="screensPanelHeading" class="pane-title" tabindex="-1">Screens</h2><span id="screensCount" class="muted"></span></div>
 <p>Any browser can be a screen or speaker for this room — no app, no account. Open <a href="/screen" target="_blank" rel="noopener">this room's screen page</a> on a TV, tablet or laptop and enter the House PIN only if one has been set. Tap Start screen once to allow sound.</p>
 <ul id="screensList"><li class="empty">No screens yet. Open the screen page on a TV, tablet or laptop to add one.</li></ul>
+<p id="tvAppsTrouble" role="status" hidden></p>
+<form id="tvCodeForm" hidden><h3>Sign in a Jellyfin app</h3>
+<p id="tvCodeHelp">On the TV, open the Jellyfin app, choose this room and then Quick Connect. Type the six digits it shows. The app signs in as you. It then appears in the list above and can play queue items that are in your shared library folders.</p>
+<p id="tvCodeAddress" hidden>If the app does not find this room, add a server and type <strong></strong></p>
+<p id="tvCodeEmpty" hidden>No library folder is shared yet, so the app will have nothing to show. The host can share one in Settings, under Library and folders.</p>
+<p id="tvCodeWaiting" class="muted"></p>
+<label for="tvCode">Quick Connect code</label><div class="queue-actions"><input id="tvCode" inputmode="numeric" autocomplete="off" maxlength="11" required aria-describedby="tvCodeHelp"><button id="tvCodeSend" type="submit" class="secondary tiny">Sign in this TV</button></div>
+<p id="tvCodeMsg" role="status" aria-live="polite"></p></form>
 <details class="help"><summary>How to use and control browser screens</summary><div class="help-body"><p><strong>Set up a screen:</strong> open the screen page on the device that will play sound or video, join with a name and the House PIN if required, then choose Start screen on that device.</p><p><strong>Choose from queue</strong> selects an item already in Up Next. <strong>Play</strong> starts it on that individual screen, not the main room TV. Pause, Resume and Stop affect only the named screen.</p><p>If a screen is not responding, controls remain unavailable until it reconnects. Add new media using the room's Find or Add files sections first.</p></div></details>
 <p id="screensMsg" class="muted" role="status" aria-live="polite"></p></section>
 <script>
@@ -559,7 +597,61 @@ _PANEL_HTML = r"""
       })()]);
       if(owns())msg.textContent=name+": command received; checking its state.";
     }catch(err){if(owns())msg.textContent=err.message||"No confirmation. Check the screen state before trying again."}
-    finally{clearTimeout(timer);if(pendingScreenCommands.get(key)===command){pendingScreenCommands.delete(key);refreshScreenPending(key)}}
+    finally{clearTimeout(timer);if(pendingScreenCommands.get(key)===command){pendingScreenCommands.delete(key);refreshScreenPending(key);sendSong(key)}}
+  }
+  // A remote for the song on a screen. The screen says what it can change (sc.karaoke.can).
+  const KARAOKE={
+    words:{least:-5,most:5,step:.25,usual:0,labels:["Words sooner","Words later"],say:v=>v?Math.abs(v)+" s "+(v>0?"later":"sooner"):"Words as written"},
+    speed:{least:.5,most:1.5,step:.05,usual:1,labels:["Slower","Faster"],say:v=>v===1?"Normal speed":Math.round(100*v)+" % speed"},
+    key:{least:-6,most:6,step:1,usual:0,labels:["Lower key","Higher key"],say:v=>v?Math.abs(v)+(Math.abs(v)===1?" semitone ":" semitones ")+(v>0?"higher":"lower"):"Own key"},
+    voice:{least:0,most:100,step:20,usual:100,labels:["Quieter singer","Louder singer"],say:v=>"Singer "+v+" %"}};
+  const wishes=new Map();      // presses not sent yet: the newest value of each setting counts
+  const sent=new Map();        // sent, but not yet in what the room says: a next press goes on from there
+  function sendSong(key){
+    const wish=wishes.get(key);
+    if(!wish||pendingScreenCommands.get(key)?.session===csrf)return;
+    wishes.delete(key);sent.set(key,{at:Date.now(),values:{...sent.get(key)?.values,...wish}});void send(key,{action:"karaoke",value:wish});
+  }
+  const songValue=(key,name)=>wishes.get(key)?.[name]??sent.get(key)?.values[name]??screenById.get(key)?.karaoke?.[name]??KARAOKE[name].usual;
+  function makeSong(key){
+    const box=el("details","help screen-song"),row=el("div","queue-actions"),again=el("button","secondary tiny","Start again"),next=el("button","secondary tiny","Next song");
+    again.type=next.type="button";
+    again.addEventListener("click",async()=>{
+      const still=screenById.get(key)?.state!=="playing";      // paused or over: from the start means that it plays
+      await send(key,{action:"seek",value:0});if(still)void send(key,{action:"resume"});
+    });
+    next.addEventListener("click",()=>{const after=songAfter(key);if(after)void send(key,{action:"play",item:String(after.id),follow:true})});
+    row.append(again,next);box.append(el("summary","","Song controls"),row);
+    for(const [name,rule] of Object.entries(KARAOKE)){
+      const group=el("div","queue-actions"),shown=el("output");group.dataset.setting=name;group.setAttribute("role","group");
+      const press=(label,by)=>{
+        const button=el("button","secondary tiny",label);button.type="button";
+        button.addEventListener("click",()=>{
+          const value=Math.min(rule.most,Math.max(rule.least,Math.round(100*(songValue(key,name)+by))/100));
+          wishes.set(key,{...wishes.get(key),[name]:value});shown.textContent=rule.say(value);sendSong(key);
+        });
+        return button;
+      };
+      group.append(press(rule.labels[0],-rule.step),shown,press(rule.labels[1],rule.step));if(name==="key"||name==="voice")group.append(el("p","muted"));box.append(group);
+    }
+    return box;
+  }
+  function songAfter(key){const at=items.findIndex(q=>String(q.id)===screenById.get(key)?.item);return at<0?null:items[at+1]||null}
+  function updateSong(box,sc){
+    const key=String(sc.id),can=sc.karaoke?.can;
+    box.hidden=!sc.ready||!sc.item||!can;if(box.hidden)return;
+    const last=sent.get(key);
+    if(last&&(Date.now()-last.at>4000||Object.entries(last.values).every(([name,value])=>sc.karaoke[name]===value)))sent.delete(key);
+    const [,row,...groups]=box.children;
+    row.children[0].setAttribute("aria-label","Start again on "+sc.name);
+    row.children[1].disabled=!songAfter(key);row.children[1].setAttribute("aria-label","Play the next song on "+sc.name);
+    for(const group of groups){
+      const name=group.dataset.setting,rule=KARAOKE[name],able=can.includes(name),note=!able&&sc.karaoke[name+"_note"]||"";group.hidden=!able&&!note;
+      group.children[0].disabled=group.children[2].disabled=!able;
+      group.setAttribute("aria-label",rule.labels.join(" or ")+" on "+sc.name);
+      const text=rule.say(songValue(key,name));if(group.children[1].textContent!==text)group.children[1].textContent=text;
+      if(group.children[3]&&group.children[3].textContent!==note)group.children[3].textContent=note;
+    }
   }
   function updateScreenPlayButton(play,pick,ready){play.disabled=!ready||!pick.value}
   const label={idle:"Ready",loading:"Loading",playing:"Playing",paused:"Paused",buffering:"Buffering",ended:"Finished",error:"Problem"};
@@ -600,12 +692,12 @@ _PANEL_HTML = r"""
       const current=screenById.get(key);
       if(current?.ready&&current.item)void send(key,{action:"stop"});
     });
-    actions.append(pick,play,toggle,stop);li.append(box,actions);
+    actions.append(pick,play,toggle,stop);li.append(box,actions,makeSong(key));
     return li;
   }
   function updateScreenRow(li,sc){
     const key=String(sc.id),[box,actions]=li.children,[head,info]=box.children,[pick,play,toggle,stop]=actions.children;
-    head.textContent=sc.name+(sc.video?" · screen":" · speaker");
+    head.textContent=sc.name+(sc.app?"":sc.video?" · screen":" · speaker");
     info.className="muted"+(sc.state==="error"?" state-error":"");
     info.textContent=!sc.ready?"Not responding":(label[sc.state]||sc.state)+(sc.title?" — "+sc.title:"")+
       (sc.duration?" · Position "+clock(sc.position)+" · Length "+clock(sc.duration):"")+
@@ -631,6 +723,7 @@ _PANEL_HTML = r"""
     stop.setAttribute("aria-label","Stop playback on "+sc.name);
     stop.disabled=!sc.item||!sc.ready;
     markScreenPending(li,key);
+    if(li.children[2])updateSong(li.children[2],sc);
   }
   window.scRenderScreens=function(s){
     const screens=Array.isArray(s.screens)?s.screens:[];items=Array.isArray(s.queue)?s.queue:[];
@@ -666,6 +759,46 @@ _PANEL_HTML = r"""
       }else document.getElementById("screensPanelHeading").focus({preventScroll:true});
     }
   };
+
+  // Jellyfin apps: asked for once each time this pane is opened and stays open, and again only while they are switched on.
+  const tvForm=document.getElementById("tvCodeForm");
+  if(tvForm){
+    const tvCode=document.getElementById("tvCode"),tvMsg=document.getElementById("tvCodeMsg"),tvWaiting=document.getElementById("tvCodeWaiting");
+    const TV_EVERY=5000,TV_STAYS=400,tvTrouble=document.getElementById("tvAppsTrouble");let tvShown=false,tvTimer=0,tvAsking=false,tvSending=false;
+    const askTvCodes=async()=>{
+      clearTimeout(tvTimer);
+      if(!tvShown||tvAsking)return;
+      tvAsking=true;
+      try{
+        if(!document.hidden){
+          const r=await fetch("/api/screens/quick-connect",{credentials:"same-origin",signal:AbortSignal.timeout(COMMAND_TIMEOUT)});
+          const d=r.ok?await r.json():{};
+          tvForm.hidden=!d.on;
+          tvTrouble.hidden=!d.trouble;tvTrouble.textContent=d.trouble||"";
+          document.getElementById("tvCodeEmpty").hidden=!d.empty;
+          const tvAddress=document.getElementById("tvCodeAddress");
+          tvAddress.hidden=!d.address;tvAddress.lastElementChild.textContent=d.address||"";
+          const waiting=d.on?d.waiting.map(w=>w.device+" ("+w.app+")").join(", "):"";
+          tvWaiting.textContent=waiting?"Showing a code now: "+waiting:"No TV is showing a code yet.";
+        }
+      }catch(_){}
+      finally{tvAsking=false}
+      if(tvShown&&!(tvForm.hidden&&tvTrouble.hidden))tvTimer=setTimeout(askTvCodes,TV_EVERY);
+    };
+    new IntersectionObserver(seen=>{tvShown=seen[seen.length-1].isIntersecting;clearTimeout(tvTimer);if(tvShown)tvTimer=setTimeout(askTvCodes,TV_STAYS)}).observe(document.getElementById("screensPanel"));
+    tvForm.addEventListener("submit",async event=>{
+      event.preventDefault();
+      if(tvSending)return;
+      tvSending=true;tvMsg.textContent="Signing in the TV…";
+      try{
+        const r=await fetch("/api/screens/quick-connect",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
+          body:JSON.stringify({code:tvCode.value}),signal:AbortSignal.timeout(COMMAND_TIMEOUT)});
+        const d=await r.json();if(!r.ok)throw Error(d.error||"The TV could not be signed in.");
+        tvCode.value="";tvMsg.textContent=d.device+" is signing in as "+d.name+".";void askTvCodes();
+      }catch(err){tvMsg.textContent=err.name==="TimeoutError"?"No answer from the room. Try again.":err.message}
+      finally{tvSending=false}
+    });
+  }
 
 })();
 </script>

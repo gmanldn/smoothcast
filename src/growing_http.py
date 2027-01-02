@@ -22,7 +22,7 @@ import task_runtime
 
 _RANGE = re.compile(r"bytes=(\d{0,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
-# The read wait bounds a reader that stopped, not one that is merely slow
+# The send wait bounds a reader that stopped, not one that is merely slow
 # (low-bitrate media under ``-readrate``), so every accepted byte restarts it
 # (#3042). A socket timeout cannot express that: it waits for the socket to be
 # *writable*, which Linux reports only once about a third of the send buffer is
@@ -34,6 +34,12 @@ SEND_BUFFER = 128 * 1024
 SEND_SLICE = 16 * 1024
 SEND_RETRY_SECONDS = 0.05  # retry a full buffer even while not yet "writable"
 READ_WAIT_SECONDS = 20.0
+# With both buffers full the kernel accepts nothing more until the reader has
+# taken a large block: about 110 KB on Linux, over 245 KB on macOS. FFmpeg at
+# playback speed needs 27 s for that at 32 kbit/s, so the read wait cut quiet
+# films and speech short. A reader that exits resets its socket and is dropped
+# at once; this only bounds one that stays connected without reading (#9797).
+SEND_WAIT_SECONDS = 300.0
 MAX_READERS = 8
 # A sequential upload cannot deliver bytes this far past its frontier within
 # one read wait. Container probes (Matroska Tags/Cues near EOF) land here. When
@@ -155,14 +161,14 @@ class _Handler(BaseHTTPRequestHandler):
             "send_buffer": send_buffer})
 
     def _send_body(self, view: memoryview) -> None:
-        """Send all of *view*; fail only after a full read wait with no byte accepted."""
+        """Send all of *view*; fail only after a full send wait with no byte accepted."""
         # Headers are already flushed: wfile is unbuffered.
         conn = self.connection
         conn.setblocking(False)
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(conn, selectors.EVENT_WRITE)
-                deadline = time.monotonic() + self.server.wait
+                deadline = time.monotonic() + self.server.send_wait
                 while view:
                     try:
                         sent = conn.send(view[:SEND_SLICE])
@@ -173,11 +179,13 @@ class _Handler(BaseHTTPRequestHandler):
                             raise TimeoutError("reader stopped") from None
                         selector.select(min(remaining, SEND_RETRY_SECONDS))
                     else:
+                        if sent <= 0:
+                            raise ConnectionError("reader stopped accepting bytes")
                         view = view[sent:]
                         self._accepted += sent
                         self._recent.append(sent)
                         self._last_accept = time.monotonic()
-                        deadline = self._last_accept + self.server.wait
+                        deadline = self._last_accept + self.server.send_wait
         finally:
             conn.settimeout(self.server.wait)
 
@@ -185,11 +193,13 @@ class _Handler(BaseHTTPRequestHandler):
 class GrowingServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, *, wait: float = READ_WAIT_SECONDS, stall: float = 30.0) -> None:
+    def __init__(self, *, wait: float = READ_WAIT_SECONDS, stall: float = 30.0,
+                 send_wait: float | None = None) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.sources: dict[str, object] = {}
         self.give_ups: deque[dict] = deque(maxlen=8)  # newest short bodies, for diagnosis
         self.wait, self.stall = wait, stall
+        self.send_wait = wait if send_wait is None else send_wait
         self._scope: task_runtime.Scope | None = None
         self._readers = threading.BoundedSemaphore(MAX_READERS)
 
@@ -262,6 +272,7 @@ class PartialFile:
         # Optional on-demand range server for far-ahead reads: has ``serving()``
         # and ``read(pos, n, *, wait, stall)`` (browser_range_transport.RangeSession).
         self.index = None
+        self.index_bounds: tuple[int, int] | None = None  # validated moov interval, end exclusive
 
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
         n = max(1, min(int(n), 8 * 1024 * 1024))
@@ -276,7 +287,7 @@ class PartialFile:
                 if pos < received:
                     n = min(n, received - pos)
                     break
-                if pos - received > FAR_AHEAD_BYTES:
+                if pos - received > FAR_AHEAD_BYTES or self._near_index_ready(pos):
                     break  # decided below, outside the producer's lock
                 remaining = min(deadline - time.monotonic(),
                                 self._stall_bound(stall) - (self._clock() - last))
@@ -296,7 +307,7 @@ class PartialFile:
                 if pos < received:
                     n = min(n, received - pos)
                     break
-                if pos - received > FAR_AHEAD_BYTES:
+                if pos - received > FAR_AHEAD_BYTES or self._near_index_ready(pos):
                     break  # decided below, outside the producer's lock
                 remaining = min(deadline - time.monotonic(),
                                 self._stall_bound(stall) - (self._clock() - last))
@@ -306,12 +317,35 @@ class PartialFile:
         if pos >= received:
             # Far ahead of the frontier: ask the uploader for exactly this block,
             # or refuse at once so the demuxer continues without it.
-            if not self._index_serving():
-                raise NotYetArrived()
-            return self.index.read(pos, n, wait=wait, stall=stall)
+            bounds = self.index_bounds
+            if bounds is not None and bounds[0] <= pos < bounds[1]:
+                n = min(n, bounds[1] - pos)
+            try:
+                if not self._index_serving():
+                    raise NotYetArrived()
+                return self.index.read(pos, n, wait=wait, stall=stall)
+            except (Cancelled, Stalled):
+                # Completion retires the browser channel even with a range in
+                # flight. Only the fully arrived local source can take over.
+                if self._cancelled():
+                    raise Cancelled() from None
+                if not self.complete():
+                    raise
+                n = min(n, self.total - pos)
         with open(self.path, "rb") as f:
             f.seek(pos)
             return f.read(n)
+
+    def _near_index_ready(self, pos: int) -> bool:
+        # Only the admitted index may bypass the sequential frontier. The
+        # heartbeat is nonblocking; actual range I/O stays outside the lock.
+        bounds, index = self.index_bounds, self.index
+        if bounds is None or not bounds[0] <= pos < bounds[1] or index is None:
+            return False
+        try:
+            return bool(index.is_serving())
+        except Exception:  # noqa: BLE001 - continue normal sequential buffering
+            return False
 
     def _stall_bound(self, stall: float) -> float:
         """Shorter stall once the guest that fed the far-ahead index has gone."""
@@ -395,10 +429,25 @@ def is_arriving(path) -> bool:
         return str(path) in _ARRIVING
 
 
+def is_incomplete(path) -> bool | None:
+    """Whether a registered source still lacks bytes; None when *path* is not registered.
+
+    ``is_arriving`` says the path is held. A held upload can have finished (#10597)."""
+    with _lock:
+        source = _ARRIVING.get(str(path))
+    if source is None:
+        return None
+    finished = getattr(source, "complete", None)
+    try:
+        return not (callable(finished) and finished())
+    except Exception:  # noqa: BLE001 - unknown completion is still arriving
+        return True
+
+
 def _publish_locked(source) -> str:
     global _shared
     if _shared is None:
-        _shared = GrowingServer()
+        _shared = GrowingServer(send_wait=SEND_WAIT_SECONDS)
         _shared.start()
     return _shared.add(source)
 

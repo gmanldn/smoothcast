@@ -1,5 +1,7 @@
-# SmoothCast in a container. Start with:  podman compose up -d   (or docker compose up -d)
+# SmoothCast in a container. Start with:  docker compose up -d   (or podman compose up -d)
+# For TrueNAS, Unraid, CasaOS and Synology see the files in nas/ beside this one.
 # Host networking is required: Chromecast and DLNA discovery use multicast on your home network.
+name: smoothcast
 services:
   smoothcast:
     build:
@@ -8,11 +10,16 @@ services:
     image: smoothcast:local
     network_mode: host
     restart: unless-stopped
+    stop_grace_period: 30s                           # stopping can wait for a search for TVs to end
     environment:
       SMOOTHCAST_PIN: "${SMOOTHCAST_PIN:-}"          # leave empty to get a new PIN printed at each start
       SMOOTHCAST_PORTAL_PORT: "8666"
+      SMOOTHCAST_TV_APPS: "${SMOOTHCAST_TV_APPS:-}"  # 1: play your films from the Jellyfin app on your TVs
+      SMOOTHCAST_TV_APPS_PORT: "${SMOOTHCAST_TV_APPS_PORT:-8096}"    # another one when a real Jellyfin runs here
     volumes:
       - smoothcast-config:/config
+      - smoothcast-cache:/cache
       - ${SMOOTHCAST_MEDIA:-./media}:/media:ro
 volumes:
   smoothcast-config:
+  smoothcast-cache:

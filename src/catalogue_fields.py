@@ -44,6 +44,14 @@ def _genres(value):
     return found
 
 
+def series_score(provider, kind, value):
+    """TVmaze's own average for a whole series, out of 10; None for any other source or kind."""
+    if (provider != "TVmaze" or kind not in ("series", "episode")
+            or type(value) not in (int, float) or not 0 < value <= 10):
+        return None
+    return round(float(value), 1) or None
+
+
 def _imdb(value):
     return value if isinstance(value, str) and re.fullmatch(r"tt[0-9]{7,10}", value) else None
 
@@ -60,6 +68,8 @@ def canonical_identity(record):
             return f"apple:song:{provider_id}"
         if provider == "Apple" and kind == "book":
             return f"apple:ebook:{provider_id}"
+        if provider == "Apple" and kind == "audiobook":
+            return f"apple:audiobook:{provider_id}"
         if provider == "TVmaze" and kind == "series":
             return f"tvmaze:show:{provider_id}"
         if provider == "TVmaze" and kind == "episode":

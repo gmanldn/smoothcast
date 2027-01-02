@@ -110,9 +110,9 @@ def test_final_queue_css_fragment_preserves_order_and_valid_selector_boundaries(
     markers = (
         '#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned){',
         '#queuePanel #queue .queue-thumbnail{',
-        '#queueAddDialog{',
-        '#queueAddDialog .queue-add-option{',
         '#queuePanel #clearUploadSelection[hidden]{display:none}',
+        '#queuePanel #linkAcquisition{',
+        '#pasteNotice{',
     )
     positions = [queue_css.index(marker) for marker in markers]
     assert positions == sorted(positions)

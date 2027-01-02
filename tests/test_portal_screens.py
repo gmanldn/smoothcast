@@ -453,6 +453,54 @@ def test_following_screen_asks_for_the_next_item_exactly_once(registry):
     assert duplicate["advance"] == ""        # a retried report cannot double-skip
 
 
+def broken_off(registry, screen, *, at, length):
+    """The film stopped at *at* seconds; what the room answers when the page calls that the end."""
+    return registry.report(screen.id, "k1", {"state": "ended", "play_seq": 1, "position": at, "duration": length})
+
+
+def test_a_conversion_that_broke_off_is_not_the_end_of_the_film(registry):
+    screen = make(registry)
+    play(registry, screen, item="one", follow=True)
+    registry.broke(registry.converting("k1", "one"), 4.0)
+    reply = broken_off(registry, screen, at=26.9, length=600)
+    assert reply["again"] and reply["advance"] == "" and registry.snapshot()[0]["state"] == "buffering"
+    assert broken_off(registry, screen, at=26.9, length=0)["again"]         # also when the length is not known
+    registry.converting("k1", "one")                                        # the film goes on, and then really ends
+    reply = broken_off(registry, screen, at=300, length=600)                # sooner than the file said
+    assert not reply["again"] and reply["advance"] == "one"
+
+
+def test_a_conversion_that_breaks_in_the_last_seconds_has_ended(registry):
+    screen = make(registry)
+    play(registry, screen, item="one", follow=True)
+    registry.broke(registry.converting("k1", "one"), 4.0)
+    assert broken_off(registry, screen, at=598, length=600)["advance"] == "one"
+
+
+def test_the_last_seconds_are_known_from_the_file_when_nobody_told_the_length(registry):
+    screen = make(registry)
+    registry.command(screen.id, "play", item="one", title="Film", duration=0.0, suffix=".mp4", follow=True)
+    registry.broke(registry.converting("k1", "one"), 4.0, 34.0)
+    assert broken_off(registry, screen, at=12, length=0)["again"]
+    assert broken_off(registry, screen, at=32, length=0)["advance"] == "one"
+
+
+def test_a_look_that_converts_nothing_breaks_nothing_off(registry):
+    screen = make(registry)
+    play(registry, screen, item="one", follow=True)
+    registry.broke(None, 21.0)                                              # a HEAD request while the server was away
+    assert broken_off(registry, screen, at=300, length=600)["advance"] == "one"
+
+
+def test_an_older_conversion_that_breaks_off_says_nothing_about_the_film(registry):
+    screen = make(registry)
+    play(registry, screen, item="one", follow=True)
+    left_behind = registry.converting("k1", "one")                          # the browser asked again since
+    registry.converting("k1", "one")
+    registry.broke(left_behind, 4.0)
+    assert broken_off(registry, screen, at=300, length=600)["advance"] == "one"
+
+
 def test_non_following_screen_never_advances(registry):
     screen = make(registry)
     play(registry, screen, item="one", follow=False)
@@ -633,3 +681,64 @@ def test_oversized_integers_clamp_or_reject_instead_of_overflowing(registry):
         registry.command(screen.id, "seek", value=-(10**400))
     assert error.value.status == 400
     assert registry.report(screen.id, "k1", {"state": "playing", "position": 10**400})
+
+
+# -- Jellyfin apps as rows ---------------------------------------------------
+
+class Apps:
+    """Two facts per app: connected or not, and whatever refresh should set."""
+
+    def __init__(self, **connected):
+        self.connected = connected
+
+    def rows(self):
+        return [(key, f"{key} TV", on) for key, on in self.connected.items()]
+
+    def refresh(self, screen, now):
+        pass
+
+
+def test_connected_apps_are_marked_rows_that_need_no_poll_and_no_room_session(registry, clock):
+    browser = make(registry, "k1", "Den TV (Jellyfin app)")
+    plain = dict(registry.snapshot()[0])
+    registry.apps = Apps(Den=True, Attic=False)
+    assert plain in registry.snapshot() and "app" not in plain              # a browser's row is what it was
+    row = next(r for r in registry.snapshot() if r != plain)
+    assert (row["name"], row["app"], row["ready"]) == ("Den TV 2 (Jellyfin app)", True, True)
+    clock.now += screens.SCREEN_TTL * 5
+    registry.retain_owner_keys(lambda _key: False)
+    assert [r["id"] for r in registry.snapshot()] == [row["id"]] and registry.get(browser.id) is None
+    registry.apps.connected = {}
+    clock.now += screens.STALE_AFTER + 1
+    assert registry.snapshot()[0]["ready"] is False
+    with pytest.raises(screens.ScreenError, match="not responding"):
+        registry.command(row["id"], "play", item="abc", suffix=".mp4", media="m")
+    clock.now += screens.SCREEN_TTL
+    assert registry.snapshot() == []
+
+
+def test_apps_never_use_up_a_browsers_place(registry):
+    registry.apps = Apps(**{f"a{n}": True for n in range(screens.MAX_APPS + 3)})
+    for number in range(screens.MAX_SCREENS):
+        make(registry, f"k{number}")
+    assert sum(row.get("app", False) for row in registry.snapshot()) == screens.MAX_APPS
+    with pytest.raises(screens.ScreenError, match="maximum"):
+        make(registry, "one-too-many")
+
+
+def test_an_apps_orders_are_taken_once_and_a_quiz_board_is_refused(registry):
+    registry.apps = Apps(Den=True)
+    row = registry.get(registry.snapshot()[0]["id"])
+    with pytest.raises(screens.ScreenError, match="shared library"):
+        registry.command(row.id, "play", item="abc", suffix=".mp4")
+    with pytest.raises(screens.ScreenError, match="quiz board"):
+        registry.command(row.id, "board", value="ABCD")
+    registry.command(row.id, "play", item="abc", suffix=".avi", start=12, media="m1", command_id="c1")
+    registry.command(row.id, "play", item="abc", suffix=".avi", start=12, media="m1", command_id="c1")
+    registry.command(row.id, "pause")
+    assert [(o["kind"], o.get("media"), o.get("start")) for o in registry.take(row.id)] == [
+        ("play", "m1", 12.0), ("pause", None, None)]
+    assert registry.take(row.id) == [] and row.app.media == "m1"
+    registry.command(row.id, "stop")
+    assert row.app.media == "" and row.state == "idle"
+    assert registry.take(make(registry).id) == []

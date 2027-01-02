@@ -1,5 +1,6 @@
 """Headless install/repair/uninstall of the exact MSI on a disposable CI worker.
 
+The installed app also converts a short film with its own FFmpeg (#530).
 No GUI, receiver, real-user machine, or claim of a pristine offline VM.
 Upgrade fixtures and physical Windows qualification are separate gates.
 """
@@ -22,12 +23,14 @@ from pathlib import PurePosixPath
 from msi_install_contract import (
     InstallerError, installer_command, run_installer, source_commit, verify_candidate,
 )
+import stage_watchdog
 import windows_payload
 from verify_frozen_artifact import ROOT, check_project_legal
 
 _WINDOWS_DEVICE = re.compile(
     r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])", re.IGNORECASE
 )
+FAILURES = (InstallerError, OSError, subprocess.SubprocessError, stage_watchdog.StageTimeout)
 
 
 def candidate_from(directory: Path) -> tuple[Path, str, str]:
@@ -148,6 +151,7 @@ def runtime_environment(environ: dict[str, str], windows: Path) -> dict[str, str
         "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "TEMP", "TMP",
         "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "USERNAME",
         "HOMEDRIVE", "HOMEPATH", "SMOOTHCAST_TEST_CONTEXT",
+        "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT",  # packaged_cast.py opens the app only on a hosted machine
     }}
     safe["PATH"] = os.pathsep.join((str(windows / "System32"), str(windows)))
     return safe
@@ -182,6 +186,51 @@ def check_installed_package(cli: Path, version: str, env: dict[str, str],
     cli_check(cli, ["--_smoothcast-package-check"], expected, env, cwd)
 
 
+def _media_selftest(cli: Path, env: dict[str, str], cwd: Path) -> tuple[int, dict, str]:
+    result = subprocess.run([str(cli), "--_smoothcast-media-selftest"], cwd=cwd, env=env,
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=300, check=False)
+    try:
+        report = json.loads(result.stdout)
+        report["media"]["tools"]["ffmpeg"]["found"]
+    except (ValueError, KeyError, TypeError):
+        raise InstallerError(f"installed media self-test gave no report ({result.returncode}): "
+                             f"{(result.stderr or result.stdout)[-1500:]}") from None
+    return result.returncode, report, result.stderr[-1500:]
+
+
+def check_installed_media(cli: Path, env: dict[str, str], cwd: Path) -> dict:
+    """The installed app must check and convert a film with only its own FFmpeg (#530)."""
+    if any(shutil.which(name, path=env["PATH"]) for name in ("ffmpeg", "ffprobe", "ffplay")):
+        raise InstallerError("another FFmpeg is on PATH; the self-test would prove nothing")
+    code, report, errors = _media_selftest(cli, env, cwd)
+    if code or report.get("ok") is not True or report["media"].get("strict") is not True:
+        raise InstallerError(f"installed media self-test failed ({code}): {json.dumps(report)} {errors}")
+    return report
+
+
+def check_installed_cast(program: Path, env: dict[str, str], cwd: Path) -> None:
+    """The installed app must deliver a film to a fake receiver, then open, reopen and quit (#10484)."""
+    result = subprocess.run([sys.executable, str(ROOT / "scripts" / "ci" / "packaged_cast.py"), str(program)],
+                            cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=420, check=False)
+    if result.returncode:
+        raise InstallerError(f"installed app did not cast ({result.returncode}): {(result.stderr or result.stdout)[-6000:]}")
+
+
+def check_missing_media_is_reported(cli: Path, env: dict[str, str], cwd: Path) -> None:
+    """Remove one installed tool; the app must name it, not use a working copy on PATH."""
+    decoy = cwd / "other ffmpeg"
+    decoy.mkdir()
+    installed = cli.parent / "ffmpeg" / "ffprobe.exe"
+    shutil.move(installed, decoy / installed.name)
+    code, report, _errors = _media_selftest(
+        cli, {**env, "PATH": os.pathsep.join((str(decoy), env["PATH"]))}, cwd)
+    problems = {name: tool.get("problem") for name, tool in report["media"]["tools"].items()}
+    if code != 1 or problems != {"ffmpeg": None, "ffprobe": "missing", "ffplay": None}:
+        raise InstallerError(f"a missing ffprobe was not reported ({code}): {problems}")
+
+
 def _keep_logs(source: Path, destination: Path) -> None:
     """Keep msiexec logs and print the lines that explain a failure (UTF-16 or ANSI)."""
     for log in source.glob("*.log"):
@@ -197,8 +246,13 @@ def _keep_logs(source: Path, destination: Path) -> None:
             pass
 
 
+# Seconds. A normal run takes about 80 in all; the workflow step allows 16 minutes.
+INSTALLER, CHECKS, MEDIA, FILM, TOTAL = 240, 120, 200, 300, 780
+
+
 def smoke(directory: Path, report: Path) -> None:
-    steps: dict[str, str] = {"preflight": "pending", "payload_parity": "pending"}
+    steps: dict[str, str] = {"preflight": "pending", "payload_parity": "pending",
+                             "media": "pending", "cast": "pending", "missing_media_reported": "pending"}
     evidence: dict[str, object] = {
         "source_commit": source_commit(os.environ) or None, "version": None,
         "sha256": None, "os": platform.version(),
@@ -207,12 +261,23 @@ def smoke(directory: Path, report: Path) -> None:
         "offline_vm": "untested", "steps": steps,
     }
     report.parent.mkdir(parents=True, exist_ok=True)
+
+    def save() -> None:
+        report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+
+    def stage_failed(stage: str) -> None:
+        """Record the failure at once: the check may be ended before it can clean up."""
+        evidence.update(result="fail", failed_stage=stage)
+        save()
+
+    stages = stage_watchdog.Stages(report, total=TOTAL, failed=stage_failed)
     try:
-        require_disposable(dict(os.environ), platform.system())
-        msi, digest, version = candidate_from(directory)
-        evidence["version"] = version
-        evidence["sha256"] = digest
-        manifest = _verified_payload_manifest(directory, version)
+        with stages.stage("check the candidate", CHECKS):
+            require_disposable(dict(os.environ), platform.system())
+            msi, digest, version = candidate_from(directory)
+            evidence["version"] = version
+            evidence["sha256"] = digest
+            manifest = _verified_payload_manifest(directory, version)
         steps["preflight"] = "pass"
         steps["payload_parity"] = "pending"
         windows = Path(os.environ["SystemRoot"]).resolve(strict=True)
@@ -232,30 +297,41 @@ def smoke(directory: Path, report: Path) -> None:
             try:
                 for operation in ("install", "repair", "uninstall"):
                     # Reverify bytes immediately before every operation.
-                    verify_candidate(msi, digest)
-                    run_installer(installer_command(executable, operation, msi,
-                                                    root / (operation + ".log")), timeout=300)
+                    with stages.stage(operation, INSTALLER):
+                        verify_candidate(msi, digest)
+                        run_installer(installer_command(executable, operation, msi,
+                                                        root / (operation + ".log")), timeout=300)
                     if operation == "uninstall":
                         if install.exists() or shortcut.exists():
                             raise InstallerError("MSI uninstall left app-owned installation or shortcut")
                     else:
                         if not all(p.is_file() for p in (cli, gui, shortcut)):
                             raise InstallerError("installed executable or Start Menu shortcut missing")
-                        check_installed_payload(install, manifest)
-                        steps["payload_parity"] = "pass"
-                        check_installed_package(cli, version, env, root)
+                        with stages.stage(f"check the files after {operation}", CHECKS):
+                            check_installed_payload(install, manifest)
+                            steps["payload_parity"] = "pass"
+                            check_installed_package(cli, version, env, root)
+                        with stages.stage(f"convert a film after {operation}", MEDIA):
+                            evidence["media"] = check_installed_media(cli, env, root)
+                        steps["media"] = "pass"
                         current = hashlib.sha256(cli.read_bytes()).hexdigest()
                         if operation == "install":
+                            with stages.stage("cast a film", FILM):
+                                check_installed_cast(install / "SmoothCast.exe", env, root)
+                            steps["cast"] = "pass"
                             original = current
+                            with stages.stage("report a missing tool", MEDIA):
+                                check_missing_media_is_reported(cli, env, root)
+                            steps["missing_media_reported"] = "pass"
                             cli.unlink()
                             (install / "_internal" / "legal" / "LICENSE").unlink()
                         elif current != original:
                             raise InstallerError("repair did not restore original CLI bytes")
                     steps[operation] = "pass"
-            except (InstallerError, OSError, subprocess.SubprocessError):
+            except FAILURES:
                 _keep_logs(root, report.parent)
                 raise
-    except (InstallerError, OSError, subprocess.SubprocessError):
+    except FAILURES:
         if steps["preflight"] == "pending":
             steps["preflight"] = "fail"
         evidence["result"] = "fail"
@@ -263,7 +339,8 @@ def smoke(directory: Path, report: Path) -> None:
     else:
         evidence["result"] = "pass"
     finally:
-        report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        save()
+        stages.close()
 
 
 def main() -> int:
@@ -274,7 +351,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         smoke(args.candidate_dir, args.report)
-    except (InstallerError, OSError, subprocess.SubprocessError) as exc:
+    except FAILURES as exc:
         print(f"MSI lifecycle failed: {exc}", file=sys.stderr)
         return 1
     return 0

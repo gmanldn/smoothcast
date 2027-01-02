@@ -441,7 +441,8 @@ def test_the_host_installs_and_removes_an_addon_and_guests_never_see_addresses(r
     status, body, _ = rig.request("POST", path, {"addon": {"action": "test", "url": STREAMS}},
                                   cookie=host, csrf=host_csrf, origin=origin)
     assert status == 200 and decode(body)["addon_test"] == {
-        "url": STREAMS, "ok": True, "message": "Example Streams answered. It lists torrents."}
+        "url": STREAMS, "ok": True, "message": (
+            "Example Streams passed the manifest check. It says it lists torrents. No search was run.")}
     status, _, _ = rig.request("POST", path, {"addon": {"action": "test", "url": STREAMS}},
                                cookie=guest, csrf=guest_csrf, origin=origin)
     assert status == 403
@@ -460,6 +461,7 @@ def test_addons_lead_the_magnet_settings_panel_and_paint_from_the_settings_reply
         assert gone not in panel and gone not in script
     for needed in ('id="addonUrl"', 'id="addonAdd"', 'id="addonRows"', 'id="addonStatus"'):
         assert panel.count(needed) == 1
+    assert "this addon's manifest answers right now. It does not run a search." in script
     assert "paintAddons(data.addons)" in script and '{addon:change}' in script
 
 
@@ -658,6 +660,27 @@ def test_one_empty_answer_and_one_failure_is_partial_not_silence(provider, monke
     assert failed.value.message == "Some of your addons did not answer. Try again shortly."
 
 
+def test_a_title_lookup_that_answered_is_not_reported_as_silence(provider, monkeypatch):
+    """#10463: one catalogue answered with no match and one failed, so no torrent list was asked for."""
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "/catalog/series/" in url:
+            raise la.LinkError(502, "down")
+        return b'{"metas": []}'
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    with pytest.raises(la.LinkError) as failed:
+        provider.search_magnets("fixture title", lambda: False)
+    assert len(provider.asked) == 2 and not any("/stream/" in url for url in provider.asked)
+    assert failed.value.magnet_coverage == {"webtorrent": "not_applicable", "addons": "partial"}
+    assert failed.value.message == "Some of your addons did not answer. Try again shortly."
+    assert failed.value.addon_attempts == {"addons": 2, "title_lookups": 2, "title_answers": 1,
+                                           "torrent_lookups": 0, "torrent_answers": 0}
+
+
 def test_a_repeat_search_keeps_the_addon_coverage_it_was_found_with(provider, monkeypatch):
     """#10463: open-film rows from memory do not turn an addon that was never asked into a cached answer."""
     _policy(monkeypatch)
@@ -673,3 +696,148 @@ def test_a_repeat_search_keeps_the_addon_coverage_it_was_found_with(provider, mo
     again = provider.search_magnets("big buck bunny", lambda: False)
     assert again == first and len(provider.asked) == calls and not any("/stream/" in url for url in provider.asked)
     assert again.coverage == {"webtorrent": "cached", "addons": "not_applicable"}
+
+
+@pytest.mark.parametrize("down, titles, lists", [((), (1, 1), (2, 2)), (("down",), (1, 1), (2, 1)),
+                                                 (("names",), (1, 0), (0, 0))], ids=["all", "one-list-down", "names-down"])
+def test_only_the_host_is_told_how_many_addon_requests_were_answered(provider, monkeypatch, down, titles, lists):
+    """#10463: counts of this search's requests, with no address, name or query in them."""
+    _policy(monkeypatch)
+    monkeypatch.setattr(sa.Registry, "active", lambda self: [
+        {"url": url, "on": True, "manifest": sa.parse_manifest(json.dumps(manifest).encode())}
+        for url, manifest in ((NAMES, LOOKUP), (STREAMS, _streams_for()), (DOWN, _streams_for()))])
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        if any(f"//{name}." in url for name in down):
+            raise la.LinkError(502, "down")
+        return b'{"streams": []}' if "/stream/" in url else _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    lookup = lambda query: [{"kind": "film", "title": "Big Buck Bunny", "year": 2008}]  # noqa: E731
+
+    def reply(**options):
+        return la.magnet_discovery_response(lambda: provider.search_magnets("big buck bunny", lambda: False),
+                                            "big buck bunny", None, lookup, lambda: False, **options)
+
+    assert "addon_attempts" not in reply()   # the default reply is a guest's
+    assert reply(host=True)["addon_attempts"] == {
+        "addons": 3, "title_lookups": titles[0], "title_answers": titles[1],
+        "torrent_lookups": lists[0], "torrent_answers": lists[1]}
+
+
+@pytest.mark.parametrize("query, known, lists, state", [
+    ("fixture title", False, (0, 0), "not_applicable"),
+    ("big buck bunny", True, (2, 2), "searched"),
+    # How Find itself writes a film it identified on the TV: the year is not part of the name.
+    ("Big Buck Bunny (2008)", True, (2, 2), "searched"),
+], ids=["unknown-title", "plain-title", "title-with-year"])
+def test_a_titles_addon_and_two_stream_addons_ask_for_torrents_once_the_title_is_known(
+        provider, monkeypatch, query, known, lists, state):
+    """#10463: 3 addons on, titles 2/2, lists 0/0 means the catalogue named nothing, not that the addons clash."""
+    _policy(monkeypatch)
+    for url, types in ((STREAMS, ["movie", "series", "anime"]), (DOWN, ["movie", "series"])):
+        sa.Registry().install(url, sa.parse_manifest(json.dumps(
+            _streams_for(types=types, idPrefixes=["tt", "kitsu"])).encode()))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "/catalog/" in url and not url.lower().endswith("/search=big%20buck%20bunny.json"):
+            return b'{"metas": []}'
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    rows = provider.search_magnets(query, lambda: False)
+    assert bool(rows) is known and rows.complete is True and rows.coverage["addons"] == state
+    assert rows.addon_attempts == {"addons": 3, "title_lookups": 2, "title_answers": 2,
+                                   "torrent_lookups": lists[0], "torrent_answers": lists[1]}
+    assert sum("/stream/" in url for url in provider.asked) == lists[0]
+
+
+@pytest.mark.parametrize("query, work, rank", [
+    ("big buck bunny", "Big Buck Bunny (2008)", 1),
+    ("Big Buck Bunny (2008)", "Big Buck Bunny (2008)", 1),
+    ("big buck bunny 2008", "Big Buck Bunny (2008)", 1),
+    ("Big Buck Bunny (2008)", "Big Buck Bunny", 1),
+    ("tt1254207", "tt1254207", 1),
+    ("Blade Runner 2049", "Blade Runner 2049 (2017)", 1),
+    ("matrix", "The Matrix (1999)", 1),
+    ("matrix", "The Matrix Reloaded (2003)", 0),
+    # The catalogue's first answer, followed though it names something else.
+    ("big buck bunny", "Bunny Hop (1999)", 0),
+    ("Blade Runner 2049", "Blade Runner (1982)", 0),
+    ("Blade Runner", "Blade Runner 2049 (2017)", 0),
+    ("big buck bunny", None, 0),
+])
+def test_an_addon_release_is_a_possible_match_when_its_work_is_the_title_searched(query, work, rank):
+    """#10463: a release name never equals the title, so right films were filed as a different title."""
+    row = {"id": A, "title": "Some.Release.2008.1080p.BluRay.x264-GRP.mkv", "kind": "film", "addon": True, "work": work}
+    assert la.magnet_search_response([row], query)["title_matches"] == {A: rank}
+    assert la.magnet_search_response([{**row, "addon": False}], query)["title_matches"] == {A: 0}
+
+
+@pytest.mark.parametrize("query, films", [
+    ("Big Buck Bunny (2008)", ["Big Buck Bunny"]), ("sintel 2010", ["Sintel"]),
+    ("the tears of steel", ["Tears of Steel"]), ("tears of steal", ["Tears of Steel"]),
+    ("bunny", ["Big Buck Bunny"]), ("cosmos laundromat", ["Cosmos Laundromat"]),
+    ("the", []), ("of", []), ("the of", []), ("2008", []), ("(2008)", []), ("the 2010", []), ("...", []),
+    ("steel 1997", []), ("steal", []), ("man of steel", []), ("sintel trailer", []),
+    ("Blade Runner 2049", []), ("1917", []),
+])
+def test_open_films_are_found_by_ordinary_queries_and_not_by_unrelated_ones(query, films):
+    found = la._publisher_matches(query)
+    assert [entry[0] for entry in found] == films
+    rows = [{"id": digest, "title": title, "kind": "film"} for title, _slug, digest in la._WEBTORRENT_FILMS]
+    ranks = la.magnet_search_response(rows, query)["title_matches"]   # found films must not be filed as another title
+    assert {row["title"] for row in rows if ranks[row["id"]]} == set(films)
+
+
+@pytest.mark.parametrize("edition_first", [True, False])
+def test_release_year_and_literal_title_digits_have_separate_cache_entries(provider, monkeypatch, edition_first):
+    """#10620: an edition selector changes the catalogue request even with identical tokens."""
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "/catalog/movie/" in url and url.endswith("%202008.json"):
+            return b'{"metas":[{"id":"tt7654321","name":"Big Buck Bunny 2008"}]}'
+        if "/stream/movie/tt7654321.json" in url:
+            return json.dumps({"streams": [{"infoHash": B, "title": "Literal title"}]}).encode()
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    queries = [("Big Buck Bunny (2008)", A), ("Big Buck Bunny 2008", B)]
+    if not edition_first:
+        queries.reverse()
+    for text, expected in queries:
+        rows = provider.search_magnets(text, lambda: False)
+        assert [row["id"] for row in rows] == [expected]
+        assert rows.coverage["addons"] == "searched"
+    calls = len(provider.asked)
+    for text, expected in queries:
+        rows = provider.search_magnets(text.upper().replace(" ", "  "), lambda: False)
+        assert [row["id"] for row in rows] == [expected]
+        assert rows.coverage["addons"] == "cached"
+    assert len(provider.asked) == calls
+
+@pytest.mark.parametrize("first, second", [("TT1254207", "tt1254207"), ("tt1254207", "Tt1254207")])
+def test_imdb_case_variants_share_only_canonical_stream_results(provider, monkeypatch, first, second):
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "/catalog/" in url:
+            return b'{"metas": []}'
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    found = provider.search_magnets(first, lambda: False)
+    assert [r["id"] for r in found] == [A]
+    assert found.coverage["addons"] == "searched"
+    assert any("/stream/movie/tt1254207.json" in url for url in provider.asked)
+    assert not any("/catalog/" in url for url in provider.asked)
+    calls = len(provider.asked)
+    again = provider.search_magnets(second, lambda: False)
+    assert again == found and again.coverage["addons"] == "cached"
+    assert len(provider.asked) == calls

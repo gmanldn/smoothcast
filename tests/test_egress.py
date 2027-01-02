@@ -178,6 +178,7 @@ UNMIGRATED_REASONS = {
     "server.py": "local HLS file server; inbound only, urlsplit used for path parsing and nothing is fetched (audited #2890)",
     "streamer.py": "only HTTPConnection is a health probe of the fixed 127.0.0.1 HLS port (int); no user URL",
     "lan_entry_check.py": "installer probe of the one selected room: the URL must be a private RFC 1918 IPv4 literal (PRIVATE_NETWORKS, no names, no credentials, path or query), the entry name must resolve exclusively to that address, http.client follows no redirects (#3747)",
+    "link_tools.py": "fixed https address of one exact commit of this repository, no user-supplied URL; size and SHA-256 pinned in scripts/link_tools.json, nothing else is kept (#9905)",
     "link_acquisition.py": "sandboxed worker with its own link_egress policy (#588)",
     "native_youtube.py": "PyChromecast 13 lounge posts go to the fixed https YouTube URLs built into casttube, with a request timeout; no user-supplied URL (#9814)",
     "mesh_service.py": "inbound qualified-worker service on the trusted mesh; opens no outbound URL (audited #2890)",
@@ -185,6 +186,7 @@ UNMIGRATED_REASONS = {
 # Fetch families the opener regex cannot see (no urlopen/HTTPConnection in the module) and the
 # updater under setup/, which has its own official-host allow-list. Every file must exist.
 FAMILY_REASONS = {
+    "src/model_files.py": "speech and karaoke models: hf_hub_download of fixed huggingface.co repositories at a pinned revision, only after the host's press; every file is checked against a pinned SHA-256 and deleted when it differs; no user-supplied URL (#10196)",
     "src/art_source.py": "artwork: derives local image sources only; it never opens a URL or socket (audited #2890)",
     "src/update_release_notes.py": "release notes: parses the local CHANGELOG.md, never the network (audited #2890)",
     "src/mesh_file_wire.py": "only imports http.client.HTTPResponse for parsing a peer reply; the connection is opened by egress-gated mesh_files/mesh_library (audited #2890)",
@@ -195,7 +197,8 @@ FAMILY_REASONS = {
     "setup/bootstrap.py": "one-shot developer/installer bootstrap, not a user-directed runtime fetcher: fixed Homebrew URL verified against a pinned SHA-256, and fixed msys2 release URLs from the GitHub API checked against the published .sha256 (no user-supplied URL; audited #2890)",
     "setup/auto_update.py": "updater verdict fetch: routed through managed_fetch.default_open, official hosts only (#2890)",
 }
-MIGRATED = {"house_fetch.py", "mesh_files.py", "mesh_library.py", "lan_guard.py", "mesh_model.py", "link_egress.py"}
+MIGRATED = {"house_fetch.py", "mesh_files.py", "mesh_library.py", "lan_guard.py", "mesh_model.py", "link_egress.py",
+            "media_servers_http.py"}
 
 
 def test_every_fetcher_is_migrated_or_documented():

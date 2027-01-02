@@ -9,12 +9,15 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cast_receiver_port  # noqa: E402
 import encode_pace  # noqa: E402
 import headless_owner as ho  # noqa: E402
 import headless_pace  # noqa: E402
+import headless_position
 import headless_portal as hp  # noqa: E402
 
 MEDIA = str(Path("/media/film.mkv"))
@@ -217,7 +220,27 @@ def make_owner(monkeypatch, **kwargs):
     return owner, port, log
 
 
-def test_the_owner_restarts_a_slow_item_once_at_its_position(monkeypatch):
+@pytest.fixture
+def clock(monkeypatch):
+    """The stream clock's own time: it moves only when a test says so."""
+    now = [1000.0]
+    monkeypatch.setattr(headless_position, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
+
+
+@pytest.mark.parametrize("last_word", [None, {"player_state": "BUFFERING", "current_time": 0.0}])
+def test_the_lighter_picture_starts_where_the_film_is_not_at_the_last_report(monkeypatch, clock, last_word):
+    """A TV playing steadily reports nothing, so its last report can be many minutes old (#9085)."""
+    owner, port, log = make_owner(monkeypatch)
+    port.observe({"player_state": "PLAYING", "current_time": 10.0}, True)
+    clock[0] += 1200.0
+    if last_word is not None:
+        port.observe(last_word, True)  # a rebuffer placeholder is not a place either
+    run(port, 0.7, out=1200.0)  # the encoder ends four seconds ahead: nearly dry
+    assert log[-1] == ("start", 1210.0, headless_pace.LIGHTER_QUALITY)
+
+
+def test_the_owner_restarts_a_slow_item_once_at_its_position(monkeypatch, clock):
     owner, port, log = make_owner(monkeypatch)
     changed = []
     owner.on_change = lambda: changed.append(True)
@@ -250,7 +273,7 @@ def test_the_owner_never_overrides_a_pause_a_stop_or_a_newer_play(monkeypatch):
     assert log[-1] == ("start", 0.0, "high")
 
 
-def test_a_dip_while_the_receiver_is_well_fed_never_restarts_until_it_runs_dry(monkeypatch):
+def test_a_dip_while_the_receiver_is_well_fed_never_restarts_until_it_runs_dry(monkeypatch, clock):
     owner, port, log = make_owner(monkeypatch)
     port.observe({"player_state": "PLAYING", "current_time": 5.0}, True)
     run(port, 0.5, out=60.0)  # a busy host mid-film: slow, but a minute is already encoded
@@ -258,6 +281,18 @@ def test_a_dip_while_the_receiver_is_well_fed_never_restarts_until_it_runs_dry(m
     port.observe({"player_state": "PLAYING", "current_time": 68.0}, True)  # the lead is gone
     run(port, 0.5, start=21.0, out=70.5)
     assert log[-1] == ("start", 68.0, headless_pace.LIGHTER_QUALITY)
+
+
+def test_a_brief_dip_never_restarts_a_tv_that_last_reported_in_the_first_second(monkeypatch, clock):
+    """A Cast TV reports only changes: steady playback sends nothing new (#9085)."""
+    owner, port, log = make_owner(monkeypatch)
+    port.observe({"player_state": "PLAYING", "current_time": 0.5}, True)
+    clock[0] += 1200.0
+    run(port, 0.7, out=1300.0)  # slow for a moment, with 100 seconds in hand
+    assert len(log) == 1 and port.pace_view(MEDIA)["rate"] is not None  # said, not restarted
+    clock[0] += 110.0  # still slow, and now the TV has nearly played what it had
+    run(port, 0.1, start=21.0, out=1314.1)
+    assert log[-1] == ("start", 1310.5, headless_pace.LIGHTER_QUALITY)
 
 
 def test_a_receiver_that_never_started_or_is_buffering_counts_as_running_dry(monkeypatch):
@@ -272,7 +307,7 @@ def test_a_receiver_that_never_started_or_is_buffering_counts_as_running_dry(mon
 
 
 # -- the room page: the guest is told, before, during and after the restart ---------------
-def test_room_status_explains_a_slow_encode_through_the_restart(monkeypatch):
+def test_room_status_explains_a_slow_encode_through_the_restart(monkeypatch, clock):
     port, log = make_port(monkeypatch)
     work = []
     owner = ho.HeadlessOwner(port=port, spawn=work.append)
@@ -300,3 +335,182 @@ def test_room_status_explains_a_slow_encode_through_the_restart(monkeypatch):
     assert host.status()["state_label"] == "Playing · lighter picture for this computer"
     run(port, 0.7)  # even the lighter picture cannot keep up
     assert "this computer converts the video too slowly (0.7x)" in host.status()["state_label"]
+
+
+def test_progress_read_failure_keeps_watch_alive_and_requires_fresh_slow_window(monkeypatch):
+    port, _log = make_port(monkeypatch)
+    asked, logged = [], []
+    port.pace.on_slow = asked.append
+    port.load(MEDIA)
+    session = port._session
+    monkeypatch.setattr(headless_pace.error_log, "log_throttled",
+                        lambda *args, **kwargs: logged.append(kwargs["code"]))
+    run(port, 0.7, seconds=14)
+    assert asked == []
+    read = session.progress
+
+    def missing():
+        raise OSError("progress unavailable")
+
+    monkeypatch.setattr(session, "progress", missing)
+    assert port.pace.sample(session, 15.0) is True
+    assert logged == ["cast.backend_failure"]
+    assert port.pace_view(MEDIA)["rate"] is None
+    monkeypatch.setattr(session, "progress", read)
+    run(port, 0.7, seconds=14, start=30.0, out=10.0)
+    assert asked == []  # an unreadable interval cannot trigger a restart
+    run(port, 0.7, seconds=15, start=45.0, out=20.5)
+    assert asked and port.pace_view(MEDIA)["rate"] is not None
+
+
+def test_retired_pace_session_is_not_read(monkeypatch):
+    port, _log = make_port(monkeypatch)
+    port.load(MEDIA)
+    old = port._session
+    port.retire()
+
+    def unexpected():
+        pytest.fail("retired session must not be sampled")
+
+    monkeypatch.setattr(old, "progress", unexpected)
+    assert port.pace.sample(old, 30.0) is False
+
+
+def test_same_session_rearmed_during_progress_read_discards_old_sample(monkeypatch):
+    port, _log = make_port(monkeypatch)
+    port.load(MEDIA)
+    session = port._session
+    original = session.progress
+
+    def replaced():
+        info = SimpleNamespace(is_audio_only=False, browser_source=None)
+        port.pace.start(session, MEDIA, info, "high")
+        return original()
+
+    monkeypatch.setattr(session, "progress", replaced)
+    assert port.pace.sample(session, 30.0) is False
+    assert port.pace_view(MEDIA)["rate"] is None
+
+
+def test_delayed_quality_change_does_not_restart_recovered_encoder(monkeypatch, clock):
+    owner, port, log = make_owner(monkeypatch)
+    work = []
+    owner._spawn = work.append
+    port.observe({"player_state": "PLAYING", "current_time": 42.0}, True)
+    run(port, 0.7, seconds=15)
+    assert len(work) == 1 and port.pace_view(MEDIA)["rate"] is not None
+    # The owner worker is delayed while the encoder recovers. The receiver
+    # is still short of media, but a downgrade is no longer justified.
+    monkeypatch.setattr(port.pace, "on_slow", None)
+    run(port, 1.0, seconds=16, start=16.0, out=11.5)
+    assert port.starving() and port.pace_view(MEDIA)["rate"] is None
+    work.pop(0)()
+    assert log == [("start", 0.0, "high")]
+    assert port.pace.quality(MEDIA, "high") == "high"
+    # A fresh sustained slow window still warrants the existing one retry.
+    port.pace.on_slow = lambda media: owner._on_slow_encode(port, media)
+    run(port, 0.5, seconds=15, start=33.0, out=28.0)
+    assert work
+    work.pop(0)()
+    assert port.pace.quality(MEDIA, "high") == headless_pace.LIGHTER_QUALITY
+
+
+@pytest.mark.parametrize("changed", ["retired", "missing", "cancelled", "healthy", "other_item", "hardware"])
+def test_automatic_step_down_rechecks_current_pace_under_lock(monkeypatch, changed):
+    port, _log = make_port(monkeypatch, software=changed != "hardware")
+    port.load(MEDIA)
+    monkeypatch.setattr(port.pace, "on_slow", None)
+    run(port, 0.5)
+    current = port.pace._current
+    assert current is not None and current[2].slow()
+    if changed == "retired":
+        port.pace.stop()
+    elif changed == "missing":
+        current[2].reset()
+    elif changed == "cancelled":
+        current[4].cancel()
+    elif changed == "healthy":
+        run(port, 1.0, seconds=16, start=21.0, out=11.0)
+    elif changed == "other_item":
+        port.pace._current = (current[0], "another film", *current[2:])
+    assert port.pace.step_down(MEDIA, require_slow=True) is False
+    assert port.pace.quality(MEDIA, "high") == "high"
+
+
+@pytest.mark.parametrize("encoded", [None, True, "2", float("nan"), float("inf"), -1, 10**400],
+                         ids=["missing", "boolean", "text", "nan", "inf", "negative", "overflow"])
+def test_unknown_encoder_lead_does_not_authorise_adaptive_restart(monkeypatch, encoded):
+    port, _log = make_port(monkeypatch)
+    port.load(MEDIA)
+    monkeypatch.setattr(port._session, "progress",
+                        lambda: SimpleNamespace(out_time=encoded, done=False))
+    assert not port.starving()
+
+
+@pytest.mark.parametrize("mode", ["done", "unloaded", "replaced", "exception", "no_reader"])
+def test_unusable_encoder_snapshot_does_not_authorise_adaptive_restart(monkeypatch, mode):
+    port, _log = make_port(monkeypatch)
+    port.load(MEDIA)
+    session = port._session
+
+    def progress():
+        if mode == "exception":
+            raise OSError("progress missing")
+        if mode == "replaced":
+            port._session = object()
+        return SimpleNamespace(out_time=2.0, done=mode == "done")
+
+    monkeypatch.setattr(session, "progress", None if mode == "no_reader" else progress)
+    if mode == "unloaded":
+        port._loaded.clear()
+    assert not port.starving()
+
+
+@pytest.mark.parametrize(("encoded", "starving"), [(2.0, True), (60.0, False)])
+def test_current_encoder_lead_still_distinguishes_starvation(monkeypatch, clock, encoded, starving):
+    port, _log = make_port(monkeypatch)
+    port.load(MEDIA)
+    port.observe({"player_state": "PLAYING", "current_time": 5.0}, True)
+    port._session.out = encoded
+    assert port.starving() is starving
+
+
+@pytest.mark.parametrize("delay,allowed", [(0.0, True), (3.0, True), (3.01, False), (30.0, False)])
+def test_queued_step_down_requires_recent_encoder_evidence(monkeypatch, delay, allowed):
+    port, _log = make_port(monkeypatch)
+    now = [100.0]
+    port.pace._clock = lambda: now[0]
+    port.load(MEDIA)
+    port.pace.on_slow = None
+    run(port, 0.5)
+    assert port.pace_view(MEDIA)["rate"] == pytest.approx(0.5)
+    now[0] += delay
+    view = port.pace_view(MEDIA)
+    if allowed:
+        assert view["rate"] == pytest.approx(0.5)
+    else:
+        assert view["rate"] is None
+    assert port.pace.step_down(MEDIA, require_slow=True) is allowed
+    assert port.pace.quality(MEDIA, "high") == (headless_pace.LIGHTER_QUALITY if allowed else "high")
+
+
+def test_blocked_progress_read_does_not_refresh_old_slow_evidence(monkeypatch):
+    port, _log = make_port(monkeypatch)
+    now = [100.0]
+    port.pace._clock = lambda: now[0]
+    port.load(MEDIA)
+    port.pace.on_slow = None
+    run(port, 0.5)
+    session = port._session
+    asked = []
+    port.pace.on_slow = asked.append
+
+    def slow_read():
+        now[0] += 30.0
+        return SimpleNamespace(out_time=10.5, done=False)
+
+    monkeypatch.setattr(session, "progress", slow_read)
+    assert port.pace.sample(session, 21.0)
+    assert not asked
+    assert port.pace_view(MEDIA)["rate"] is None
+    assert not port.pace.step_down(MEDIA, require_slow=True)

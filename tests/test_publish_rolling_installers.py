@@ -190,3 +190,31 @@ def test_client_only_ever_names_the_rolling_release(tmp_path, monkeypatch):
     assert seen[0][0][-1] == f"repos/{REPO}/releases/tags/{pub.TAG}"
     assert seen[1][0][:4] == ["gh", "release", "upload", pub.TAG] and "--clobber" not in seen[1][0]
     assert json.loads(seen[2][1]) == {"body": "text"}  # never the tag, title or pre-release flag
+
+
+def test_late_intermediate_publication_keeps_newer_failure_visible(tmp_path):
+    github = FakeGitHub()
+    publish(github, run(tmp_path, "2.8.10"))
+    pub.record_failure(github, version="2.8.12", sha=OTHER, run_url=RUN, repo=REPO, now=NOW)
+    failed = github.live["last_attempt"]
+    intermediate = run(tmp_path, "2.8.11")
+    assert publish(github, intermediate) == "published 2.8.11"
+    assert github.live["version"] == "2.8.11"
+    assert github.live["targets"] == intermediate[0]["targets"]
+    assert github.live["last_attempt"] == failed
+    assert "A newer build, 2.8.12, failed" in github.info["body"]
+    assert publish(github, run(tmp_path, "2.8.12", OTHER)) == "published 2.8.12"
+    assert github.live["last_attempt"]["result"] == "qualified"
+    assert "A newer build" not in github.info["body"]
+
+
+def test_publication_refuses_a_candidate_with_some_other_attempt(tmp_path):
+    github, first = FakeGitHub(), run(tmp_path, "2.8.10")
+    publish(github, first)
+    manifest, root = run(tmp_path, "2.8.11")
+    bad = ri.note_failure(manifest, version="2.8.12", sha=OTHER, run_url=RUN, now=NOW)
+    before, files = github.info["body"], dict(github.files)
+    github.calls.clear()
+    with pytest.raises(ri.Refused, match="own qualified attempt"):
+        publish(github, (bad, root))
+    assert (github.info["body"], github.files, github.calls) == (before, files, [])

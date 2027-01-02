@@ -118,7 +118,7 @@ def test_an_accepted_add_sends_one_request_and_says_so(rows, label):
     assert done["text"] == accepted
     assert done["disabled"], "an accepted row cannot be sent again by accident"
     assert done["status"] in {"Accepted by the room", "Added to Up Next: Sintel clip",
-                              "Download requested; casts when ready if the TV is free."}
+                              "Download requested; takes over the TV when ready."}
 
 
 @pytest.mark.parametrize(("outcome", "message"), [("rejected", "The room refused this download"),

@@ -31,6 +31,8 @@ import actions
 import api_spec
 import lan_guard
 import lan_interfaces
+import link_provision
+import link_ubuntu_limit
 import latency_stats
 import cast_first_paint
 import portal_upload_reuse
@@ -88,7 +90,6 @@ import portal_network_panel
 import portal_pool
 import portal_share_http
 import portal_flows
-import portal_survey
 import portal_survey_panel
 import portal_audio_panel
 import portal_audio_scope
@@ -110,7 +111,6 @@ import find_classify
 from portal_external_memory import ConfirmedMatches
 import portal_identify_panel
 import portal_sender_http
-import sender_companion_files
 import portal_uploads
 import shortcut_map
 import version
@@ -222,8 +222,10 @@ def _await_preferred_port(address, pin, dispatch, **kwargs):
                     except BaseException:  # noqa: BLE001 - close helper listener before re-raising
                         listener.close()
                         raise
-            elif not _port_is_taken(exc) and exc.errno not in (errno.EACCES, errno.EPERM):
-                raise
+            elif not _port_is_taken(exc):
+                if exc.errno not in (errno.EACCES, errno.EPERM):
+                    raise
+                return None  # not allowed, and no helper to ask: waiting cannot change that (#10798)
         if time.monotonic() + PREFERRED_PORT_POLL_S >= deadline:
             return None
         time.sleep(PREFERRED_PORT_POLL_S)
@@ -290,6 +292,7 @@ def new_pin(*, choice=secrets.choice) -> str:
 @lru_cache(maxsize=1)
 def page_build() -> str:
     """Version plus the served page's hash, never a duplicated release constant."""
+    import sender_companion_files  # first use: keep it off the start-up import path
     return version.__version__ + "-" + hashlib.sha256(
         (_page_template() + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
@@ -335,8 +338,10 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
                             + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
-    if host_client and not pin_required and sender_companion_files.offer_pending():
-        markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
+    if host_client and not pin_required:
+        import sender_companion_files  # first use: keep it off the start-up import path
+        if sender_companion_files.offer_pending():
+            markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
             .replace("__SC_PANES__", json.dumps(portal_pane_builds.pane_builds()))
             .replace("__SC_VERSION__", _build_label())
@@ -401,6 +406,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.pin = pin
         self.dispatch = dispatch
         self.uploads = uploads
+        if uploads is not None:
+            uploads.forget_copy = self._forget_mesh_copy
+            uploads.forget_prepared = self._forget_prepared
         self.link_jobs = None
         self.youtube_queue_enabled: Callable[[], bool] | None = None
         self.mesh_acquisition_activity = None
@@ -475,6 +483,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         if hostname:
             self._allowed_hosts.update({f"{hostname}.local:{port}", f"{hostname}.local"})
         self._allowed_hosts.update({f"{lan_guard.ENTRY_NAME}:{port}", lan_guard.ENTRY_NAME})
+        self.secure = None          # the HTTPS listener (#340), set by portal_https.attach when switched on
+        self.secure_problem = ""
         # Last, so a bind that fails or retries never pays for it; before serving, so the first
         # visitor after a restart does not wait about a second for the page to be built (#10243).
         try:
@@ -491,6 +501,18 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         except BaseException:  # noqa: BLE001 - release admission if worker creation fails
             self._connection_slots.release()
             raise
+
+    def finish_request(self, request, client_address):
+        secure = self.secure
+        if secure is None or not secure.carries(request):
+            return super().finish_request(request, client_address)
+        if secure.greet(request):
+            try:
+                super().finish_request(request, client_address)
+            except ConnectionError:
+                pass                # a browser that opened a spare connection and never used it
+            finally:
+                secure.farewell(request)
 
     def process_request_thread(self, request, client_address):
         try:
@@ -689,6 +711,13 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         finally:
             super().server_close()
 
+    def _forget_mesh_copy(self, key: str) -> bool:
+        import mesh_cache_forget  # first use: keep it off the start-up import path
+        return self.library_browser is not None and mesh_cache_forget.forgotten(self, key)
+
+    def _forget_prepared(self, sources) -> bool:
+        return self.local_renditions.forget(sources)
+
     def service_actions(self) -> None:
         """Expire sessions and stale presence on the server's regular poll."""
         with self._lock:
@@ -702,13 +731,16 @@ class _PortalHTTPServer(ThreadingHTTPServer):
 
     def host_allowed(self, host: str) -> bool:
         import superquiz_name  # first use: keep it off the start-up import path
-        return bool(host) and (host.lower() in self._allowed_hosts or lan_guard.is_entry_host(host)
+        return bool(host) and (host.lower() in self._allowed_hosts or self._secure_host(host) or lan_guard.is_entry_host(host)
                                or superquiz_name.is_superquiz_host(host))
+
+    def _secure_host(self, host: str) -> bool:
+        return self.secure is not None and self.secure.serves(host)
 
     def origin_allowed(self, origin: str, host: str) -> bool:
         try:
             parsed = urlsplit(origin)
-            return (parsed.scheme == "http" and parsed.netloc.lower() == host.lower()
+            return (parsed.scheme == ("https" if self._secure_host(host) else "http") and parsed.netloc.lower() == host.lower()
                     and not parsed.username and not parsed.password
                     and not parsed.path and not parsed.query and not parsed.fragment
                     and self.host_allowed(host))
@@ -935,6 +967,12 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 return self.room.touch(session.participant_id, now=now).name
             except portal_room.RoomError:
                 return None
+
+    def session_key_participant(self, key: object) -> str | None:
+        """The room identity behind a live internal session key."""
+        with self._lock:
+            session = self._sessions.get(key) if self.session_key_active(key) else None
+            return None if session is None else session.participant_id
 
     def session_csrf(self, token: str | None) -> str | None:
         if not token:
@@ -1331,6 +1369,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             self.wfile.flush()
             conn = self.connection
+            if self._secure():
+                self.server.secure.farewell(conn)
             conn.shutdown(socket.SHUT_WR)
             left = limit
             while left > 0 and select.select([conn], [], [], 0.05)[0]:
@@ -1465,6 +1505,8 @@ class _Handler(BaseHTTPRequestHandler):
                                           else bool(state["link_capabilities"].get("youtube")))
         state["magnet_search_available"] = bool(discovery is not None
             and callable(getattr(discovery, "magnet_search_available", None)) and discovery.magnet_search_available())
+        import find_extras
+        state["find_auto_search"] = find_extras.switch_on("auto_search")  # Find after a pause in typing (#10772)
         state["link_storage_available"] = jobs.storage_available() if jobs is not None else None
         provider = getattr(self.server, "link_readiness_provider", None)
         if provider is not None:
@@ -1477,6 +1519,16 @@ class _Handler(BaseHTTPRequestHandler):
                        "isolation": bool(provider.launcher)}
                 for kind in ("youtube", "magnet")
             }
+            # Only an owner's own launcher can work where none is bundled.
+            state["link_worker_unsupported"] = "" if provider.launcher else link_provision.unsupported_platform()
+            # The Windows package's launcher is for YouTube only.
+            state["link_magnet_unsupported"] = ("" if provider.launcher and provider.launcher != link_provision.packaged_launcher()
+                                                else link_provision.magnets_unsupported())
+            # What Ubuntu's AppArmor setting rules out: "", "downloads" or "all".
+            state["link_worker_blocked"] = link_ubuntu_limit.namespace_block()
+            # "", "preparing", "ready" or "failed": only the word, the reason is for the host's Settings.
+            import link_auto  # first use: not at daemon import (import budget)
+            state["link_magnet_setup"] = link_auto.status()["state"]
         if host:
             deferred = getattr(self.server, "link_deferred_kinds", ())
             state["link_deferred_kinds"] = [kind for kind in ("youtube", "magnet") if kind in deferred]
@@ -1516,7 +1568,7 @@ class _Handler(BaseHTTPRequestHandler):
             "duration_provisional", "starting",
             "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
             "preview_id", "can_preview", "cover_id", "cover_title", "cover_year",
-            "can_delay_subtitles", "can_toggle_subtitles",
+            "can_delay_subtitles", "can_toggle_subtitles", "subtitle_info",
             "length_label", "media_size", "media_details", "media_kind", "rich_metadata", "industry_links",
             "preparing", "cast_feedback", "cast_recovery", "cast_takeover", "library_copies",
             "can_stop", "can_play_pause", "audio_tracks", "selected_audio_track",
@@ -1570,7 +1622,8 @@ class _Handler(BaseHTTPRequestHandler):
         session_token = self._cookie_token()
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
-            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               pane_builds=portal_pane_builds.pane_builds())
         if not self.server.acquire_event_stream(participant_id):
             return self._send(429, {"ok": False, "error": "Too many room streams are open. Close one and retry.",
                                     "code": "room.rate_limited"}, extra_headers={"Retry-After": "5"})
@@ -1585,6 +1638,7 @@ class _Handler(BaseHTTPRequestHandler):
 
         Without this a vanished phone holds its slot until the next ping write fails
         (EVENT_PING_SECONDS), and its immediate reconnect is refused with 429.
+        Over HTTPS only a goodbye can arrive, and peeking raises ValueError then: gone too.
         """
         try:
             readable, _, _ = select.select([self.connection], [], [], 0)
@@ -1640,9 +1694,9 @@ class _Handler(BaseHTTPRequestHandler):
                     # A new published revision wakes this stream at once (#4000).
                     wait(version, EVENT_POLL_SECONDS)
                     if server.stopping.is_set():
-                        return
+                        return self._say_restarting()
                 elif server.stopping.wait(EVENT_POLL_SECONDS):
-                    return
+                    return self._say_restarting()
                 if server.session_participant(self._cookie_token()) is None or self._client_gone():
                     return
                 now = clock()
@@ -1656,7 +1710,7 @@ class _Handler(BaseHTTPRequestHandler):
                     gap = EVENT_MIN_FRAME_SECONDS - (now - last_state)
                     if gap > 0:
                         if server.stopping.wait(gap):
-                            return
+                            return self._say_restarting()
                         version = self._status_version()
                         current = self._event_key()
                     try:
@@ -1670,6 +1724,16 @@ class _Handler(BaseHTTPRequestHandler):
                     last_write = now
         except (OSError, ValueError):
             pass
+
+    def _say_restarting(self) -> None:
+        """Last words of a room stream when an update restarts the service (#8352).
+
+        The page polls the update state every 5 s and the service is gone within one, so
+        without this it cannot tell an update from a fault. A plain stop says nothing."""
+        runner = self.server.update_runner
+        if runner is not None and runner.snapshot().get("state") == "restarting":
+            self.wfile.write(b'event: restarting\ndata: {"state":"restarting"}\n\n')
+            self.wfile.flush()
 
     def _search_stream(self) -> None:
         """Server-sent events: cached results at once, late origins as they answer."""
@@ -1759,10 +1823,22 @@ class _Handler(BaseHTTPRequestHandler):
             raise PortalRequestError(413, "Request is too large")
         return value
 
+    def _secure(self) -> bool:
+        """Whether this request came over HTTPS."""
+        secure = getattr(getattr(self, "server", None), "secure", None)
+        return secure is not None and secure.carries(self.connection)
+
+    def _cookie_name(self) -> str:
+        if not self._secure():
+            return "sc_portal_session"
+        import portal_https
+        return portal_https.COOKIE
+
     def _cookie_token(self) -> str | None:
+        wanted = self._cookie_name()
         for part in self.headers.get("Cookie", "").split(";"):
             name, _, value = part.strip().partition("=")
-            if name == "sc_portal_session":
+            if name == wanted:
                 return value
         return None
 
@@ -1851,7 +1927,8 @@ class _Handler(BaseHTTPRequestHandler):
         if csrf:
             self._error(403, guest_messages.SESSION_ENDED)
         else:
-            self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                        pane_builds=portal_pane_builds.pane_builds())
 
     def _throttle(self, route_class: str, *, body_read: bool = False) -> bool:
         """Bound authenticated traffic; internal desktop callbacks bypass HTTP."""
@@ -1896,7 +1973,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _public_page(self) -> None:
         page = _page(room_name=self.server.room.name, pin_required=self.server.pin_required,
                      host_client=self.server.is_host_client(self.client_address[0]))
-        return self._send(200, page, content_type="text/html; charset=utf-8")
+        import portal_page_lean  # with the page, not at daemon import (import budget)
+        page, how = portal_page_lean.as_sent(page, getattr(self, "headers", {}).get("Accept-Encoding", ""))
+        return self._send(200, page, content_type="text/html; charset=utf-8", extra_headers=how)
 
     def _public_config(self) -> None:
         payload = {"pin_required": self.server.pin_required,
@@ -1926,6 +2005,7 @@ class _Handler(BaseHTTPRequestHandler):
         if resumed is None:
             # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
             return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               pane_builds=portal_pane_builds.pane_builds(),  # first answer after a restart (#8352)
                                stream_epoch=self.server.room_events.epoch,
                                revoked=self.server.was_revoked(self._cookie_token()))
         if self._throttle("read"):
@@ -1938,6 +2018,7 @@ class _Handler(BaseHTTPRequestHandler):
                      "can_rename": self.server.session_is_host(self._cookie_token())},
             "local_host": self.server.is_host_client(self.client_address[0]),
             "build": page_build(), "client_schema": CLIENT_SCHEMA,
+            "pane_builds": portal_pane_builds.pane_builds(),
             "stream_epoch": self.server.room_events.epoch,
         })
 
@@ -1949,7 +2030,8 @@ class _Handler(BaseHTTPRequestHandler):
         session_token = self._cookie_token()
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
-            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               pane_builds=portal_pane_builds.pane_builds())
         self.server.note_page()
         try:
             payload = self._room_payload(
@@ -1976,6 +2058,9 @@ class _Handler(BaseHTTPRequestHandler):
         upload_root = getattr(uploads, "root", None)
         if upload_root is not None:
             result = {**result, "storage_folder": str(upload_root)}
+        if self.server.secure is not None or self.server.secure_problem:
+            import portal_https
+            result = {**result, "https": portal_https.state(self.server)}
         return self._send(200, {"ok": True, "settings": result})
 
     def _get_shared_settings(self) -> None:
@@ -2158,6 +2243,7 @@ class _Handler(BaseHTTPRequestHandler):
         """Passive site survey, redacted by role (#710)."""
         if not self._authorized(path, "GET") or self._throttle("read"):
             return
+        import portal_survey  # first use: keep it off the start-up import path
         portal_survey.get(self, path)
 
     def _flows_read(self, path: str) -> None:
@@ -2272,7 +2358,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "cover":
             portal_cover.route(self, "POST", path)
             return
-        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "transcript", "settings_update", "state_import",
+        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "transcript", "subtitle_open", "settings_update", "state_import",
                              "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "find_playlist", "tmdb_settings_update",
                              "search_youtube", "search_magnets", "search_magnets_stream"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
@@ -2300,6 +2386,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, **target})
             except PortalRequestError as exc:
                 return self._exception_error(exc)
+        if handler_name == "subtitle_open":
+            import subtitle_open  # larger body than the generic parse allows
+            return subtitle_open.respond(self)
         if handler_name == "share_create":
             try:
                 return portal_share_http.create(self, self._body())
@@ -2565,8 +2654,8 @@ class _Handler(BaseHTTPRequestHandler):
                         self.server.uploads.rebind_recovered_owner(previous_token, token)
             except (portal_room.RoomError, PortalRequestError) as exc:
                 return self._exception_error(exc)
-            cookie = (f"sc_portal_session={token}; Path=/; HttpOnly; SameSite=Strict; "
-                      f"Max-Age={SESSION_SECONDS}")
+            cookie = (f"{self._cookie_name()}={token}; Path=/; HttpOnly; SameSite=Strict; "
+                      f"Max-Age={SESSION_SECONDS}" + ("; Secure" if self._secure() else ""))
             return self._send(200, {
                 "ok": True, "csrf": csrf,
                 "participant": participant.public(self.server.clock()),
@@ -2604,6 +2693,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "room_access":
             return portal_room_access.respond(self, body)
         if handler_name == "survey_prefs":
+            import portal_survey  # first use: keep it off the start-up import path
             return portal_survey.post(self, body)
         if handler_name == "magnet_settings_update":
             if isinstance(body, dict) and set(body) == {"addon"}:   # one addon action, saved at once (#9462)
@@ -2619,6 +2709,19 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._error(503, str(exc) or "Could not save the addon list.")
                 return self._send(200, {"ok": True, **magnet_sources.settings_snapshot(),
                                         **({"addon_test": tested} if tested else {})})
+            if isinstance(body, dict) and set(body) == {"indexer"}:   # one indexer action, saved at once (#10479)
+                import prowlarr_local
+                try:
+                    tested = prowlarr_local.change(body["indexer"])
+                except ValueError as exc:
+                    return self._error(400, str(exc))
+                except OSError as exc:
+                    return self._error(503, str(exc))
+                return self._send(200, {"ok": True, **magnet_sources.settings_snapshot(),
+                                        **({"indexer_test": tested} if tested else {})})
+            if isinstance(body, dict) and body == {"test_dht": True}:
+                import tracker_probe
+                return self._send(200, {"ok": True, "dht_test": tracker_probe.dht_check()})
             test = isinstance(body, dict) and body.get("test_trackers") is True
             try:
                 saved = magnet_sources.save_settings(body)
@@ -2682,7 +2785,8 @@ class _Handler(BaseHTTPRequestHandler):
                     if not stream_gone[0] and not self._send_sse_event(event, data):
                         stream_gone[0] = True
             def cancelled():
-                return stream_gone[0] or not self.server.session_key_active(owner)
+                # A search the page dropped must not hold the house's one search slot (#10772).
+                return stream_gone[0] or not self.server.session_key_active(owner) or self._client_gone()
             progressive = handler_name == "search_magnets_stream"
             if progressive:
                 self._send_sse_start()
@@ -2740,7 +2844,8 @@ class _Handler(BaseHTTPRequestHandler):
                             partial(portal_find_watch.enrich_works, self.server, owner))
                     try:
                         payload = link_acquisition.magnet_discovery_response(
-                            discover, query, body.get("kind"), lookup, cancelled)
+                            discover, query, body.get("kind"), lookup, cancelled,
+                            host=self.server.session_key_is_host(owner))
                     finally:
                         if finish is not None:
                             finish()
@@ -2790,17 +2895,22 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"ok": True, "message": "Failed download removed"})
                 if handler_name == "link_jobs_retry":
                     job_id = jobs.retry(owner, body.get("id"), host=self.server.session_key_is_host(owner))
-                    return self._send(202, {"ok": True, "id": job_id,
-                                            "message": "Retry accepted; Up Next updates when the media is ready"})
+                    return self._send(202, {"ok": True, "id": job_id, "message": jobs.receipt_message(
+                        job_id, "Retry accepted; Up Next updates when the media is ready")})
                 cast = body.get("cast_when_ready")
                 if cast is not None and "room:write" not in self.server.participant_capabilities(
                         self.server.session_participant(self._cookie_token()) or "",
                         host=self.server.session_key_is_host(owner)):
                     return self._error(403, "This action requires the room:write capability",
                                        code="portal.missing_capability")
-                job_id = jobs.submit(owner, body.get("url"), body.get("request_id"), cast=cast)
-                return self._send(202, {"ok": True, "id": job_id,
-                                        "message": "Download accepted; Up Next updates when the media is ready"})
+                url = body.get("url")
+                if isinstance(url, str) and url.startswith("file-"):   # an indexer result with only a .torrent (#10479)
+                    if not jobs.admits("magnet"):   # refused, so the indexer is not asked for the file
+                        return self._error(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
+                    url = torrent_intake.listed(url)
+                job_id = jobs.submit(owner, url, body.get("request_id"), cast=cast)
+                return self._send(202, {"ok": True, "id": job_id, "message": jobs.receipt_message(
+                    job_id, "Download accepted; Up Next updates when the media is ready")})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
         if handler_name == "profile":
@@ -3268,10 +3378,15 @@ __SC_PAGE_CSS__
   // so the splash, meters and playhead are calm even when the OS does not ask.
   // Guarded: storage can throw (private mode) and the attribute is optional.
   try{if(root.setAttribute&&localStorage.getItem("sc_reduce_motion")==="1")root.setAttribute("data-sc-reduce-motion","1")}catch(_){}
-  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,revealTimer=null,updateAt=0,routed=false,quiet=false;
-  const UPDATE_SPLASH_GRACE_MS=350;
+  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,revealTimer=null,updateAt=0,routed=false,quiet=false,samePane=false;
+  const UPDATE_SPLASH_GRACE_MS=350,SAME_PANE_GRACE_MS=10000;
   // #6927: a silent build roll keeps the splash hidden; a slow load still shows it.
-  try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll")}catch(_){}
+  try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll");
+    // #8352: the pane on screen did not change, so its header stays and nothing covers the room.
+    const at=/^at:(\d+)$/.exec(sessionStorage.getItem("sc_same_pane")||"");sessionStorage.removeItem("sc_same_pane");
+    samePane=quiet&&!!at&&Math.abs(Date.now()-at[1])<30000}catch(_){}
+  if(samePane)root.classList.add("sc-same-pane");
+  const endQuiet=()=>{quiet=false;root.classList.remove("sc-same-pane")};
   const node=id=>document.getElementById(id);
   const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);clearTimeout(revealTimer);tickTimer=null;updateAt=0};
   function paint(){
@@ -3292,11 +3407,13 @@ __SC_PAGE_CSS__
     // A live room or an explicit sign-in must not be covered by background work.
     if(routed&&(node("dashboard")?.hidden===false||node("login")?.hidden===false))return;
     pending=true;clear();root.classList.add("sc-boot");paint();
-    if(quiet)revealTimer=setTimeout(()=>{
+    const reveal=()=>{
       if(!pending)return;
-      quiet=false;
+      endQuiet();
       const splash=node("scBoot");if(splash)splash.hidden=false;
-    },UPDATE_SPLASH_GRACE_MS);
+    };
+    if(quiet&&samePane)revealTimer=setTimeout(reveal,SAME_PANE_GRACE_MS);
+    else if(quiet)revealTimer=setTimeout(()=>{reveal()},UPDATE_SPLASH_GRACE_MS);
     noticeTimer=setTimeout(()=>{
       if(!pending||tickTimer)return;
       const hint=node("scBootHint");
@@ -3304,7 +3421,7 @@ __SC_PAGE_CSS__
     },3000);
     recoveryTimer=setTimeout(()=>{
       if(!pending)return;
-      quiet=false;
+      endQuiet();
       const hint=node("scBootHint"),retry=node("scBootRetry"),state=node("scBootState"),splash=node("scBoot");
       if(splash){splash.hidden=false;splash.classList.add("sc-boot-late")}
       if(!tickTimer){
@@ -3331,7 +3448,7 @@ __SC_PAGE_CSS__
   };
   window.scBootReady=()=>{
     if(!pending)return;
-    pending=false;quiet=false;clear();
+    pending=false;endQuiet();clear();
     // Select the correct pane and restore its scroll before revealing the room.
     if(!routed){
       routed=true;
@@ -3370,6 +3487,7 @@ __SC_PAGE_CSS__
 </section>
 <section id="localFileRecovery" aria-label="Independent local playback during room reconnection" hidden><p class="field-hint" role="status">Your local file stays on this device. Keep watching or use its controls while reconnecting to the room.</p></section>
 <section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Scan to join · same Wi-Fi only.</p><div class="room-link"><label for="roomLinkText">Room link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><button id="inviteQrZoom" type="button" aria-expanded="false" aria-label="Enlarge the QR code" title="Enlarge the code so people across the room can scan it" disabled><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden></button><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
+<div id="pasteNotice" role="status" aria-live="polite" hidden><span id="pasteNoticeText"></span> <a href="#queuePanel">Open Queue</a></div>
 <div id="dashboard" hidden>
 __SC_ROOM_NAV__
 <p id="errorDash" role="status" aria-live="polite"></p>
@@ -3380,7 +3498,8 @@ __SC_PROJECT_PANEL__
 <h2 id="subtitlesHeading">Smart Subtitles</h2>
 <p id="subtitleAvailability" class="field-hint" role="status">Caption controls depend on the current playback destination.</p>
 <div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose subtitles for the current film"></select></div>
-<p class="field-hint">YouTube videos on the TV can turn captions on or off here. A film cast from this computer offers its embedded tracks and a subtitle file next to it; they are drawn into the picture, so a change restarts it at the same point. Uploading a subtitle file and changing caption appearance are not available from this dialog yet.</p>
+<p class="field-hint">YouTube videos on the TV can turn captions on or off here. A film cast from this computer offers its embedded tracks and a subtitle file next to it; they are drawn into the picture, so a change restarts it at the same point. You can also open an .srt or .vtt file from this device. Changing caption appearance is not available from this dialog yet.</p>
+<div class="actions"><button data-entry-action="true" id="subtitleFileOpen" type="button" hidden>Open subtitle file…</button></div>
 <div class="actions"><button data-entry-action="true" id="subtitlesToggle" type="button" disabled>Toggle captions</button><button data-entry-action="true" id="captionsOn" type="button" hidden disabled>Captions on</button><button data-entry-action="true" id="captionsOff" type="button" hidden disabled>Captions off</button></div>
 <p>Adjust subtitle timing in 100 ms steps.</p>
 <div class="actions"><button data-entry-action="true" type="button" data-subtitle-delay="-1" disabled>Earlier</button><button data-entry-action="true" type="button" data-subtitle-delay="1" disabled>Later</button><button data-entry-action="true" type="button" data-subtitle-delay="0" disabled>Reset timing</button></div>
@@ -3404,9 +3523,9 @@ __SC_TRANSCRIPT_PANEL__
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button>
 <p id="takeoverWaiting" class="field-hint" role="timer" hidden></p><p id="takeoverAnnounce" class="sr-only" role="status" aria-live="polite"></p><p id="takeoverFailed" class="field-hint" role="status" aria-live="polite" hidden></p><div id="takeoverRemembered" hidden><p id="takeoverName" class="field-hint" role="status" aria-live="polite"></p><button type="button" id="takeoverPlayNow" class="secondary" title="Cast this remembered film or track now; it starts again from the beginning of the request.">Play now</button></div>
 <div id="quickCastCard" role="group" aria-label="Cast and add media">
+<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a link" title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="primary-action" aria-label="Add this link to Up Next" title="Add this link to Up Next">Add</button><div id="liveLinkFeedback" hidden><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p><details id="liveLinkDetails" hidden><summary>Setup details</summary><p id="liveLinkExplanation"></p></details></div></form>
 <div class="actions"><button id="uploadCastNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<button id="homeAddToggle" data-entry-action="true" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><a href="#screensPanel" id="homeChooseScreen" data-entry-action="true" title="Open Screens in Mesh to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="identifyExternal" data-entry-action="true" aria-label="ID External Stream &amp; Download Automatically" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID Stream &amp; Download</button></div>
 <p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden title="Result of identifying media from another app or requesting a download; this does not confirm the download is complete."></p>
-<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a YouTube or magnet link" title="Paste a YouTube video or magnet link, then press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="secondary" aria-label="Add this link to Up Next" title="Add this link to Up Next">Go</button><div id="liveLinkFeedback" hidden><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p><details id="liveLinkDetails" hidden><summary>Setup details</summary><p id="liveLinkExplanation"></p></details></div></form>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite" title="The selected destination is checked before a file is sent.">Choose a file or add media. Casting confirms the destination before sending.</p>
 </div>
 <div class="home-actions" id="homeActions" role="group" aria-label="Add to Up Next options" hidden>
@@ -3417,6 +3536,7 @@ __SC_TRANSCRIPT_PANEL__
 </div>
 __SC_OPEN_LOCAL__
 <div class="np-overview"><div id="skipMarkRow" class="np-skip-mark" hidden><button data-entry-action="true" id="skipMark" type="button" title="Jump past this part for everyone.">Skip intro</button></div><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="nowLinks" class="muted" hidden aria-label="Verified media information links"></p><p id="externalAppPresence" class="field-hint" role="status" hidden></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden></div>
+__SC_LIVE_SUBTITLES__
 __SC_TRANSCRIPT_LINE__
 <div class="np-timeline">
 <div class="row np-time-labels"><span><small id="timelineStartLabel">Start</small><strong id="timelineStart" title="Zero-based origin of a known source timeline.">—</strong></span><span><small id="timelinePositionLabel">Play</small><strong id="elapsed" title="Current playback position, updated from the TV or speaker and estimated between updates.">0:00</strong></span><span><small id="timelineDurationLabel">End</small><strong id="duration" title="Known or estimated running time; unavailable values are not fabricated.">—</strong></span></div>
@@ -3460,22 +3580,18 @@ __SC_ROOM_GLANCE__
 
 <section id="queuePanel" aria-labelledby="queueHeading">
 <div class="room-heading"><h2 id="queueHeading" class="pane-title" tabindex="-1" title="Shared playback order and active media transfers. Drag a numbered row or use its move buttons to change the order.">Queue</h2></div>
-<div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><div class="queue-add-meta"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div><div class="queue-add-links"><button type="button" id="openUploadEntry" data-entry-action="true" aria-haspopup="dialog" aria-controls="queueAddDialog" title="Choose files or paste a supported media link; review before adding to the queue."><strong>Add To Queue</strong></button><a href="#findPanel" id="openFindEntry" data-entry-action="true" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" data-entry-action="true" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a><details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance" aria-label="Queue help">Help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now: compatible video may start playing during transfer. Audio always goes into Up Next. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next edit waiting items without stopping the currently playing item.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry.</p></div></details></div></div><dialog id="queueAddDialog" aria-labelledby="queueAddTitle" aria-describedby="queueAddIntro">
-<h3 id="queueAddTitle">Add To Queue</h3>
-<p id="queueAddIntro">Choose how to add media to this room. Nothing is uploaded or downloaded until you confirm your choice in the next step.</p>
-<div class="queue-add-options">
-<div class="queue-add-option">
-<a href="#uploadCard" id="queueAddNext" data-entry-action="true" aria-describedby="queueAddFilesHelp" title="Choose or review local audio and video files without interrupting playback."><strong>Choose or review files</strong></a>
-<p id="queueAddFilesHelp">Upload audio or video from this device. Add to Up Next keeps current playback uninterrupted; you can choose Play now for video during review. Audio always joins the queue. Already selected files stay in review; replace them or clear the selection before sending.</p>
-</div>
-<div class="queue-add-option">
-<a href="#linkAcquisition" id="openLinkAcquisition" data-entry-action="true" aria-expanded="false" aria-controls="linkAcquisition" aria-describedby="queueAddLinkHelp" title="Open the link form to add media you have permission to use to Up Next."><strong>Paste A Link</strong></a>
-<p id="queueAddLinkHelp">Add a supported media URL (such as YouTube) or magnet link. SmoothCast checks availability and shows playback or download options before you submit. Only add media you have permission to access.</p>
-</div>
-</div>
-<button type="button" id="queueAddCancel" class="secondary" title="Close this dialog without changing the queue.">Cancel</button>
-</dialog>
-<div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
+<section id="linkAcquisition" aria-labelledby="linkHeading">
+<h3 id="linkHeading" tabindex="-1">Paste a YouTube or magnet link</h3>
+<form id="linkForm">
+<label for="linkInput" class="sr-only">YouTube video or magnet link</label>
+<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="Paste here" aria-describedby="linkAvailability" required title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter.">
+<button id="linkSubmit" data-entry-action="true" type="submit" disabled title="Add this link to Up Next. Only add media you have permission to use.">Add</button>
+</form>
+<p class="field-hint" id="linkPermission">Only add media you have permission to use.</p>
+<p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
+<p id="linkFeedback" class="field-hint" role="status" aria-live="polite"></p>
+</section>
+<div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><div class="queue-add-meta"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div><div class="queue-add-links"><button type="button" id="openUploadEntry" data-entry-action="true" aria-controls="uploadCard" title="Choose audio or video files on this device to add to Up Next. What is playing is not interrupted."><strong>Choose Files</strong></button><a href="#findPanel" id="openFindEntry" data-entry-action="true" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" data-entry-action="true" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a><details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance" aria-label="Queue help">Help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now: compatible video may start playing during transfer. Audio always goes into Up Next. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next edit waiting items without stopping the currently playing item.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry.</p></div></details></div></div><div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
 <section id="uploadCard" aria-labelledby="uploadHeading" data-review="idle" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
 <p class="section-desc">Choose music or video stored on your phone or computer; SmoothCast sends it to the SmoothCast computer over your Wi-Fi.</p>
 <label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka,.torrent" multiple title="Choose media or a .torrent file stored on this device">
@@ -3514,18 +3630,6 @@ __SC_ROOM_GLANCE__
 <p id="transferExplanation" class="field-hint">A percentage measures bytes received by this host. Bytes sent by the browser are not yet confirmed on disk. Media checks and queue or playback confirmation follow afterwards. Cross-node routing will appear only when a mesh transfer session confirms it.</p></details>
 </div></details>
 </section>
-<section id="linkAcquisition" aria-labelledby="linkHeading" hidden>
-<h3 id="linkHeading" tabindex="-1">Paste a link</h3>
-<button type="button" class="secondary" id="linkDismiss" aria-label="Close Paste a Link" title="Close this panel without discarding the link or changing the queue.">Close</button>
-<p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
-<form id="linkForm">
-<label for="linkInput">YouTube video or magnet link</label>
-<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste a supported YouTube URL or magnet link.">
-
-<button id="linkSubmit" type="submit" disabled title="Resolve the link, check the downloaded media and request addition to Up Next.">Download and add to Up Next</button>
-</form>
-<p id="linkFeedback" class="field-hint" role="status" aria-live="polite"></p>
-</section>
 <p id="queueTransferSummary" class="sr-only" role="status" aria-live="polite">No pending items</p>
 </div>
 <ul id="queue" aria-label="Playback queue" tabindex="-1"><li class="empty">Queue is empty. Add media above.</li></ul>
@@ -3551,22 +3655,25 @@ __SC_ROOM_GLANCE__
 <section id="findPanel" aria-labelledby="findHeading"><div class="find-intro"><h2 id="findHeading" class="pane-title" tabindex="-1">Find &amp; Play</h2><a href="#queuePanel">View Up Next</a></div>
 <div class="find-search">
 <form id="findForm" role="search" aria-label="Search shared libraries">
-<label for="findInput" class="sr-only">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="find-icon" aria-label="Clear search and filters" title="Clear (Esc)" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><button type="submit" id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button></div>
+<label for="findInput" class="sr-only">Search films, shows, music, books and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="find-icon" aria-label="Clear search and filters" title="Clear (Esc)" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><button type="submit" id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button></div>
 </form>
-<div class="find-pills"><div id="findSourcePills" role="group" aria-label="Online sources"><button id="magnetSearch" type="button" class="tiny secondary" aria-describedby="magnetAvailability" aria-pressed="true">Magnet</button><button id="youtubeSearch" type="button" class="tiny secondary" aria-describedby="youtubeAvailability" aria-pressed="true">YouTube</button></div><div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div><button id="findInfo" type="button" class="find-icon" aria-label="Online sources and what SmartFind sends" aria-expanded="false" aria-controls="findInfoPop"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button><div id="findInfoPop" class="find-popover" hidden><fieldset id="findSourceChoices"><legend>SmartFind also searches</legend><label for="findUseMagnet"><input id="findUseMagnet" type="checkbox" checked> Magnet catalogues</label><label for="findUseYoutube"><input id="findUseYoutube" type="checkbox" checked> YouTube</label></fieldset><p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, configured torrent catalogues and YouTube in parallel. External searches send your query to those providers. Suggestions may send 3 or more typed characters to Wikidata while online title lookup is on.</p></div></div>
-<p id="magnetAvailability" class="field-hint" hidden>Checking magnet search availability…</p><p id="youtubeAvailability" class="field-hint" hidden>Checking YouTube search availability…</p>
+<div class="find-pills"><div id="findSourcePills" role="group" aria-label="Online sources"><button id="magnetSearch" type="button" class="tiny secondary" aria-describedby="magnetAvailability" aria-pressed="true">Magnet</button><button id="youtubeSearch" type="button" class="tiny secondary" aria-describedby="youtubeAvailability" aria-pressed="true">YouTube</button></div><div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="book" aria-pressed="false" title="Books known from the online catalogue. They cannot be opened or played here.">Books</button><button type="button" class="tiny secondary" data-kind="audiobook" aria-pressed="false" title="Audiobooks known from the online catalogue. They cannot be played here.">Audiobooks</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div><button id="findMoreKinds" type="button" class="tiny secondary" aria-expanded="false" aria-controls="findChips">More filters</button><button id="findInfo" type="button" class="find-icon" aria-label="Online sources and what SmartFind sends" aria-expanded="false" aria-controls="findInfoPop"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button><div id="findInfoPop" class="find-popover" hidden><fieldset id="findSourceChoices"><legend>SmartFind also searches</legend><label for="findUseMagnet"><input id="findUseMagnet" type="checkbox" checked> Magnet catalogues</label><label for="findUseYoutube"><input id="findUseYoutube" type="checkbox" checked> YouTube</label></fieldset><p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, configured torrent catalogues and YouTube in parallel. Find does the same by itself when you stop typing for a second, unless automatic search is switched off for this room. These searches send your words to those providers. Links, and filters such as artist:name, are not sent. Suggestions may send 3 or more typed characters to Wikidata while online title lookup is on.</p><p id="magnetAvailability" class="field-hint" hidden>Checking magnet search availability…</p><p id="youtubeAvailability" class="field-hint" hidden>Checking YouTube search availability…</p></div></div>
 </div>
-<div class="find-results-head"><h3>Shared library results</h3><button id="findReset" class="tiny secondary" type="button" hidden>Reset filters</button></div>
-<p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty"><div class="quick-links"><a href="#libraries" id="findBrowse" data-entry-action="true">Browse shared libraries</a><a href="#uploadCard" data-entry-action="true">Add your own files</a><a href="#linkAcquisition" data-entry-action="true">Paste a video link</a><button id="findPlaylistOpen" type="button" data-entry-action="true" title="Why use it: play an M3U, PLS or XSPF playlist you already have. Its entries are matched by file name to the shared library; nothing is uploaded or downloaded.">Open a playlist file</button><input id="findPlaylistFile" type="file" accept=".m3u,.m3u8,.pls,.xspf" hidden></div><section id="findRecent" aria-labelledby="findRecentHead" hidden><h3 id="findRecentHead">Recently added</h3><ul id="findRecentList" class="find-list" aria-labelledby="findRecentHead"></ul></section></div><div id="findResults" aria-label="House search results"></div>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><p id="magnetLiveSummary" class="field-hint"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
-<section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
+<p id="findOnlineStatus" role="status" aria-live="polite" hidden></p>
+<p id="findDownloadNote" class="field-hint" hidden><span id="findDownloadText"></span> <button id="findDownloadWhy" type="button" class="tiny secondary">Why?</button></p>
+<div class="find-results-head"><h3>In your shared libraries</h3><button id="findReset" class="tiny secondary" type="button" hidden>Reset filters</button></div>
+<p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty"><div class="quick-links"><a href="#libraries" id="findBrowse" data-entry-action="true">Browse shared libraries</a><a href="#uploadCard" data-entry-action="true">Add your own files</a><a href="#linkAcquisition" data-entry-action="true">Paste a video link</a><button id="findPlaylistOpen" type="button" data-entry-action="true" title="Why use it: play an M3U, PLS or XSPF playlist you already have. Its entries are matched by file name to the shared library; nothing is uploaded or downloaded.">Open a playlist file</button><input id="findPlaylistFile" type="file" accept=".m3u,.m3u8,.pls,.xspf" hidden tabindex="-1" aria-hidden="true"></div><section id="findRecent" aria-labelledby="findRecentHead" hidden><h3 id="findRecentHead">Recently added</h3><ul id="findRecentList" class="find-list" aria-labelledby="findRecentHead"></ul></section></div><div id="findResults" aria-label="House search results"></div>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet videos</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><p id="magnetLiveSummary" class="field-hint"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
+<section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube</h3>
 <p id="youtubeSearchStatus" role="status" aria-live="polite"></p>
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul>
 <button id="youtubeMore" type="button" class="secondary" hidden>More YouTube results</button>
 <p id="youtubeEnd" class="field-hint" hidden></p></section>
+<section id="findMusicPanel" aria-labelledby="findMusicHeading" hidden><h3 id="findMusicHeading" class="sr-only">Music</h3><ul id="findMusicResults" class="find-list find-rows" aria-label="Music downloads"></ul><div id="findMusicTitles" class="find-titles"></div><p id="findMusicNone" class="muted" hidden>No music found online.</p></section>
+<section id="findBooksPanel" aria-labelledby="findBooksHeading" hidden><h3 id="findBooksHeading" class="sr-only">Books</h3><ul id="findBooksResults" class="find-list find-rows" aria-label="Book downloads"></ul><div id="findBooksTitles" class="find-titles"></div><p id="findBooksNone" class="muted" hidden>No books found online.</p></section>
 <section id="findOnlineOffers" aria-label="Online viewing availability"><p id="findOnlineSummary" class="field-hint"></p><div id="findOnlineWatch" class="find-watch" role="group" aria-label="Where to watch"></div></section>
 <!--SC_FIND_LISTS--><details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
-<details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to send your query only to YouTube. SmartFind searches all enabled search families concurrently. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
+<details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p><strong>Books</strong> and <strong>Audiobooks</strong> show titles known from an online catalogue, with a link to their page there. Shared libraries do not list books, and SmoothCast cannot open or play these titles.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to search YouTube at once. Find also searches online when you stop typing for a second, unless automatic search is switched off for this room; SmartFind does not wait. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>
 <section id="peoplePanel" aria-labelledby="peopleHeading"><div class="room-heading"><h2 id="peopleHeading" class="pane-title" tabindex="-1">Room</h2><span id="roomLive" class="room-live muted" role="status" aria-live="polite"></span></div>
 <p class="section-desc">Who is here right now. This list updates by itself. <a href="#advancedPanel">Change your name in Settings</a>.</p>
@@ -3597,6 +3704,7 @@ __SC_PEOPLE_ACCESS__
 <details class="help"><summary>Audio normalisation details</summary><div class="help-body"><p>Targets -16 LUFS with a -1.5 dBTP true-peak ceiling. This applies to music and other audio-only playback when the SmoothCast computer supports it.</p></div></details>
 </section>
 </section></div>
+<section id="hostHttps" aria-labelledby="hostHttpsHeading" hidden><h3 id="hostHttpsHeading">HTTPS</h3><p id="hostHttpsLine"></p></section>
 <section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><section id="hostAccessRecovery" aria-labelledby="hostAccessHeading" hidden><h3 id="hostAccessHeading">Host settings are locked in this guest session</h3><p class="field-hint">Host access is granted only to a browser recognised on this room's computer. If this connection is not recognised, check which SmoothCast node is serving the room.</p><p id="hostAccessLocal" hidden class="field-hint">This connection is not recognised as local to this node. Open the installed application on the room host; no redirect is required.</p><form id="hostAccessLogin" hidden><p class="field-hint">This computer is recognised. Sign in again to recover host access. This reloads this tab and may stop browser-local playback; room playback is not stopped.</p><label id="hostAccessPinLabel" for="hostAccessPin">House PIN</label><input id="hostAccessPin" type="password" autocomplete="off" inputmode="numeric" maxlength="12"><button id="hostAccessSubmit" type="submit" class="secondary">Unlock host settings</button><p id="hostAccessStatus" role="status" class="field-hint"></p></form></section><p class="preference-note">Every desktop Preference is available to the room host; guests see this read-only map. Host file locations stay on the computer.</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div><p class="settings-egg" style="margin:var(--sc-space-lg) 0 0;text-align:right;font-size:.85rem;opacity:.7"><a id="superQuizLink" href="/superquiz/" target="_blank" rel="noopener" title="A quiz for the room. Solo, round the table, or everyone on this Wi-Fi.">SuperQuiz?...</a></p></section>
 <section id="meshPanel" aria-labelledby="meshTitle"><h2 id="meshTitle" class="pane-title" tabindex="-1">Mesh</h2><p class="section-desc">Live room and network activity, transfers, playback targets, connected computers and mesh health in one place.</p><p id="meshAvailability" class="field-hint" role="status">Checking mesh availability…</p><section id="meshExternalBox" hidden aria-labelledby="meshExternalHeading"><h3 id="meshExternalHeading">On your TVs and speakers</h3><ul id="meshExternalRows" aria-label="Observed external devices, not SmoothCast nodes"></ul><p class="field-hint">Reported by each receiver itself. Network traffic is not measured.</p></section><!--SC_SCREENS_PANEL--><!--SC_NETWORK_PANEL--><section id="localLivePanel" aria-labelledby="localLiveHeading"><h2 id="localLiveHeading" tabindex="-1">This room · live activity</h2><p class="section-desc">Local activity remains available even when the mesh service is offline.</p><div class="advanced-grid"><section aria-labelledby="livePlaybackHeading"><h3 id="livePlaybackHeading">Current playback</h3><p id="liveRoomTarget">TV or speaker status unavailable</p><p id="liveRoomPlayback">Playback state unavailable</p><div class="quick-links"><a href="#playback">Playback controls</a><a href="#queuePanel">Shared queue</a><a href="#uploadCard">Transfer monitor</a></div></section><section aria-label="Recent room activity"><h3 style="margin:18px 0 8px;font-size:1rem">Recent activity</h3><label for="activityFilter" class="muted">Show</label> <select id="activityFilter" aria-controls="activity"><option value="all">Everything</option><option value="playback">Playback</option><option value="queue">Up Next</option><option value="people">Room</option><option value="problems">Problems</option></select><p id="activityEmpty" class="muted" hidden>Nothing here yet for this filter.</p><div id="activity" class="activity" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room activity"></div></section><section aria-labelledby="peerHeading"><h3 id="peerHeading">Other SmoothCast computers</h3><p class="section-desc">Open another SmoothCast computer's room to switch to it. It has its own House PIN and settings; seeing it here does not give you access.</p><ul id="peers"><li class="empty">No other SmoothCast computers found</li></ul></section>
 <section id="networkActivity" aria-labelledby="networkHeading"><h3 id="networkHeading">On your network</h3><p class="section-desc">Shows what is playing on other TVs and speakers in your home, updated every 15 seconds. Nothing here controls them.</p><p id="networkActivitySummary" class="muted" role="status" aria-live="polite">Looking for other TVs and speakers…</p><ul id="networkActivityRows"><li>Nothing is playing on other TVs or speakers</li></ul></section>
@@ -3630,6 +3738,8 @@ def _page_template() -> str:
                 import magnet_sources
                 import portal_button_tags
                 import portal_float_transport
+                import portal_live_subtitles
+                import portal_karaoke_queue_js
                 import portal_transcript_view
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
@@ -3640,10 +3750,11 @@ def _page_template() -> str:
                          .replace("</header><main>", "</header>" + portal_float_transport.HTML + "<main>", 1)
                          .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
                          .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS + portal_mix_project_ui.CSS
-                                  + portal_float_transport.CSS + portal_page_scale_css.CSS)
+                                  + portal_float_transport.CSS + portal_live_subtitles.CSS + portal_page_scale_css.CSS)
                          .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
                          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
                          .replace("__SC_TRANSCRIPT_PANEL__", portal_transcript.panel_html())
+                         .replace("__SC_LIVE_SUBTITLES__", portal_live_subtitles.line_html())
                          .replace("__SC_TRANSCRIPT_LINE__", portal_transcript.line_html())
                          .replace("__SC_TRANSCRIPT_OPEN__", portal_transcript_view.BUTTON)
                          .replace("__SC_TRANSCRIPT_VIEW__", portal_transcript_view.DIALOG)
@@ -3659,7 +3770,7 @@ def _page_template() -> str:
                          .replace("__SC_LIVE_TONE__", portal_audio_panel.live_tone_html())
                          .replace("__SC_OPEN_LOCAL_BUTTON__", portal_open_local.BUTTON)
                          .replace("__SC_OPEN_LOCAL__", portal_open_local.panel_html())
-                         .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html())
+                         .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html() + portal_karaoke_queue_js.HTML)
                          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
                          .replace("__SC_PROJECT_PANEL__", portal_mix_project_ui.HTML)
                          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())

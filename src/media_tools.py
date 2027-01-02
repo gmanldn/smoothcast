@@ -31,7 +31,9 @@ TOOLS: tuple[str, ...] = ("ffmpeg", "ffprobe", "ffplay")
 SIDECAR_DIR = "ffmpeg"
 MISSING_CODE = "ffmpeg.bundled_missing"
 # Limits for ffprobe on untrusted media (#10331), with generous room over long films.
-PROBE_BLOCK_BYTES = 256 * 1024 * 1024  # one allocation; FFmpeg applies it on every system
+# One allocation; FFmpeg applies it on every system. The largest is one track's index, 24 bytes a
+# frame: TrueHD sound has 1,200 frames a second, so 512 MB holds five hours of it in an MP4.
+PROBE_BLOCK_BYTES = 512 * 1024 * 1024
 # The process's own data, not mapped libraries; Linux only. A real index takes space in the
 # file, so the limit grows with the file; the longest films measured need under 5 times its size.
 PROBE_MEMORY_BASE = 256 * 1024 * 1024
@@ -104,7 +106,7 @@ def find_media_tool(name: MediaTool) -> str | None:
 def limited_probe(args: list[str]) -> list[str]:
     """*args* with ffprobe's largest allocation limited; ffprobe may follow an isolation launcher."""
     for at, arg in enumerate(args):
-        if re.split(r"[/\\]", arg)[-1] in ("ffprobe", "ffprobe.exe"):
+        if re.split(r"[/\\]", arg)[-1].casefold() in ("ffprobe", "ffprobe.exe"):  # "ffprobe.EXE" from Windows' PATH
             return [*args[:at + 1], "-max_alloc", str(PROBE_BLOCK_BYTES), *args[at + 1:]]
     return args
 

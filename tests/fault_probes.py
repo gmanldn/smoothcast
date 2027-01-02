@@ -6,6 +6,7 @@ raising call was made. A route that is not listed has a result, but not that pro
 """
 from __future__ import annotations
 
+import base64
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from importlib import import_module
@@ -47,6 +48,8 @@ class _AnySession(dict):
 
 
 PROBES: dict[str, Probe] = {
+    "POST /api/subtitles/open": Probe(body={"name": "a.srt", "expected_session_id": "a", "data": base64.b64encode(
+        b"1\n00:00:01,000 --> 00:00:02,000\nHello\n").decode()}),
     # Playback state and the receiver.
     "GET /api/events": Probe(),
     "GET /api/status": Probe(),
@@ -65,7 +68,7 @@ PROBES: dict[str, Probe] = {
     "POST /api/link-jobs/cancel": Probe("link_jobs.cancel", {"id": JOB}),
     "POST /api/link-jobs/retry": Probe("link_jobs.retry", {"id": JOB}),
     "POST /api/link-jobs/remove": Probe("link_jobs.remove_failed", {"id": JOB}),
-    "POST /api/link-jobs/inspect": Probe("link_jobs.owner_active", {"torrent": ""}),
+    "POST /api/link-jobs/inspect": Probe("torrent_intake:inspect_file", {"torrent": ""}),
     "POST /api/link-jobs/playback": Probe(body=REQUEST, attached={"youtube_queue_enabled": lambda: True}),
     "GET /api/link-jobs/watch": Probe(path="/api/link-jobs/watch?queue_id=" + "0" * 12),
     "GET /api/link-jobs/thumbnail": Probe(
@@ -122,6 +125,12 @@ PROBES: dict[str, Probe] = {
     "GET /api/search/stream": Probe("library_search_stream", path="/api/search/stream?q=film", cut_short=True),
     "POST /api/find/suggest": Probe("library_search", {"q": "film"}, still='"suggestions": []'),
     "POST /api/find/watch": Probe("find_watch.configured", {"q": "Metropolis", "kind": "film"}),
+    "POST /api/servers/films": Probe("media_servers:MediaServers.films"),
+    "POST /api/servers/players": Probe("media_servers:MediaServers.players", {"server": "a"}),
+    "POST /api/servers/play": Probe("media_servers:MediaServers.play", {"server": "a", "player": "b", "film": "c"}),
+    "POST /api/servers/progress": Probe("server_film_play:Films.watch", {"item": "a", "play": 1, "state": "playing", "position": 1}),
+    "POST /api/servers/queue": Probe("media_servers:MediaServers.copy", {"server": "a", "film": "c"}),
+    "POST /api/settings/servers": Probe("media_servers:MediaServers.for_host"),
     "GET /api/settings/tmdb": Probe("find_watch.configured", still='"configured": false'),
     "GET /api/external/artwork": Probe(
         path="/api/external/artwork?token=" + "0" * 32, attached={"external_candidates": _AnySession()}),

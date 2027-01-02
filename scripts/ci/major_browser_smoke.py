@@ -33,6 +33,15 @@ ROOT = Path(__file__).resolve().parents[2]
 JOURNEYS = "tests/test_major_browser_journeys*.py"
 # The existing real-browser suites join the gate whole: every case must pass, none may skip.
 EXISTING_BROWSER_SUITES = (
+    "tests/test_portal_https_browser.py",
+    "tests/test_media_servers_browser.py",
+    "tests/test_karaoke_queue_browser.py",
+    "tests/test_screen_captions_browser.py",
+    "tests/test_screen_singing_browser.py",
+    "tests/test_screen_sing_browser.py",
+    "tests/test_screen_song_browser.py",
+    "tests/test_screen_sound_browser.py",
+    "tests/test_player_captions_browser.py",
     "tests/test_portal_update_reserve_9799.py",
     "tests/test_compact_video_audio_panes.py",
     "tests/test_portal_queue_browser.py",
@@ -46,6 +55,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_live_pane_contract.py",
     "tests/test_resume_timeline_browser.py",
     "tests/test_portal_live_external.py",
+    "tests/test_live_series_score.py",
     "tests/test_portal_audio_tab_browser.py",
     "tests/test_portal_mix_projects_ui.py",
     "tests/test_add_queue_find_controls.py",

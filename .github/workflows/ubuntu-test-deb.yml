@@ -150,3 +150,31 @@ jobs:
           path: dist/ubuntu-test/
           if-no-files-found: error
           retention-days: 30
+  # The app's own isolation test, as an ordinary user on a machine that did not build it (#9905).
+  link-worker:
+    needs: ubuntu
+    runs-on: ${{ inputs.target == 'ubuntu-24.04' && 'ubuntu-24.04' || 'ubuntu-26.04' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.expected_sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoothcast-${{ inputs.target }}-amd64-test-${{ inputs.expected_sha }}
+          path: package
+      # Ubuntu's AppArmor setting is left as users have it; the check requires full qualification with it on.
+      - name: Check the installed link worker with the system's own settings
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y python3-venv
+          /usr/bin/python3 -m venv .cast-venv
+          .cast-venv/bin/python -m pip install -e .
+          .cast-venv/bin/python scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$EXPECTED_SHA" --report deb-link-worker.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: link-worker-${{ inputs.target }}-${{ inputs.expected_sha }}
+          path: deb-link-worker.json
+          retention-days: 30

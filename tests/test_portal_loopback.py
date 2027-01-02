@@ -65,6 +65,8 @@ def test_localhost_and_lan_address_reach_the_same_room():
                                  host_name="localhost")
         assert status == 200 and local["state"]["queue_total"] == 1
         assert local["state"]["loopback_notice"] is None
+        # Browsers give the microphone to that address, so /screen may name it.
+        assert _call(LAN, served.port, "GET", "/join-info.json")[1]["local_url"] == f"http://127.0.0.1:{served.port}/"
         # A foreign Host name on the loopback listener is still refused (DNS rebinding guard).
         status, _data, _ = _call("127.0.0.1", served.port, "GET", "/api/status", cookie=cookie,
                                  host_name="evil.example")
@@ -93,6 +95,7 @@ def test_busy_localhost_degrades_with_one_message_and_is_not_taken(capsys):
             assert all(m.server_address[0] != "127.0.0.1" for m in served.loopback)
             status, _data, _ = _call(LAN, port, "POST", "/api/login", {"pin": PIN, "name": "Guest"})
             assert status == 200  # the LAN room is unaffected
+            assert "local_url" not in _call(LAN, port, "GET", "/join-info.json")[1]
         finally:
             served.close()
         assert blocker.getsockname() == ("127.0.0.1", port)  # still the other program's

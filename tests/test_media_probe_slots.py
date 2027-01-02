@@ -14,6 +14,11 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import cast_receiver_port
+import dlna
+import dlna_receiver_port
+import errors
+import headless_owner
 import library_folders
 import library_index
 import library_index_v2
@@ -388,3 +393,51 @@ def test_a_busy_host_is_not_remembered_as_no_artwork(tmp_path, all_busy):
     bridge._retry_at = 0.0                               # the short pause before the next try is over
     assert bridge.request(bridge.publish(cover)), "the picture was given up after one busy look"
     assert len(looks) == 2
+
+
+@pytest.mark.parametrize("wrote", ["import sys\nwhile True: sys.stdout.write('x' * 65536)\n",
+                                   "raise SystemExit(1)\n"], ids=["output limit", "probe gave up"])
+def test_a_download_refused_by_the_check_ends_once_and_leaves_no_file(tmp_path, monkeypatch, wrote):
+    """#10331: the real check, the real limits and the real job; only the program checked is small."""
+    script = tmp_path / "check.py"
+    script.write_text(wrote)
+    monkeypatch.setattr(link_acquisition, "_VERIFY_OUTPUT", 64 * 1024)
+    provider, delivered = _Downloads(), []
+    provider.launcher, provider.probe = sys.executable, str(script)
+    jobs = link_acquisition.LinkJobs(tmp_path / "jobs", provider, lambda _owner, path: delivered.append(path),
+                                     lambda _owner: True)
+    try:
+        job = jobs.submit("owner", "https://youtu.be/abcdefghijk", "request-0001")
+        assert _until(lambda: _stage(jobs) == "failed", 15), jobs.snapshot("owner")
+        [row] = jobs.snapshot("owner")
+        assert row["error"] in ("The acquired media could not be verified.",
+                                "The acquired file has no readable audio or video stream.")
+        assert str(tmp_path) not in row["error"] and not delivered
+        assert provider.file is not None and not (tmp_path / "jobs" / job).exists()
+        assert _all_free()
+    finally:
+        jobs.close()
+
+
+@pytest.mark.parametrize("wrote, code", [("while True: print('x' * 65536)", "media.probe_limit"),
+                                         ("raise SystemExit(1)", "media.probe_failed")])
+@pytest.mark.parametrize("receiver", ["cast", "dlna"])
+def test_casting_a_file_the_probe_refuses_says_so_and_never_blames_the_tv(tmp_path, monkeypatch, receiver, wrote, code):
+    """#8238: the TV was never asked, so the room hears about the file, in the catalogue's own words."""
+    monkeypatch.setattr(media_tools, "limited_probe", lambda _args: [sys.executable, "-c", wrote])
+    monkeypatch.setattr(mpr, "MAX_STDOUT_BYTES", 64 * 1024)
+    asked = []
+    if receiver == "cast":
+        port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+        monkeypatch.setattr(port, "_connect", lambda: asked.append("connect"))
+    else:
+        monkeypatch.setattr(dlna, "negotiate_media_type", lambda _renderer: "video/mp4")
+        port = dlna_receiver_port.DlnaReceiverPort(
+            SimpleNamespace(host="127.0.0.1", key="TV"), session_factory=lambda: asked.append("session"))
+    owner = headless_owner.HeadlessOwner(port=port)
+    film = tmp_path / "film.mp4"
+    film.write_bytes(b"film")
+    assert owner.handle("play", {"media": str(film)})["accepted"] is False
+    assert owner.last_error == errors.CATALOGUE[code].message
+    assert owner.snapshot()["playback"]["owner"] is None and not asked
+    assert film.exists() and _all_free()

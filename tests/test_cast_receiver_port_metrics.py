@@ -145,6 +145,84 @@ def test_an_unwritable_record_never_breaks_the_stop(rig, monkeypatch):
     assert r.port.stop() is True
 
 
+def play(r, *positions, every=5.0, state="PLAYING"):
+    """The TV's answers, one every five seconds."""
+    for position in positions:
+        r.now += every
+        r.port.observe({"player_state": state, "current_time": position,
+                        "status_stamp": r.now}, True)
+
+
+def test_a_picture_that_stands_still_while_the_tv_says_playing_is_a_rebuffer(rig):
+    """31 December: 97 minutes with visible stalls recorded no rebuffer, because only a
+    reported BUFFERING counted (#10650)."""
+    r = rig({})
+    r.port.load("a.mp4")
+    play(r, 5, 10, 15)             # steady
+    play(r, 17, 22, 27)            # three seconds lost, then steady again
+    play(r, 27, 27, 30, 35, 40)    # twelve seconds lost across several reports: one stall
+    r.port.stop()
+    (summary,) = r.records
+    assert summary["rebuffer_count"] == 2
+    assert summary["buffering_ms"] == 15000 and summary["playing_ms"] == 35000
+    assert summary["stall_ratio"] == 0.3
+
+
+def test_each_stall_is_logged_with_its_time(rig, monkeypatch):
+    r, lines = rig({}), []
+    monkeypatch.setattr(cast_receiver_port.error_log, "log", lambda message, **_kw: lines.append(message))
+    r.port.load("/private/film.mp4")
+    play(r, 5, 7, 12, 17)
+    r.sample("BUFFERING", 1.0)
+    r.sample("BUFFERING", 1.0)
+    assert lines == ["The TV stopped to buffer during playback (it reported playing).",
+                     "The TV stopped to buffer during playback (it reported buffering)."]
+
+
+@pytest.mark.parametrize("case", ["late answer", "moved back at the TV", "our seek", "paused",
+                                  "same report again", "half speed", "small jitter"])
+def test_ordinary_playback_is_not_called_a_rebuffer(rig, monkeypatch, case):
+    r = rig({})
+    r.port.load("a.mp4")
+    play(r, 100, 105)
+    if case == "late answer":      # the computer was busy: the next one is on time
+        play(r, 110, every=8.0)
+        play(r, 115, 117, every=2.0)
+        play(r, 122)
+    elif case == "moved back at the TV":
+        play(r, 60, 65, 70)
+    elif case == "our seek":
+        monkeypatch.setattr(r.port, "_command", lambda *a: True)
+        assert r.port.seek(107.0)
+        play(r, 107, 112, 117)
+    elif case == "paused":
+        play(r, 106, 106, 106, state="PAUSED")
+        play(r, 107, 112, 117)
+    elif case == "same report again":  # a volume change delivers the cached status again
+        for _ in range(3):
+            r.now += 5
+            r.port.observe({"player_state": "PLAYING", "current_time": 105, "status_stamp": 110.0}, True)
+        play(r, 125, 130)
+    elif case == "half speed":
+        for position in (107.5, 110.0, 112.5):
+            r.now += 5
+            r.port.observe({"player_state": "PLAYING", "current_time": position,
+                            "playback_rate": 0.5, "status_stamp": r.now}, True)
+    else:
+        play(r, 109.4, 114.9, 119.5, 125)
+    r.port.stop()
+    assert r.records[0]["rebuffer_count"] == 0 and r.records[0]["buffering_ms"] == 0
+
+
+def test_a_stall_the_tv_reports_late_is_one_rebuffer(rig):
+    r = rig({})
+    r.port.load("a.mp4")
+    play(r, 5, 5, 5)
+    r.sample("BUFFERING", 1.0)
+    r.sample("PLAYING", 1.0)
+    r.port.stop()
+    assert r.records[0]["rebuffer_count"] == 1
+
 
 def preparation_timing_fixture(monkeypatch):
     r = Rig(monkeypatch, ({},))
@@ -237,3 +315,18 @@ def test_recovery_position_uses_exact_loaded_hls_url_and_source_timeline():
     state.stream_url = evidence.content_id
     port.begin_load()
     assert port.recovery_position("film.mp4", evidence) is None
+
+
+@pytest.mark.parametrize("rate,delta", [(0.5, 2.5), (0, 0), (True, 0), ("unknown", 0)])
+def test_return_to_normal_speed_does_not_report_false_rebuffer(rig, rate, delta):
+    r = rig({})
+    assert r.port.load("a.mp4")
+    play(r, 5, 10)
+    for position in (10 + delta, 10 + 2 * delta):
+        r.now += 5
+        r.port.observe({"player_state": "PLAYING", "current_time": position,
+                        "playback_rate": rate, "status_stamp": r.now}, True)
+    play(r, 15 + 2 * delta, 20 + 2 * delta)
+    r.port.stop()
+    assert r.records[0]["rebuffer_count"] == 0
+    assert r.records[0]["buffering_ms"] == 0

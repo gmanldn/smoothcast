@@ -2431,7 +2431,7 @@ def test_concurrent_upload_completion_never_acknowledges_unaccepted_action(tmp_p
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_play_now_timeout_unblocks_controls_and_prioritises_stop():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    post_source = source[source.index("async function post(path,body)"):
+    post_source = source[source.index("async function post(path,body,repeat=false,"):
                          source.index('const keepScreenOn=')]
     act_source = source[source.index("async function act(action,value,extra={})"):
                         source.index("function confirmClearQueue()")]
@@ -2646,13 +2646,13 @@ def test_seek_preview_timestamp_survives_playhead_and_room_updates():
     origin = js_slice.functions(source, "sourceResumeStart", "renderTimelineStart")
     harness = r"""
 const nodes=new Map();
-const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:"",dataset:{},scrollTop:0,clientHeight:0,scrollHeight:0,replaceChildren:()=>{}});return nodes.get(id)};
+const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:"",dataset:{},scrollTop:0,clientHeight:0,scrollHeight:0,children:[],replaceChildren(...children){this.children=children}});return nodes.get(id)};
 const editingControls=new Set();
 const clock=String,performance={now:()=>0};
 const projectPosition=s=>s.position;
 let playhead={s:{position:10,duration:100},age:0,at:0},paintedAt=-1;
 let shortcutState,queueRevision,busy=false,statusFailures=0;
-const document={querySelectorAll:()=>[]},window={};
+const document={querySelectorAll:()=>[],createElement:tag=>({tagName:tag.toUpperCase(),dataset:{},textContent:""})},window={};
 const matchingBuild=()=>true,acceptRoomSnapshot=()=>true;
 const noop=()=>{};
 const syncScrubPreview=noop;
@@ -2677,6 +2677,11 @@ applyStatus({state:{position:12,duration:100,can_seek:true,active:true,title:"Fi
 assert.equal($("title").textContent,"Film A");
 assert.equal($("glanceTitle").textContent,"Film A");
 assert.equal($("glanceWhere").textContent,"Lounge TV");
+const [lookup]=$("nowLinks").children;
+assert.equal($("nowLinks").children.length,1);
+assert.equal(lookup.tagName,"A");
+assert.equal(lookup.href,"https://www.imdb.com/find/?q=Film%20A&s=tt");
+assert.equal(lookup.rel,"noopener noreferrer");
 assert.equal($("progress").value,12);
 assert.equal($("seek").value,65);
 assert.equal($("elapsed").textContent,"65","snapshot overwrote drag preview");
@@ -2684,6 +2689,8 @@ editingControls.delete("seek");
 applyStatus({state:{position:14,duration:100,can_seek:true}});
 assert.equal($("glanceTitle").textContent,"Nothing playing");
 assert.equal($("glanceWhere").textContent,"No TV or speaker yet");
+assert.equal($("nowLinks").children.length,0,"idle must clear the previous film lookup");
+assert.equal($("nowLinks").hidden,true);
 assert.equal($("seek").value,14);
 assert.equal($("elapsed").textContent,"14");
 playhead.s.position=15;paintPlayhead();

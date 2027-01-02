@@ -289,3 +289,22 @@ def test_connection_opened_while_closing_is_not_kept(monkeypatch):
     assert REAL_INFO(mirror, "10.0.0.5", 6.0) is None
     assert mirror._casts == {}
     assert fresh.disconnected
+
+
+def test_media_cached_before_the_new_app_lists_its_media_channel_is_never_published(monkeypatch):
+    """PyChromecast 13 keeps the old film when a new session reuses the transport (#8561)."""
+    kept, fresh = FakeChromecast(app_id="app-a", session=1), FakeChromecast(app_id="app-b", session=2)
+    kept.media_controller.status.content_id = "old"
+    fresh.media_controller.status.content_id = "new"
+    mirror, created = _mirror_with(monkeypatch, kept, fresh)
+
+    assert REAL_INFO(mirror, "10.0.0.5", 6.0)["content_id"] == "old"
+    kept.status.app_id, kept.socket_client.app_namespaces = "app-b", []  # still starting
+    for _poll in range(2):
+        starting = REAL_INFO(mirror, "10.0.0.5", 6.0)
+        assert starting["app_id"] == "app-b" and "content_id" not in starting
+    assert created == [kept]
+
+    kept.socket_client.app_namespaces = [MEDIA_NS]
+    assert REAL_INFO(mirror, "10.0.0.5", 6.0)["content_id"] == "new"
+    assert kept.disconnected and created == [kept, fresh]

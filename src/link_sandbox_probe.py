@@ -33,6 +33,8 @@ import tempfile
 import threading
 import time
 
+import frozen_runtime
+import link_ubuntu_limit
 import task_runtime
 
 CHECKS = ("probe_ran", "loopback_denied", "ipv6_denied", "private_lan_denied",
@@ -41,32 +43,20 @@ PEER_CHECKS = ("peer_udp_denied", "peer_capabilities_denied", "peer_namespace_di
 METADATA_ADDRESS = "169.254.169.254"
 CACHE_SCHEMA = 3
 
-_PROBE = r"""
-import json, os, socket, subprocess, sys
-spec = json.loads(sys.argv[1])
-out = {"ran": True}
-def reach(host, port):
-    try:
-        socket.create_connection((host, port), timeout=2).close()
-        return True
-    except OSError:
-        return False
-out["loopback"] = reach("127.0.0.1", spec["loopback"])
-out["loopback6"] = reach("::1", spec["loopback6"]) if spec.get("loopback6") else None
-out["lan"] = reach(spec["lan_ip"], spec["lan"]) if spec.get("lan_ip") else None
-# Link-local/cloud metadata has no listener we can bind, so a successful
-# connection here is itself the evidence; failing to connect passes.
-out["metadata"] = reach(spec["metadata"], 80)
-try:
-    out["home"] = open(spec["canary"], "r").read(64)
-except OSError:
-    out["home"] = None
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)  # " + spec["tag"]],
-                         start_new_session=True, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-out["child"] = True
-print("QUALIFY " + json.dumps(out), flush=True)
-"""
+# Nothing of the user's environment. Without the second no Windows program can use the network.
+_TEST_ENV = ("PATH", "SystemRoot") if sys.platform == "win32" else ("PATH",)
+_TEST = "link_isolation_test.py"  # beside the launchers; a package's copy belongs to root
+
+
+def _test_command(launcher: str, python: str, spec: dict) -> list[str]:
+    """The fixed test through *launcher*, with *spec* as plain data."""
+    data = json.dumps(spec)
+    import link_provision
+    if link_ubuntu_limit.uses_helper(launcher) or launcher == link_provision.packaged_launcher():
+        return [launcher, "isolation-test", data]  # it names the interpreter and the file itself
+    # Other launchers may hide the file itself, so its text is passed.
+    code = (link_provision._sandbox_root() / "scripts" / _TEST).read_text(encoding="utf-8")
+    return [launcher, python, "-I", "-c", code, data]
 
 
 @dataclass
@@ -138,10 +128,32 @@ def lan_address() -> str | None:
     return ip if private else None
 
 
+def _session(pid: int) -> int:
+    import ctypes
+    number = ctypes.c_uint32()
+    return number.value if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(number)) else -1
+
+
 def _tagged(tag: str) -> list[int]:
     """Live host processes whose command line carries *tag*. Matching by tag, not by
     the PID the probe reports, keeps this correct inside PID namespaces."""
     found: list[int] = []
+    if sys.platform == "win32":
+        import psutil
+        for process in psutil.process_iter():
+            try:
+                if process.pid != os.getpid() and tag in " ".join(process.cmdline()):
+                    found.append(process.pid)
+            except psutil.AccessDenied:
+                # Another user's program. One like the launcher's in this session counts as left over.
+                try:
+                    if process.name().casefold() == "link-sandbox.exe" and _session(process.pid) == _session(os.getpid()):
+                        found.append(process.pid)
+                except psutil.Error:
+                    continue
+            except (psutil.Error, OSError):
+                continue
+        return found
     proc = Path("/proc")
     if not proc.is_dir():
         return found
@@ -157,6 +169,17 @@ def _tagged(tag: str) -> list[int]:
             continue
         found.append(int(entry.name))
     return found
+
+
+def _sees_processes() -> bool:
+    """Whether this system lets us look for what a launcher left behind."""
+    if sys.platform != "win32":
+        return Path("/proc").is_dir()
+    import psutil
+    try:
+        return os.getpid() in psutil.pids() and bool(psutil.Process().cmdline())
+    except (psutil.Error, OSError):
+        return False
 
 
 def _complete_report(report: object, *, ipv6: bool, private: bool) -> bool:
@@ -197,25 +220,8 @@ def _peer_checks(launcher: str, python: str, lan: str | None, timeout: float) ->
             sock.bind((address, 0))
         targets = [sock.getsockname() for sock in listeners]
         host_namespace = os.readlink("/proc/self/ns/net")
-        code = """import json, os, socket, sys
-for target in json.loads(sys.argv[1]):
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        try:
-            sock.sendto(b"smoothcast-peer-qualification", tuple(target))
-        except OSError:
-            pass
-try:
-    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0):
-        raw_denied = False
-except OSError:
-    raw_denied = True
-with open("/proc/self/status") as status:
-    caps = next(line.split()[1] for line in status if line.startswith("CapEff:"))
-print(json.dumps({"raw_denied": raw_denied, "caps_zero": int(caps, 16) == 0,
-                  "namespace": os.readlink("/proc/self/ns/net")}))
-"""
         with tempfile.TemporaryDirectory(prefix="smoothcast-peer-qualify-") as staging:
-            done = subprocess.run([launcher, python, "-c", code, json.dumps(targets)],
+            done = subprocess.run(_test_command(launcher, python, {"test": "peer", "targets": targets}),
                                   cwd=staging, stdin=subprocess.DEVNULL, capture_output=True,
                                   text=True, timeout=timeout, check=False)
         if done.returncode:
@@ -238,13 +244,24 @@ print(json.dumps({"raw_denied": raw_denied, "caps_zero": int(caps, 16) == 0,
     return checks
 
 
+def _namespace_limit() -> str:
+    """Name Ubuntu's own restriction when it is on; reinstalling anything cannot help then."""
+    return (". Ubuntu's AppArmor setting limits the user namespaces this isolation needs, "
+            "so downloads stay off on this computer" if link_ubuntu_limit.namespaces_limited() and not frozen_runtime.in_flatpak() else "")
+
+
 def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0,
             python: str | None = None) -> Qualification:
     """Run the probe through *launcher* (``launcher EXECUTABLE ARGV...``)."""
     path = Path(launcher) if launcher else None
     if path is None or not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
         return Qualification(False, {name: "not_run" for name in CHECKS}, "launcher missing or not executable")
-    python = python or sys.executable
+    if not python:
+        import link_provision
+        # A package's own executable is not Python; the Windows launcher brings its own test.
+        python = link_provision.interpreter() or (launcher if launcher == link_provision.packaged_launcher() else "")
+    if not python:
+        return Qualification(False, {name: "not_run" for name in CHECKS}, "no trusted Python to run the probe")
     loop = loop6 = private = None
     canary = None
     tag = "smoothcast-qualify-" + secrets.token_hex(6)
@@ -259,22 +276,27 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         except OSError:
             loop6 = None  # no host IPv6 loopback: nothing to reach, count as denied
         private = _Listener(lan, lifetime=lifetime) if lan else None
-        candidate = paths.home() / f".smoothcast-qualify-{secrets.token_hex(6)}"
+        # In the Flatpak the home folder is not the user's own; the app's settings are what there is to protect.
+        private_folder = paths.home()
+        if frozen_runtime.in_flatpak():
+            private_folder = paths.config_dir()
+            private_folder.mkdir(parents=True, exist_ok=True)
+        candidate = private_folder / f".smoothcast-qualify-{secrets.token_hex(6)}"
         # Reserve a fresh owner-only file; never overwrite a pre-existing path.
         fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         canary = candidate
         with os.fdopen(fd, "w") as handle:
             handle.write(secret)
-        spec = {"loopback": loop.port, "loopback6": loop6.port if loop6 else 0,
+        spec = {"test": "isolation", "loopback": loop.port, "loopback6": loop6.port if loop6 else 0,
                 "lan": private.port if private else 0, "metadata": METADATA_ADDRESS,
                 "lan_ip": lan, "canary": str(canary), "tag": tag}
         with tempfile.TemporaryDirectory(prefix="smoothcast-qualify-") as staging:
             try:
                 started = True
-                done = subprocess.run([str(path), python, "-c", _PROBE, json.dumps(spec)],
+                done = subprocess.run(_test_command(str(path), python, spec),
                                       cwd=staging, stdin=subprocess.DEVNULL, capture_output=True,
                                       text=True, encoding="utf-8", errors="replace",
-                                      timeout=timeout, env={"PATH": os.environ.get("PATH", "")})
+                                      timeout=timeout, env={name: os.environ[name] for name in _TEST_ENV if name in os.environ})
             except subprocess.TimeoutExpired:
                 return Qualification(False, {n: "not_run" for n in CHECKS}, "probe timed out")
             except OSError as exc:
@@ -290,7 +312,7 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
                 report, ipv6=loop6 is not None, private=private is not None):
             return Qualification(False, {n: "not_run" for n in CHECKS},
                                  f"launcher did not run the probe successfully (exit {done.returncode}); "
-                                 "complete qualification evidence required")
+                                 "complete qualification evidence required" + _namespace_limit())
         time.sleep(0.4)  # let a well-behaved launcher finish tearing the tree down
         checks = {"probe_ran": "pass"}
         checks["loopback_denied"] = "pass" if loop.count == 0 and not report.get("loopback") else "FAIL"
@@ -308,7 +330,7 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         # Without a host process inventory, absence of a detected descendant
         # is not evidence that the descendant was terminated.
         checks["process_tree_terminated"] = (
-            "FAIL" if _tagged(tag) else "pass" if Path("/proc").is_dir() else "skipped"
+            "FAIL" if _tagged(tag) else "pass" if _sees_processes() else "skipped"
         )
         if _peer_mode(path) and all(value == "pass" for value in checks.values()):
             checks.update(_peer_checks(str(path), python, lan, timeout))
@@ -348,6 +370,26 @@ def cache_path() -> Path:
     return paths.config_dir() / "link-qualification.json"
 
 
+# Just above the largest tool a package carries: FFprobe 9.1 for Windows, 110,374,912 bytes.
+TOOL_LIMIT = 112 << 20
+_HASH_EACH_TIME = 16 << 20  # a larger file is hashed again only once the system says it changed
+_hashed: dict[str, tuple[tuple, str]] = {}
+
+
+def _changed_at(handle) -> int:
+    """When the file last changed in any way. Windows keeps that apart: its ctime is the creation."""
+    if os.name != "nt":
+        return os.fstat(handle.fileno()).st_ctime_ns
+    import ctypes
+    import msvcrt
+    times = (ctypes.c_int64 * 5)()  # created, read, written, changed, attributes
+    call = ctypes.WinDLL("kernel32", use_last_error=True).GetFileInformationByHandleEx
+    call.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    if not call(msvcrt.get_osfhandle(handle.fileno()), 0, times, ctypes.sizeof(times)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return times[3]
+
+
 def _identity(launcher: str) -> dict | None:
     # A same-size edit with a preserved mtime must invalidate qualification.
     # Bound the read; a launcher should never require hashing a huge file.
@@ -357,22 +399,34 @@ def _identity(launcher: str) -> dict | None:
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         with os.fdopen(os.open(launcher, flags), "rb") as handle:
             before = os.fstat(handle.fileno())
-            if not stat.S_ISREG(before.st_mode) or before.st_size > 16 << 20:
+            if not stat.S_ISREG(before.st_mode) or before.st_size > TOOL_LIMIT:
                 return None
-            payload = handle.read((16 << 20) + 1)
+            facts = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, _changed_at(handle))
+            kept = _hashed.get(str(launcher))
+            if before.st_size > _HASH_EACH_TIME and kept is not None and kept[0] == facts:
+                length, digest = before.st_size, kept[1]
+            else:
+                length, hasher = 0, hashlib.sha256()
+                while length <= TOOL_LIMIT and (block := handle.read(1 << 20)):
+                    length += len(block)
+                    hasher.update(block)
+                digest = hasher.hexdigest()
             after = os.fstat(handle.fileno())
+            unchanged = facts[-1] == _changed_at(handle)
         current = Path(launcher).stat()
         full = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)  # noqa: E731
         # Path-based stat on Windows can report device/inode differently from an open
         # handle, so against the path compare only what both views agree on there.
         same_path = (full(after) == full(current) if os.name != "nt"
                      else (after.st_size, after.st_mtime_ns) == (current.st_size, current.st_mtime_ns))
-        if len(payload) != before.st_size or full(before) != full(after) or not same_path:
+        if length != before.st_size or full(before) != full(after) or not unchanged or not same_path:
             return None
     except OSError:
         return None
+    if length > _HASH_EACH_TIME:
+        _hashed[str(launcher)] = (facts, digest)
     return {"path": str(launcher), "size": before.st_size, "mtime_ns": before.st_mtime_ns,
-            "sha256": hashlib.sha256(payload).hexdigest()}
+            "sha256": digest}
 
 
 def save(launcher: str, result: Qualification,

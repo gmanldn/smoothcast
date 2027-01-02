@@ -8,7 +8,8 @@ import subprocess
 
 import pytest
 
-from scripts.ci.build_debian_deb import build
+from scripts.ci import build_quickjs
+from scripts.ci.build_debian_deb import build, recommends
 
 _OS_RELEASE = Path("/etc/os-release")
 _OS_TEXT = _OS_RELEASE.read_text(encoding="utf-8") if _OS_RELEASE.is_file() else ""
@@ -24,6 +25,16 @@ pytestmark = pytest.mark.skipif(
                         for version in ("24.04", "26.04")))),
     reason="native Debian 13 or supported Ubuntu LTS packaging fixture",
 )
+
+
+@pytest.fixture(autouse=True)
+def quickjs(monkeypatch):
+    """No test here fetches or compiles it; the hosted package build does."""
+    def build_it(program, licence):
+        program.write_bytes(b"#!/bin/sh\n")
+        program.chmod(0o755)
+        licence.write_text("MIT\n", encoding="ascii")
+    monkeypatch.setattr(build_quickjs, "build", build_it)
 
 
 @pytest.fixture
@@ -57,7 +68,7 @@ def test_native_package_metadata_and_layout(inputs, tmp_path):
     assert checksum.read_text(encoding="ascii") == f"{expected}  {result.name}\n"
     for field, expected in (("Package", "smoothcast"), ("Version", "2.8.0"),
                             ("Architecture", "amd64"), ("Depends", "ffmpeg, libc6"),
-                            ("Build-Target", _TARGET)):
+                            ("Recommends", recommends(_TARGET)), ("Build-Target", _TARGET)):
         actual = subprocess.check_output(["dpkg-deb", "-f", str(result), field], text=True)
         assert actual.strip() == expected
     extracted = tmp_path / "extracted"
@@ -178,3 +189,29 @@ def test_package_inventories_every_regular_file_with_md5sums_and_records_the_sou
 def test_refuses_a_malformed_source_sha(inputs):
     with pytest.raises(ValueError):
         assemble(inputs, source_sha="not-a-sha")
+
+
+@pytest.mark.skipif(not Path("/usr/bin/cc").exists(), reason="the C compiler cc is not installed")
+def test_only_ubuntu_packages_carry_the_one_setuid_helper(inputs, tmp_path, monkeypatch):
+    """A synthetic Ubuntu build on any packaging host; only the distribution check is replaced."""
+    from scripts.ci import build_debian_deb
+    monkeypatch.setattr(build_debian_deb, "validate_build_target", lambda *a: None)
+    payload, output, notice = inputs
+    for target in build_debian_deb.BUILD_TARGETS:
+        result = assemble((payload, output / target, notice), target=target)
+        rows = [row.split() for row in subprocess.check_output(
+            ["dpkg-deb", "--contents", str(result)], text=True).splitlines()]
+        special = [(row[0], row[1], row[5]) for row in rows if set(row[0]) & set("sStT")]
+        assert special == ([("-rwsr-xr-x", "root/root", "./usr/lib/smoothcast/link-namespace")]
+                           if target.startswith("ubuntu") else [])
+        names = {row[5]: row[0] for row in rows}
+        assert names.get("./usr/lib/smoothcast/qjs") == ("-rwxr-xr-x" if target == "ubuntu-24.04" else None)
+        assert ("./usr/share/doc/smoothcast/QuickJS-LICENSE" in names) is (target == "ubuntu-24.04")
+        control = tmp_path / f"control-{target}"
+        subprocess.run(["dpkg-deb", "-e", str(result), str(control)], check=True)
+        assert sorted(path.name for path in control.iterdir()) == ["control", "md5sums"]  # no maintainer script
+        listed = "usr/lib/smoothcast/link-namespace\n" in (control / "md5sums").read_text(encoding="utf-8")
+        assert listed is target.startswith("ubuntu")
+    (payload / "link-namespace").write_text("planted", encoding="ascii")
+    with pytest.raises(ValueError, match="already has a link-namespace"):
+        assemble((payload, output / "planted", notice), target="ubuntu-24.04")

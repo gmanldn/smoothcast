@@ -258,6 +258,7 @@ const elements={},$=id=>elements[id]??=new Element();
 const created=[],document={createElement:()=>{const element=new Element();created.push(element);return element}};
 const localStorage={getItem:()=>null,setItem(){}};
 let csrf="paired",youtubeSearchBusy=false,linkCapabilities={youtube_search:true,magnet_search:true};
+const linkWaitsForWorker=()=>false;
 let linkStorageAvailable=true, calls=[],mode="empty",resolveOld,resolveMagnetStream,staleSource,streamSignal;
 let submissions=[],admission="reject",resolveSubmission,refreshes=0;
 const updateLinkControls=()=>{},clock=()=>"",refresh=()=>{refreshes++};
@@ -375,7 +376,7 @@ const event=type=>input.dispatchEvent(new Event(type));
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_magnet_stream_parser_handles_chunked_source_and_final_events():
     html = page()
-    start = html.index("async function postMagnetStream(body,signal,onSource){")
+    start = html.index("async function postMagnetStream(body,signal,onSource,repeat=false){")
     end = html.index("\n}\n", start) + 2
     source = html[start:end]
     harness = r"""
@@ -485,6 +486,7 @@ const elements={},$=id=>elements[id]??=new Element();
 const document={createElement:()=>new Element(),activeElement:null};
 const input=$("findInput"),search=$("magnetSearch"),panel=$("magnetResultsPanel"),status=$("magnetSearchStatus"),out=$("magnetResults");
 let csrf="paired",linkCapabilities={magnet_search:true,magnet:true},linkStorageAvailable=true,calls=[],fail=true,refreshes=0;
+let waitsForWorker=false;const linkWaitsForWorker=()=>waitsForWorker;
 const clock=()=>"90 seconds",groupOpen={},kindFilter="",lastStatus="",staleNote="";
 // Harvest follow-ups (#9183) wait up to minutes: record them so a test fires them itself.
 const timers=[],setTimeout=(fn,ms)=>timers.push({fn,ms}),clearTimeout=()=>{};
@@ -520,6 +522,32 @@ def test_magnet_find_add_retries_the_same_up_next_request_without_consent():
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
                    text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+@pytest.mark.parametrize("allowed", [True, False])
+def test_find_add_without_a_worker_waits_only_where_the_host_allows_magnets(allowed):
+    """#10581: Add makes a waiting row; Cast now stays off; searching alone sends nothing."""
+    _check_find(r"""
+fail=false;linkCapabilities.magnet=false;waitsForWorker=%s;
+post=async(url,body)=>{calls.push({url,body});return {message:"Saved in Up Next. Waiting for a download worker."}};
+//SOURCE
+(async()=>{
+  search.listeners.click[0]();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls.length,0,"a search never adds anything");
+  const buttons=out.querySelectorAll(".queue-item")[0].children[1].children;
+  const add=buttons.find(b=>/^(Add|Download)/.test(b.textContent)),cast=buttons.find(b=>b.textContent==="Cast now");
+  assert.equal(cast.disabled,true);
+  assert.equal(add.disabled,!waitsForWorker);
+  if(!waitsForWorker){assert.match(add.title,/copy the magnet instead/);await add.listeners.click[0]();assert.equal(calls.length,0);return}
+  assert.match(add.title,/Waits in Up Next/);
+  await add.listeners.click[0]();
+  assert.deepEqual(calls.map(c=>[c.url,c.body.url]),[["/api/link-jobs","magnet:?xt=urn:btih:"+"a".repeat(40)]]);
+  assert.equal(Object.hasOwn(calls[0].body,"cast_when_ready"),false);
+  assert.equal(add.textContent,"Waiting in Up Next");assert.equal(cast.disabled,true);
+  assert.equal(status.textContent,"Saved in Up Next. Waiting for a download worker.");
+})().catch(error=>{console.error(error);process.exitCode=1});
+""" % ("true" if allowed else "false"))
 
 
 def _check_find(script: str) -> None:
@@ -722,5 +750,25 @@ assert.equal(magnetCoverageNote({webtorrent:"switched_off",addons:"searched"}),"
 for(const [state,label] of [["no_title_lookup","none enabled can look up this title"],["not_applicable","no matching title"],
   ["no_torrent_lookup","none enabled lists torrents for this kind of title"],["no_torrents","answered, no torrents listed"]])
   assert.equal(magnetCoverageNote({addons:state}),"Addons: "+label);
+"""
+    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_the_host_s_addon_counts_and_next_step_promise_only_what_test_checks():
+    """#10463: Test reads a manifest, so it cannot show which addon left a search unanswered."""
+    source = js_slice.functions(page(), "addonAttemptsNote")
+    checks = r"""
+const assert=require("node:assert/strict");
+const made={addons:2,title_lookups:1,title_answers:1,torrent_lookups:2,torrent_answers:1};
+const counts="2 addons on · Title lookups answered: 1 of 1 · Torrent lists answered: 1 of 2";
+for(const bad of [undefined,null,"x",{},{...made,addons:-1},{...made,torrent_answers:"1"}])assert.equal(addonAttemptsNote(bad,"partial"),"");
+assert.equal(addonAttemptsNote(made,"searched"),counts);
+assert.equal(addonAttemptsNote(made,"constructor"),counts);
+for(const state of ["partial","incomplete"])
+  assert.equal(addonAttemptsNote(made,state),counts+". Try again shortly. Test in Settings checks an addon's manifest only, not its searches.");
+for(const [state,step] of [["no_title_lookup","Add or switch on an addon that names titles"],["not_applicable","Check the spelling."],
+  ["no_torrent_lookup","Add an addon that lists torrents"],["no_torrents","Your addons answered, but list no torrents"]])
+  assert.ok(addonAttemptsNote(made,state).startsWith(counts+". "+step),state);
 """
     subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)

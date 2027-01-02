@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import subtitle_charset
 import subtitle_cues
@@ -176,9 +178,9 @@ class DetectorSafetyTests(unittest.TestCase):
         raw = srt(REGIONAL["Russian"][0]).encode("cp1251")
         big = raw * (subtitle_encoding.MAX_SUBTITLE_BYTES // len(raw))
         self.assertGreater(len(big), 50 * subtitle_charset.SAMPLE_BYTES)
-        started = time.monotonic()
+        started = time.thread_time()  # its own work: a busy host stretched 1 s of it to 38 s (#10545)
         self.assertEqual(subtitle_charset.detect(big), "cp1251")
-        self.assertLess(time.monotonic() - started, 5.0)  # ~0.2 s; whole file would take minutes
+        self.assertLess(time.thread_time() - started, 5.0)  # ~1 s; whole file would take minutes
 
     def test_sample_cut_inside_a_multibyte_character_is_still_recognised(self):
         raw = srt(REGIONAL["Chinese (simplified)"][0]).encode("gbk")
@@ -313,3 +315,16 @@ class StagingAndPreviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("text, codec", [
+    ("שלום עולם זה טקסט עברי", "cp1255"),                                       # short words that also pass for Cyrillic
+    ("אני לא יודע מה לומר לך, אדון כהן", "cp1255"),
+    ("Он там один, она к нам не придёт", "cp1251"),                              # its к, н, п, у and х are Hebrew's final letters
+    ("Je préfère être là où l'été a été annoncé, là-bas, à côté", "cp1252"),
+    ("Ma tõesti arvasin, et sa oled juba šokis ja õhtul žürii ees, söör", "cp1257"),  # š and ž pass for Icelandic
+    ("你好，这是一个字幕测试。我们今天去哪里吃饭？𠮷野家怎么样", "gb18030"),      # one character that older GBK does not have
+])
+def test_look_alike_writings_are_told_apart(text, codec):
+    raw = f"1\n00:00:01,000 --> 00:00:02,000\n{text}\n".encode(codec)
+    assert text in subtitle_encoding.decode_text(raw)[0]

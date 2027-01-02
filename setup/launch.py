@@ -611,7 +611,7 @@ def _rollback_failed_daemon(txn, commit, spawned, adopted):
               file=sys.stderr)
 
 
-def start_managed_daemon(command, *, cwd, env, opener, quiet, pending):
+def start_managed_daemon(command, *, cwd, env, opener, quiet, pending, **options):
     """A detached daemon must publish its own exact activation receipt."""
     import daemon_launch
 
@@ -624,7 +624,7 @@ def start_managed_daemon(command, *, cwd, env, opener, quiet, pending):
         spawned = []
         try:
             result = daemon_launch.start(command, cwd=cwd, env=child_env, opener=opener,
-                                         quiet=quiet, on_started=spawned.append)
+                                         quiet=quiet, on_started=spawned.append, **options)
         except (OSError, RuntimeError):
             _rollback_failed_daemon(txn, commit, spawned, adopted)
             raise
@@ -766,6 +766,10 @@ def _desktop_exit(code: int) -> int:
 
 def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if any(flag in args for flag in ("--help", "-h")):
+        # In a child, like --version below: this module never changes its import path.
+        return subprocess.call([sys.executable, "-c", "import cli_help; cli_help.show('smoothcast')"],
+                               cwd=ROOT / "src")
     # Direct shortcut/launcher calls reach the same isolated demo as sc.py (#523):
     # before any single-instance check, so a real running SmoothCast is untouched.
     if any(arg == "--demo" or arg.startswith("--demo=") for arg in args):

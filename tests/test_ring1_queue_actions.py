@@ -794,104 +794,76 @@ def test_adaptive_queue_disclosure_css_contract():
     assert "visibility:visible" in declarations
     assert "opacity:1" in declarations
 
-def test_queue_contribution_dialog_has_single_toolbar_entry_and_explained_routes():
+def test_queue_add_area_leads_with_one_open_paste_box_then_direct_routes():
+    """Owner, 1 January 2027 (#10652): no chooser between a viewer and adding something."""
     from test_portal_pane_contract import _tree
 
     tree = _tree()
     assert tree.tags["openUploadEntry"] == "button"
-    assert tree.attrs["openUploadEntry"]["aria-haspopup"] == "dialog"
-    assert tree.attrs["openUploadEntry"]["aria-controls"] == "queueAddDialog"
-    assert tree.tags["queueAddDialog"] == "dialog"
-    assert "open" not in tree.attrs["queueAddDialog"]
-    assert tree.attrs["queueAddDialog"]["aria-labelledby"] == "queueAddTitle"
-    assert tree.attrs["queueAddDialog"]["aria-describedby"] == "queueAddIntro"
+    assert tree.attrs["openUploadEntry"]["aria-controls"] == "uploadCard"
+    assert "queueAddDialog" not in tree.tags
+    assert "hidden" not in tree.attrs["linkAcquisition"]
+    for ident in ("linkInput", "linkSubmit", "linkAvailability", "linkFeedback", "linkPermission"):
+        assert "linkAcquisition" in tree.ancestors[ident]
+    assert tree.ids.index("linkAcquisition") < tree.ids.index("queueAddToolbar")
     for ident in ("openUploadEntry", "openFindEntry", "queueShareFolder"):
         assert "queueAddToolbar" in tree.ancestors[ident]
-    for ident, target, description in (
-        ("queueAddNext", "#uploadCard", "queueAddFilesHelp"),
-        ("openLinkAcquisition", "#linkAcquisition", "queueAddLinkHelp"),
-    ):
-        assert tree.ids.count(ident) == 1
-        assert "queueAddDialog" in tree.ancestors[ident]
-        assert "queueAddToolbar" not in tree.ancestors[ident]
-        assert tree.attrs[ident]["href"] == target
-        assert tree.attrs[ident]["aria-describedby"] == description
-        assert "queueAddDialog" in tree.ancestors[description]
     assert tree.ids.count("videoFile") == tree.ids.count("linkInput") == 1
     assert "hidden" in tree.attrs["queueShareFolder"]
-    assert tree.attrs["queueAddCancel"]["type"] == "button"
 
 
-def test_queue_contribution_dialog_actions_preserve_review_and_active_transfers():
+def test_choose_files_opens_the_picker_and_preserves_review_and_active_transfers():
     """Ring1: real production handlers against deterministic DOM/transfer fakes."""
     from portal_page_upload_js import JS as UPLOAD_JS
 
     node = shutil.which("node")
     if node is None:
-        pytest.skip("Node.js unavailable; contribution dialog contract is unverified")
-    start = JS.index('const linkShortcut=$("openLinkAcquisition");')
-    controls = JS[start:JS.index('document.querySelectorAll("[data-home-link]")', start)]
+        pytest.skip("Node.js unavailable; file choice contract is unverified")
     start = UPLOAD_JS.index("function chooseQueueUpload(){")
     upload = UPLOAD_JS[start:UPLOAD_JS.index("function recoverUnstartedCast(", start)]
     harness = r"""
 const assert=require("node:assert/strict");
 let stalePage=false,uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
-let ended=0,updates=0,errors=0,opens=0,closes=0,picks=0,prevented=0;
+let ended=0,updates=0,errors=0,picks=0;
+const location={hash:"#queuePanel"};
 function control(extra={}){
-  return {listeners:{},attrs:{},focused:false,
-    addEventListener(name,fn){this.listeners[name]=fn},
-    setAttribute(name,value){this.attrs[name]=value},
-    focus(){this.focused=true},...extra};
+  return {listeners:{},addEventListener(name,fn){this.listeners[name]=fn},focus(){},...extra};
 }
-const elements={
-  openUploadEntry:control(),queueAddCancel:control(),queueAddNext:control(),
-  openLinkAcquisition:control(),homeUpload:control(),linkInput:control(),
-  linkAcquisition:control({hidden:true}),uploadQueue:control({checked:false}),
-  videoFile:control({files:[],click(){picks++}}),
-  queueAddDialog:control({open:false,showModal(){assert(!this.open);this.open=true;opens++},
-    close(){assert(this.open);this.open=false;closes++}})
-};
+const elements={openUploadEntry:control(),homeUpload:control(),uploadQueue:control({checked:false}),
+  videoFile:control({files:[],click(){picks++}})};
 const $=id=>elements[id],endQuickCastFlow=()=>ended++,
   updateUploadControls=()=>updates++,showError=()=>errors++;
-const fire=id=>elements[id].listeners.click({preventDefault(){prevented++}});
+const choose=()=>elements.openUploadEntry.listeners.click({});
 """
     checks = r"""
-fire("openUploadEntry");fire("openUploadEntry");
-assert.equal(opens,1);assert(elements.queueAddDialog.open);
-assert.equal(ended,0);assert.equal(picks,0);assert(quickCastIntent);
-fire("queueAddCancel");assert.equal(closes,1);
-assert(!elements.queueAddDialog.open);assert.equal(updates,0);
-fire("openUploadEntry");fire("openLinkAcquisition");
-assert(!elements.queueAddDialog.open);assert(!elements.linkAcquisition.hidden);
-assert(elements.linkInput.focused);assert.equal(ended,0);assert.equal(picks,0);
-fire("openUploadEntry");fire("queueAddNext");
-assert(!elements.queueAddDialog.open);assert(elements.uploadQueue.checked);
-assert(!quickCastIntent);assert.equal(picks,1);assert.equal(updates,1);
+choose();
+assert.equal(picks,1);assert.equal(updates,1);assert.equal(ended,1);
+assert(elements.uploadQueue.checked);assert(!quickCastIntent);assert.equal(location.hash,"#uploadCard");
+// Files already under review are kept, and the picker does not open over them.
 const selected=[{name:"review.mp4"}];elements.videoFile.files=selected;
 elements.uploadQueue.checked=false;quickCastIntent=true;
-fire("openUploadEntry");fire("queueAddNext");
+choose();
 assert.equal(elements.videoFile.files,selected);assert.equal(picks,1);
 assert(elements.uploadQueue.checked);assert(!quickCastIntent);
 for(const mode of ["uploading","pending","batch"]){
   uploading=mode==="uploading";pendingUpload=mode==="pending"?{}:null;
   batchFiles=mode==="batch"?[]:null;
-  elements.uploadQueue.checked=false;quickCastIntent=true;
-  fire("openUploadEntry");fire("queueAddNext");
-  assert(!elements.queueAddDialog.open);assert(!elements.uploadQueue.checked);
-  assert(quickCastIntent);assert.equal(elements.videoFile.files,selected);
+  elements.uploadQueue.checked=false;quickCastIntent=true;location.hash="#queuePanel";
+  choose();
+  assert(!elements.uploadQueue.checked);assert(quickCastIntent);
+  assert.equal(elements.videoFile.files,selected);assert.equal(location.hash,"#queuePanel");
 }
-assert.equal(errors,3);assert.equal(prevented,3);assert.equal(ended,2);
-assert.equal(updates,2);assert.equal(picks,1);
-stalePage=true;const previousOpens=opens;fire("openUploadEntry");
-assert.equal(opens,previousOpens);assert(!elements.queueAddDialog.open);
+assert.equal(errors,3);assert.equal(ended,2);assert.equal(updates,2);assert.equal(picks,1);
+uploading=false;pendingUpload=batchFiles=null;elements.videoFile.files=[];
+stalePage=true;choose();assert.equal(picks,1);assert.equal(updates,2);
 """
-    result = subprocess.run([node, "-"], input=harness + controls + upload + checks,
+    result = subprocess.run([node, "-"], input=harness + upload + checks,
                             text=True, capture_output=True, check=False, timeout=30)
     assert result.returncode == 0, result.stderr
 
 
-def test_queue_dialog_defers_silent_roll_but_releases_incompatible_build_recovery():
-    """Ring1: top-layer focus and reload fences, with virtual timers and real handlers."""
+def test_chosen_files_defer_a_silent_roll_but_not_incompatible_build_recovery():
+    """Ring1: reload fences, with virtual timers and real handlers."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; chooser rollover contract is unverified")
@@ -904,11 +876,10 @@ let stalePage=false,uploading=false,casting=false,reloads=0,focuses=0,closes=0,d
 const watches=[],cleared=[],timers=[];
 const setInterval=fn=>{watches.push(fn);return watches.length},
   clearInterval=id=>cleared.push(id),setTimeout=fn=>timers.push(fn);
-const dialog={open:true,close(){assert(this.open);this.open=false;closes++}};
-const files={files:[]},opener={disabled:false};
-const elements={queueAddDialog:dialog,videoFile:files,openUploadEntry:opener,
+const files={files:[{name:"chosen.mp4"}]},opener={disabled:false};
+const elements={videoFile:files,openUploadEntry:opener,
   updateNotice:{hidden:true,querySelector(){return null}},login:{hidden:false},
-  reloadNow:{addEventListener(){}},updateBtn:{dataset:{},focus(){if(!dialog.open)focuses++}},
+  reloadNow:{addEventListener(){}},updateBtn:{dataset:{},focus(){focuses++}},
   dashboard:{getAttribute(){return "queuePanel"}}};
 const document={getElementById:id=>elements[id]},location={reload(){reloads++}},
   sessionStorage={setItem(){}},window={scHasDrafts:()=>drafts},roomEvents={stop(){}};
@@ -917,15 +888,14 @@ function syncRemoteWakeLock(){}
 """
     checks = r"""
 rollSilently();
-assert.equal(reloads,0);assert(dialog.open);assert.equal(watches.length,1);
+assert.equal(reloads,0);assert.equal(watches.length,1);
 watches[0]();assert.equal(reloads,0);assert(!opener.disabled);
-dialog.close();watches[0]();assert.equal(reloads,1);assert.deepEqual(cleared,[1]);
+files.files=[];watches[0]();assert.equal(reloads,1);assert.deepEqual(cleared,[1]);
 timers[0]();assert(elements.updateNotice.hidden);
-// A changed build cannot wait behind a top-layer chooser when recovery is required.
-dialog.open=true;const selection=[{name:"draft.mp4"}];files.files=selection;
+const selection=[{name:"draft.mp4"}];files.files=selection;
 uploading=true;drafts=true;showUpdateNotice();
-assert.equal(closes,2);assert(!dialog.open);assert(opener.disabled);
-assert.equal(focuses,1);assert(elements.updateNotice.hidden);
+assert(opener.disabled);assert.equal(focuses,0);
+assert(elements.updateNotice.hidden);
 assert.equal(elements.updateBtn.dataset.pageRollPending,"1");
 assert.equal(reloads,1);assert.equal(files.files,selection);
 assert.equal(watches.length,2);showUpdateNotice();assert.equal(watches.length,2);
@@ -941,10 +911,10 @@ drafts=false;watches[1]();assert.equal(reloads,2);assert.deepEqual(cleared,[1,2]
     overlap = r"""
 rollSilently();assert.equal(watches.length,1);assert.equal(reloads,0);
 files.files=[{name:"draft.mp4"}];showUpdateNotice();
-assert(!dialog.open);assert(opener.disabled);assert.equal(focuses,1);
+assert(opener.disabled);
 assert.equal(watches.length,2);assert.equal(reloads,0);
 watches[0]();assert.deepEqual(cleared,[1]);assert.equal(reloads,0);
-timers[0]();assert.equal(focuses,1);
+timers[0]();
 files.files=[];watches[1]();assert.equal(reloads,1);assert.deepEqual(cleared,[1,2]);
 rollSilently();assert.equal(reloads,1);assert.equal(watches.length,2);
 """
@@ -1382,6 +1352,105 @@ console.log("ok");
     assert result.stdout.strip() == "ok"
 
 
+
+def test_browser_range_failure_restarts_only_on_ack_and_is_bounded():
+    from portal_page_upload_js import JS as upload
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; range source recovery unverified")
+    start = upload.index("let indexSource=null;")
+    block = upload[start:upload.index("      try{", start)]
+    harness = r"""
+const assert=require("node:assert/strict"),file={size:9},token="a".repeat(32);
+let csrf="session",session=csrf,cancelUpload=false,started=[],events=[];
+function runBrowserRangeSource(f,id,signal){
+  return new Promise((resolve,reject)=>started.push({f,id,signal,resolve,reject}));
+}
+function transferEvent(text){events.push(text)}
+const receipt={received:3,index_source:token};
+const turn=()=>new Promise(resolve=>setImmediate(resolve));
+async function scenario(){
+""" + block + r"""
+  serveIndex(receipt);serveIndex(receipt);
+  assert.equal(started.length,1);
+  started[0].reject(Error("interrupted"));await turn();
+  assert.equal(started.length,1,"no retry without a receipt");
+  serveIndex({...receipt,queue_only:true});assert.equal(started.length,1);
+  serveIndex(receipt);serveIndex(receipt);assert.equal(started.length,2);
+  assert.equal(started[1].f,file);assert.equal(started[1].id,token);
+  started[1].reject(Error("interrupted"));await turn();
+  serveIndex(receipt);assert.equal(started.length,3);
+  started[2].reject(Error("interrupted"));await turn();
+  serveIndex(receipt);assert.equal(started.length,3,"bounded retries");
+}
+async function terminal(){
+""" + block + r"""
+  serveIndex(receipt);
+  const worker=started.at(-1),count=started.length;
+  worker.resolve("source-ended");await turn();
+  serveIndex(receipt);assert.equal(started.length,count,"terminal reply is not retried");
+}
+async function aborted(){
+""" + block + r"""
+  serveIndex(receipt);
+  const worker=started.at(-1),count=started.length;
+  worker.signal.addEventListener("abort",()=>worker.reject(Error("aborted")));
+  indexSource.abort();await turn();
+  serveIndex(receipt);assert.equal(started.length,count,"cancelled worker is not retried");
+}
+(async()=>{await scenario();await terminal();await aborted();console.log("ok")})()
+.catch(error=>{console.error(error);process.exitCode=1});
+"""
+    result = subprocess.run([node, "-"], input=harness, text=True, capture_output=True,
+                            check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
+
+def test_upload_feedback_distinguishes_decline_retry_active_and_queue():
+    from portal_page_upload_js import JS as upload
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; upload receipt feedback unverified")
+    start = upload.index('        if(queueOnly){\n          casting=false;earlyDeclined=false;')
+    block = upload[start:upload.index("        const reached=", start)]
+    harness = r"""
+const assert=require("node:assert/strict"),events=[];
+let queueOnly=false,casting=false,earlyDeclined=false,delivery="";
+function monitorText(_,value){delivery=value}
+function transferEvent(value){events.push(value)}
+function receipt(state){
+""" + block + r"""
+}
+receipt({early_cast_state:"declined"});
+assert.equal(casting,false);assert.equal(earlyDeclined,true);
+assert.match(delivery,/unavailable/);
+receipt({early_cast_state:"declined"});assert.equal(events.length,1);
+receipt({early_cast_state:"requested",ready_to_cast:true,early_cast_pending:false});
+assert.equal(casting,false);assert.equal(earlyDeclined,false);
+assert.match(delivery,/Waiting for a playback slot/);
+receipt({early_cast_state:"requested",early_cast_pending:true});
+assert.equal(casting,true);assert.equal(earlyDeclined,false);
+assert.match(delivery,/Starting on the TV/);
+const count=events.length;
+receipt({early_cast_state:"active",ready_to_cast:false});assert.equal(casting,true);
+assert.equal(events.length,count);
+receipt({early_cast_state:"idle"});assert.equal(casting,false);
+assert.equal(earlyDeclined,false);assert.match(delivery,/Waiting/);
+queueOnly=true;
+receipt({early_cast_state:"requested",early_cast_pending:true});
+assert.equal(casting,false);assert.equal(earlyDeclined,false);
+console.log("ok");
+"""
+    result = subprocess.run([node, "-"], input=harness, text=True, capture_output=True,
+                            check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
 def test_smartfind_starts_both_provider_requests_without_waiting_for_local_or_other_provider():
     """Use actual submit/listener/drain prefixes with unresolved network promises."""
     node = shutil.which("node")
@@ -1396,7 +1465,7 @@ def test_smartfind_starts_both_provider_requests_without_waiting_for_local_or_ot
     mag = JS.index('const input=$("findInput"),button=$("magnetSearch")')
     # Includes the page's own More-button reset and result invalidation, not stand-ins.
     youtube_request = excerpt("  function showMore(label,busy){", "  async function drain(){", yt)
-    magnet_request = excerpt("  function request(){", "  const groupOpen=", mag)
+    magnet_request = excerpt("  function request(repeat){", "  const groupOpen=", mag)
     yt_listeners = excerpt('  search.addEventListener("click",()=>request());', "\n})();", yt)
     mag_listeners = excerpt('  input.addEventListener("input",invalidate);', "\n})();", mag)
     setup_hint = js_slice.functions(JS, "needsStreamAddon", "addonHint")
@@ -1472,7 +1541,9 @@ const row={requestId:"same-request"};
 function seed(){
   shownQuery=input.value.trim();shownSession=csrf;rows.set("hash",row);
   groupItems.set("film",{open:false});panel.hidden=false;
+  magnetSetupNeeded=true;magnetCoverageText="Addons: not configured";  // the old answer needed setup (#10377)
 }
+const setupForgotten=()=>{assert.equal(magnetSetupNeeded,false);assert.equal(magnetCoverageText,"")};
 seed();
 pending={old:true};
 invalidate({type:"sc-find-submit"});
@@ -1485,13 +1556,14 @@ assert.equal(rows.get("hash"),row);assert.equal(groupItems.get("film").open,fals
 assert.equal(out.clears,0);
 linkCapabilities.magnet_search=false;request();
 assert.equal(requests.length,2);assert.equal(requests[1].q,"Sintel");assert.equal(rows.get("hash"),row);
-csrf="replacement";request();
+setupForgotten();
+seed();csrf="replacement";request();setupForgotten();
 assert.equal(rows.size,0);assert.equal(groupItems.size,0);assert.equal(out.clears,1);
 assert.equal(requests.length,3);assert.equal(requests[2].session,"replacement");
 seed();input.value="Other title";invalidate({type:"sc-find-submit"});
 assert.equal(rows.size,0);assert.equal(panel.hidden,true);
-seed();invalidate({type:"input"});assert.equal(rows.size,0);
-seed();csrf="";request();assert.equal(rows.size,0);assert.equal(panel.hidden,true);
+seed();invalidate({type:"input"});assert.equal(rows.size,0);setupForgotten();
+seed();csrf="";request();assert.equal(rows.size,0);assert.equal(panel.hidden,true);setupForgotten();
 console.log("ok");
 """
     result = subprocess.run([node, "-"], input=harness + source + checks,

@@ -78,12 +78,12 @@ def _final_event(route, payload: dict) -> None:
 
 
 def _heads(page) -> list[str]:
-    return page.evaluate("[...document.querySelectorAll('#magnetResults .find-group-head')]"
+    return page.evaluate("[...document.querySelectorAll('#findPanel .find-group .find-group-head')]"
                          ".map(e => e.textContent.trim())")
 
 
 def _group(page, name: str):
-    return page.locator("#magnetResults summary").filter(has_text=name).locator("xpath=..")
+    return page.locator("#findPanel .find-group summary").filter(has_text=name).locator("xpath=..")
 
 
 def _search(ann: Guest) -> None:
@@ -117,7 +117,7 @@ def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
             assert provider.queries == ["sherlock homes"]
 
             # All four owner categories, in owner order, each with its count.
-            assert _heads(page) == ["Books (1)", "Films (3)", "Music (1)", "TV Shows (1)"]
+            assert _heads(page) == ["Films (3)", "TV Shows (1)", "Music (1)", "Books (1)"]
             films = page.locator("#magnetResults ul[aria-label='Films'] .queue-item strong")
             assert films.all_inner_texts() == ["Sherlock Holmes 1945",
                                                "Sherlock Holmes 1950",
@@ -147,7 +147,7 @@ def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
             page.keyboard.press("Tab")
             assert page.evaluate("document.activeElement.getAttribute('aria-label')") == "Select all Films"
             page.keyboard.press("Tab")
-            assert page.evaluate("document.activeElement.textContent") == "Music (1)", \
+            assert page.evaluate("document.activeElement.textContent") == "TV Shows (1)", \
                 "a collapsed group's rows must leave the tab order"
             page.keyboard.press("Shift+Tab")
             page.keyboard.press("Shift+Tab")
@@ -173,7 +173,7 @@ def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
 
 
 def _visible_heads(page) -> list[str]:
-    return page.evaluate("[...document.querySelectorAll('#magnetResults .find-group:not([hidden]) .find-group-head')]"
+    return page.evaluate("[...document.querySelectorAll('#findPanel .find-group:not([hidden]) .find-group-head')]"
                          ".map(e => e.textContent.trim())")
 
 
@@ -195,7 +195,7 @@ def test_find_kind_chips_filter_loaded_torrent_groups_without_a_new_query():
             page = ann.page
             page.locator("#findInput").fill("sherlock homes")
             _search(ann)
-            assert _visible_heads(page) == ["Books (1)", "Films (3)", "Music (1)", "TV Shows (1)"]
+            assert _visible_heads(page) == ["Films (3)", "TV Shows (1)", "Music (1)", "Books (1)"]
             _group(page, "Music").locator("summary").click()  # collapse one group first
 
             films = page.locator("#findChips button[data-kind='film']")
@@ -205,12 +205,13 @@ def test_find_kind_chips_filter_loaded_torrent_groups_without_a_new_query():
             status = page.locator("#magnetSearchStatus")
             status.filter(has_text="3 of 6 open torrents match this filter").wait_for(timeout=8000)
 
+            page.get_by_role("button", name="More filters").click()
             page.locator("#findChips button[data-kind='video']").click()
             assert _visible_heads(page) == []
             status.filter(has_text="No open torrents match this filter").wait_for(timeout=8000)
 
             page.locator("#findChips button[data-kind='video']").click()  # off again: All
-            assert _visible_heads(page) == ["Books (1)", "Films (3)", "Music (1)", "TV Shows (1)"]
+            assert _visible_heads(page) == ["Films (3)", "TV Shows (1)", "Music (1)", "Books (1)"]
             status.filter(has_text="6 magnet results").wait_for(timeout=8000)
             assert _group(page, "Music").evaluate("el => el.open") is False, "filtering keeps collapse state"
             assert provider.queries == ["sherlock homes"], "a filter change must not query providers again"
@@ -277,7 +278,7 @@ def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_stat
                     row["seeders"] = 3
             provider.hold = True
             page.locator("#" + search_button).click()
-            assert page.locator("#magnetResults .queue-item").count() == 6, \
+            assert page.locator("#findPanel .find-group .queue-item").count() == 6, \
                 "results stay visible while counts refresh"
             page.locator("#findChips button[data-kind='film']").click()
             page.locator("#findChips button[data-kind='film']").click()
@@ -354,7 +355,7 @@ def test_failed_refresh_marks_kept_counts_as_old_and_a_filter_never_hides_it(sea
             status = page.locator("#magnetSearchStatus")
             status.filter(has_text="Seed counts could not be refreshed").wait_for(timeout=8000)
             assert "from the previous search" in status.inner_text()
-            assert page.locator("#magnetResults .queue-item").count() == 6, "kept rows stay visible"
+            assert page.locator("#findPanel .find-group .queue-item").count() == 6, "kept rows stay visible"
             page.locator("#findChips button[data-kind='film']").click()
             status.filter(has_text="3 of 6 open torrents match this filter").wait_for(timeout=8000)
             assert "Seed counts could not be refreshed" in status.inner_text(), \
@@ -426,7 +427,7 @@ def test_find_work_categories_stay_visible_and_compact_when_film_lookup_fails(vi
             page.locator("#magnetSearch").click()
             catalogue = page.locator(".find-work-catalogue")
             catalogue.wait_for()
-            headings = catalogue.locator(".find-work-group>.find-group-head")
+            headings = page.locator(".find-work-group>.find-group-head")
             assert headings.count() == 4
             assert "live lookup unavailable" in headings.first.inner_text()
             assert catalogue.locator("details[data-kind=film]").evaluate("el => el.open") is False
@@ -472,10 +473,10 @@ def test_find_successful_film_lane_opens_film_and_keeps_empty_categories_collaps
             page.locator("#magnetSearch").click()
             catalogue = page.locator(".find-work-catalogue")
             catalogue.wait_for()
-            assert catalogue.locator(".find-work-group>.find-group-head").count() == 4
+            assert page.locator(".find-work-group>.find-group-head").count() == 4
             assert catalogue.locator("details[data-kind=film]").evaluate("el => el.open") is True
             for kind in ("show", "music", "book"):
-                assert catalogue.locator(f"details[data-kind={kind}]").evaluate("el => el.open") is False
+                assert page.locator(f".find-work-group[data-kind={kind}]").evaluate("el => el.open") is False
             rows = catalogue.locator("details[data-kind=film] li.queue-item")
             assert rows.count() == 2 and rows.locator("img").count() == 1
             page.wait_for_function("() => [...document.querySelectorAll('.find-work-details img')].every(i => i.complete)")
@@ -837,6 +838,13 @@ def test_missing_addon_is_a_setup_step_and_never_outlives_its_search(host):
 
             search("first film", la.LinkError(503, la.NO_STREAM_ADDON))
             needs_setup()
+            page.locator("#findInfo").click()
+            page.locator("#findUseMagnet").set_checked(False)  # leaving the source out withdraws its answer too
+            expect(hint).to_be_hidden()
+            expect(summary).to_be_hidden()
+            page.keyboard.press("Escape")
+            search("first film", la.LinkError(503, la.NO_STREAM_ADDON))  # the pill includes it again
+            needs_setup()
             page.locator("#findInput").fill("first film again")  # typing alone drops the old answer
             expect(hint).to_be_hidden()
             expect(summary).to_be_hidden()
@@ -860,7 +868,7 @@ def test_missing_addon_is_a_setup_step_and_never_outlives_its_search(host):
             expect(status).to_contain_text("1 previous result retained.")
             expect(page.locator("#magnetResults .queue-item")).to_have_count(1)
             setup_is_gone()
-            assert provider.queries == ["first film", "second film", "third film", "fourth film",
+            assert provider.queries == ["first film", "first film", "second film", "third film", "fourth film",
                                         "fourth film", "fourth film"]
             guest.assert_clean()
     finally:

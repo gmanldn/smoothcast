@@ -58,7 +58,7 @@ def endpoint(url):
                       and params["country"] == "GB"))
                  and _title(params["term"]) and shape in {
                      ("movie", "movie", "50"), ("music", "song", "50"),
-                     ("ebook", "ebook", "50")})
+                     ("ebook", "ebook", "50"), ("audiobook", "audiobook", "50")})
     elif host == "api.tvmaze.com" and path == "/search/shows":
         valid = set(params) == {"q"} and _title(params["q"])
     elif host == "api.tvmaze.com" and re.fullmatch(r"/shows/[1-9]\d{0,8}/episodebynumber", path):

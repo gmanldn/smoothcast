@@ -25,15 +25,19 @@ class PersistentStageRunner:
 
     def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
                  clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None, baseline=None,
-                 restart_required=None, release_bounce=None, page_open=None):
+                 restart_required=None, release_bounce=None, page_open=None,
+                 bounce_asked=None, grouped=None):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
+        # Updates install themselves together, at most every 30 minutes; a press does not wait (#10845).
+        self._bounce_asked, self._grouped = bounce_asked, grouped
         # Staging, verification and the release export run here, while the previous
         # generation still serves, so the restart window only switches (#4070).
         self._prepare, self._prepared, self._baseline = prepare, None, baseline
         self._settle, self._advance_lock = settle, threading.Lock()
         self._restart_required, self._release_bounce = restart_required, release_bounce
         self._restart_proven_tip = None
+        self._proven_key = None  # candidate and baseline of the last positive restart proof
         self._step_diagnostic_failed = False
         # A click during a cast arms the restart for when casting stops (#3987).
         self._restarting = self._armed = False
@@ -84,6 +88,14 @@ class PersistentStageRunner:
         if not self._expiry_logged:
             self._expiry_logged = update_admission.log_hold_expired()
         return False
+
+    def _waits_for_group(self, tip) -> bool:
+        """An unreadable record never holds an update back."""
+        try:
+            return self._grouped is not None and self._grouped(tip) is True
+        except Exception as exc:  # noqa: BLE001 - grouping is a courtesy, not a safety fence
+            self._step_diagnostic_failed = not update_admission.log_failure("update_grouping", exc)
+            return False
 
     def _needs_restart(self, snapshot):
         # A positive live-code proof overrides an advisory scope for this
@@ -159,6 +171,10 @@ class PersistentStageRunner:
             return self._refuse("no_candidate")
         if not self._ready_tip(tip):
             return False
+        if self._proven_while_busy(tip):
+            self._restart_proven_tip = tip
+            return self._refuse("admission_busy" if self._prepare is None or self._prepared == self._proven_key
+                                else "prepare_busy")
         settlement_failed = False
         try:
             if self._settle is not None and self._settle(tip) is True:
@@ -185,12 +201,23 @@ class PersistentStageRunner:
                   or proof_key != update_admission.prepared_key(tip, self._baseline)):
                 return self._refuse("candidate_changed")
             else:
-                self._restart_proven_tip = tip
+                self._restart_proven_tip, self._proven_key = tip, proof_key
         except Exception as exc:  # noqa: BLE001 - failed proof cannot authorise restart
             self._step_diagnostic_failed = not update_admission.log_failure("update_settle", exc)
             return self._refuse("restart_unproven")
-        self._try_bounce(tip, proof_key, asked or self._armed)
+        asked = asked or self._armed
+        if asked or not self._waits_for_group(tip):
+            self._try_bounce(tip, proof_key, asked)
+        elif self._prepare_ahead(tip):  # ready for a press
+            self._page_holds()  # an open page's hour runs meanwhile
+            self._refuse("grouped")
         return False
+
+    def _proven_while_busy(self, tip) -> bool:
+        """This restart is already known to be needed and cannot happen yet, so do not
+        compare both builds again beside a film (#10730). An idle check always does."""
+        return (self._proven_key is not None and self._proven_key[0] == tip and self._casting()
+                and self._proven_key == update_admission.prepared_key(tip, self._baseline))
 
     def _prepare_ahead(self, tip) -> bool:
         """Run the pre-bounce work once per candidate and baseline; never while casting, never raising."""
@@ -234,7 +261,7 @@ class PersistentStageRunner:
         try:
             if self._casting() or not self._preparation_current(tip, proof_key):
                 return self._refuse("admission_changed")
-            if self._bounce(tip) is not True:
+            if ((asked and self._bounce_asked) or self._bounce)(tip) is not True:
                 return self._refuse("claim_refused")
             claimed = True
             if not self._preparation_current(tip, proof_key) or not gate.revalidate(self._casting):

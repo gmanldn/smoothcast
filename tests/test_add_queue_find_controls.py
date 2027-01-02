@@ -344,7 +344,7 @@ def test_magnet_cast_now_confirms_the_tv_and_sends_one_ranked_request(room_page,
     else:
         page.locator("#magnetResultsPanel .queue-actions").get_by_role("button", name="Cast").click()
     expect(page.locator("#magnetSearchStatus")).to_have_text(
-        "Download requested; casts when ready if the TV is free.")
+        "Download requested; takes over the TV when ready.")
     assert net.count("/api/link-jobs") == 1
     intent = net.calls[-1][1]["cast_when_ready"]
     assert (intent["target"], intent["rank"]) == ("f" * 64, 0)
@@ -386,7 +386,7 @@ _DISPATCH = """([kind, text]) => {
 
 @pytest.mark.parametrize("pane", ["", "#findPanel"], ids=["home", "find"])
 @pytest.mark.parametrize("how", ["paste", "drop", "file"])
-def test_a_magnet_staged_from_another_pane_lands_on_the_queue_box(room_page, pane, how):
+def test_a_magnet_added_from_another_pane_is_sent_once_and_says_where_it_went(room_page, pane, how):
     page, net = room_page
     magnet = "magnet:?xt=urn:btih:" + MAGNET_ID
     net.reply("/api/link-jobs", {"message": "Download requested; follow Queue."})
@@ -400,17 +400,44 @@ def test_a_magnet_staged_from_another_pane_lands_on_the_queue_box(room_page, pan
     if how == "file":
         page.locator("#videoFile").set_input_files(
             {"name": "film.torrent", "mimeType": "application/x-bittorrent", "buffer": b"d4:infodee"})
+        expect(page.locator("#dashboard")).to_have_attribute("data-room-blade", "queuePanel")
+        expect(page.locator("#linkFeedback")).to_contain_text("Added to acquisition: film.mkv")
+        assert net.count("/api/link-jobs") == 1
+        assert net.calls[-1][1]["url"] == magnet
     else:
         page.evaluate(_DISPATCH, [how, magnet])
-    expect(page.locator("#dashboard")).to_have_attribute("data-room-blade", "queuePanel")
-    expect(page.locator("#linkInput")).to_be_visible()
-    expect(page.locator("#linkInput")).to_have_value(magnet)
-    expect(page.locator("#linkSubmit")).to_be_focused()
-    assert net.count("/api/link-jobs") == 0  # nothing starts without the press
-    page.locator("#linkSubmit").press("Enter")
-    expect(page.locator("#linkInput")).to_have_value("")
-    assert net.count("/api/link-jobs") == 1
-    assert net.calls[-1][1]["url"] == magnet
+        # Owner, 1 January 2027: one step everywhere, and you stay where you are (#10652).
+        expect(page.locator("#pasteNoticeText")).to_have_text("Download requested; follow Queue.")
+        expect(page.locator("#pasteNotice")).to_be_visible()
+        expect(page.locator(pane or "#homePanel")).to_be_visible()
+        expect(page.locator("#queuePanel")).to_be_hidden()
+        expect(page.locator("#linkInput")).to_have_value("")
+        assert net.count("/api/link-jobs") == 1
+        assert net.calls[-1][1]["url"] == magnet
+        page.locator("#pasteNotice a").click()
+        expect(page.locator("#dashboard")).to_have_attribute("data-room-blade", "queuePanel")
+        expect(page.locator("#pasteNotice")).to_be_hidden()
+
+
+_PASTE_INTO = """([id, text]) => {
+  const clipboardData = new DataTransfer(), field = document.getElementById(id);
+  clipboardData.setData("text/plain", text);
+  return field.dispatchEvent(new ClipboardEvent("paste", {bubbles: true, cancelable: true, clipboardData}));
+}"""
+
+
+@pytest.mark.parametrize("field", ["linkInput", "liveLinkInput", "findInput"])
+@pytest.mark.parametrize("url", ["https://youtu.be/dQw4w9WgXcQ", "magnet:?xt=urn:btih:" + MAGNET_ID],
+                         ids=["youtube", "magnet"])
+def test_pasting_into_any_link_or_find_box_adds_once_without_a_second_press(room_page, field, url):
+    page, net = room_page
+    net.reply("/api/link-jobs", {"message": "Download requested; follow Queue."})
+    page.evaluate("() => { renderLinkJobs = () => {}; linkCapabilities = {youtube: true, magnet: true};"
+                  " linkStorageAvailable = true; }")
+    assert page.evaluate(_PASTE_INTO, [field, url]) is False    # handled, so the text is not also inserted
+    told = {"liveLinkInput": "#liveLinkStatus", "findInput": "#pasteNoticeText"}.get(field, "#linkFeedback")
+    expect(page.locator(told)).to_have_text("Download requested; follow Queue.")
+    assert [(path, body["url"]) for path, body in net.calls if path == "/api/link-jobs"] == [("/api/link-jobs", url)]
 
 
 # Keep the original node IDs for archived acceptance receipts.

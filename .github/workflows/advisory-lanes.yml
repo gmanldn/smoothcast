@@ -10,6 +10,8 @@ on:
     paths:
       - .github/workflows/advisory-lanes.yml
       - packaging/container/**
+      - scripts/ci/container_check.py
+      - scripts/ci/container_tv_app.py
       - scripts/ci/run_gmediarender.sh
       - src/dlna.py
       - tests/test_dlna_real_renderer.py
@@ -48,7 +50,7 @@ jobs:
           set -euo pipefail
           trap 'docker logs smoothcast-ci; docker rm -f smoothcast-ci >/dev/null' EXIT
           started=$SECONDS
-          docker run -d --name smoothcast-ci --network host smoothcast:ci
+          docker run -d --name smoothcast-ci --network host -e SMOOTHCAST_TV_APPS=1 smoothcast:ci
           until url="$(docker logs smoothcast-ci 2>/dev/null | sed -n 's/^SmoothCast room: //p')" &&
                 [ -n "$url" ] && curl --noproxy '*' -fsS -m 1 -o room.html "$url"; do
             [ $((SECONDS - started)) -lt 10 ] || { echo "Room page did not answer within 10 s"; exit 1; }
@@ -56,6 +58,11 @@ jobs:
           done
           grep -qi smoothcast room.html
           echo "Room page answered in $((SECONDS - started)) s" >> "$GITHUB_STEP_SUMMARY"
+          app="$(docker logs smoothcast-ci 2>/dev/null | sed -n 's/^TV apps: .* enter \(http[^ ]*\) as the server.*/\1/p')"
+          curl --noproxy '*' -fsS --retry 10 --retry-delay 1 --retry-all-errors -m 2 "$app/System/Info/Public" | grep -q StartupWizardCompleted
+      - name: Sign in, index, update, run as a NAS user
+        timeout-minutes: 6
+        run: python3 scripts/ci/container_check.py --image smoothcast:ci
 
   # A renderer the project did not write (#9204). Loopback-isolated namespace only.
   dlna-software-renderer:
@@ -114,7 +121,7 @@ jobs:
       - name: Install dependencies, FFmpeg and a browser for the first-paint budget
         shell: bash
         run: |
-          python -m pip install 'setuptools>=77' 'packaging>=24.2' build wheel 'pytest>=8,<10' 'pytest-timeout>=2.3,<3' psutil -e '.[dev]'
+          python -m pip install 'setuptools>=77' 'packaging>=24.2' build wheel 'pytest>=8,<10' 'pytest-timeout>=2.3,<3' 'playwright>=1.49,<2' psutil -e '.[dev]'
           python scripts/ci/ensure_ffmpeg.py
           python -m playwright install chrome || echo "No Chrome: web first paint stays unmeasured"
       - name: Daemon acceptance tests (for the skip count)

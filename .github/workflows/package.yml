@@ -24,6 +24,7 @@ on:
       - '.github/workflows/package.yml'
       - '.github/workflows/package-release.yml'
       - 'packaging/**'
+      - 'scripts/packaging/stage_windows_ffmpeg.py'
       - 'pyproject.toml'
       - 'scripts/build_release.py'
       - 'scripts/build_windows_msi.py'
@@ -31,15 +32,18 @@ on:
       - 'scripts/ci/check_version_history.py'
       - 'scripts/ci/msi_*.py'
       - 'scripts/ci/smoke_windows_msi.py'
+      - 'scripts/ci/stage_watchdog.py'
       - 'scripts/ci/smoke_wine_msi.py'
       - 'tests/test_smoke_wine_msi.py'
       - 'scripts/ci/verify_frozen_artifact.py'
       - 'scripts/ci/verify_windows_payload.py'
       - 'scripts/ci/windows_payload.py'
+      - 'src/media_selftest.py'
       - 'src/media_tools.py'
       - 'tests/test_frozen_runtime.py'
       - 'tests/test_msi_*.py'
       - 'tests/test_smoke_windows_msi.py'
+      - 'tests/test_stage_watchdog.py'
 
 permissions:
   contents: read
@@ -91,6 +95,10 @@ jobs:
           .packaging-venv/bin/python -m pytest -q tests/test_frozen_runtime.py
           .packaging-venv/bin/python scripts/build_release.py
           .packaging-venv/bin/python scripts/ci/archive_frozen_artifact.py
+          .packaging-venv/bin/python scripts/ci/packaged_cast.py dist/smoothcast-linux.tar.gz
+          # Fedora keeps its certificates at another path than the Ubuntu build machine.
+          docker run --rm -v "$PWD/dist/SmoothCast:/app:ro" fedora:43 /app/SmoothCastCLI --_smoothcast-trust-check
+          .packaging-venv/bin/python scripts/ci/packaged_trust.py dist/SmoothCast/_internal/certifi/cacert.pem www.wikidata.org
           test -s dist/smoothcast-linux.tar.gz
           test -s dist/smoothcast-linux.tar.gz.sha256
           (cd dist && sha256sum -c smoothcast-linux.tar.gz.sha256)
@@ -127,6 +135,12 @@ jobs:
           .packaging-venv/bin/python -m pytest -q tests/test_frozen_runtime.py
           .packaging-venv/bin/python scripts/build_release.py
           .packaging-venv/bin/python scripts/ci/archive_frozen_artifact.py
+          .packaging-venv/bin/python scripts/ci/packaged_cast.py dist/smoothcast-darwin.tar.gz
+          # Most Macs have no Homebrew certificates: hide them, and the app must still verify.
+          mv "$(brew --prefix)/etc" "$(brew --prefix)/etc.hidden"
+          dist/SmoothCast.app/Contents/MacOS/SmoothCastCLI --_smoothcast-trust-check
+          mv "$(brew --prefix)/etc.hidden" "$(brew --prefix)/etc"
+          .packaging-venv/bin/python scripts/ci/packaged_trust.py dist/SmoothCast.app/Contents/Resources/certifi/cacert.pem www.wikidata.org
           .packaging-venv/bin/python scripts/ci/build_macos_dmg.py
           test -s dist/smoothcast-darwin.tar.gz
           test -s dist/smoothcast-darwin.tar.gz.sha256
@@ -156,6 +170,8 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            make
+            mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-pip
             mingw-w64-ucrt-x86_64-python-psutil
@@ -185,6 +201,7 @@ jobs:
             exit 1
           fi
           "$VENV_PY" -m pip install -e '.[packaging]' 'pytest>=8,<10'
+          bash scripts/ci/windows_link_tools.sh "$VENV_PY"
           "$VENV_PY" -m pytest -q tests/test_frozen_runtime.py
           "$VENV_PY" scripts/build_release.py
       # Static manifest + PE checks only (#528); nothing is launched but the
@@ -205,11 +222,17 @@ jobs:
           env -u PYTHONPATH -u MSYSTEM PATH="$RUNTIME_PATH" "$SMOKE/SmoothCast/SmoothCastCLI.exe" --version
           env -u PYTHONPATH -u MSYSTEM PATH="$RUNTIME_PATH" "$SMOKE/SmoothCast/SmoothCastCLI.exe" --_smoothcast-package-check
           rm -rf "$SMOKE"
+      # #529: the one FFmpeg build the lock names. The step fails on any other
+      # bytes, and every MSI below refuses to build without these exact files.
+      - name: Fetch and verify the locked FFmpeg
+        timeout-minutes: 10
+        shell: pwsh
+        run: py -3 scripts/packaging/stage_windows_ffmpeg.py --out build/windows-ffmpeg
       - name: Build Windows MSI with one command
         shell: msys2 {0}
         run: |
           if test -x .packaging-venv/bin/python; then VENV_PY=.packaging-venv/bin/python; else VENV_PY=.packaging-venv/Scripts/python.exe; fi
-          "$VENV_PY" scripts/build_windows_msi.py --skip-pyinstaller --json
+          "$VENV_PY" scripts/build_windows_msi.py --skip-pyinstaller --media-dir build/windows-ffmpeg --json
       # Fixture ProductVersions differ; the frozen payload and source SHA do not.
       # Keep fixtures outside dist so the release artifact never contains them.
       - name: Build isolated MSI upgrade fixtures
@@ -229,8 +252,8 @@ jobs:
           )
           read -r A B <<< "$versions"
           test -n "$A" && test -n "$B"
-          "$VENV_PY" scripts/build_windows_msi.py --skip-pyinstaller --fixture-version "$A" --output-dir build/msi-fixtures/a --json
-          "$VENV_PY" scripts/build_windows_msi.py --skip-pyinstaller --fixture-version "$B" --output-dir build/msi-fixtures/b --json
+          "$VENV_PY" scripts/build_windows_msi.py --skip-pyinstaller --media-dir build/windows-ffmpeg --fixture-version "$A" --output-dir build/msi-fixtures/a --json
+          "$VENV_PY" scripts/build_windows_msi.py --skip-pyinstaller --media-dir build/windows-ffmpeg --fixture-version "$B" --output-dir build/msi-fixtures/b --json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoothcast-windows-upgrade-fixtures
@@ -292,6 +315,14 @@ jobs:
           # PowerShell returns the last native command's exit code even after
           # later cmdlets succeed; the checksum failure above is intentional.
           $global:LASTEXITCODE = 0
+      # Only for the fake receiver on this worker; the installed app brings its own copies.
+      - name: Install the fake receiver's libraries
+        shell: pwsh
+        run: py -3 -m pip install 'PyChromecast>=13.1.0,<15' 'psutil>=5.9,<8'
+      - name: Prove a stuck check stops itself and leaves evidence
+        timeout-minutes: 3
+        shell: pwsh
+        run: py -3 -m unittest discover -s tests -p 'test_stage_watchdog.py' -v
       - name: Install, repair and uninstall exact MSI (headless)
         timeout-minutes: 16
         shell: pwsh

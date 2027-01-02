@@ -1,5 +1,7 @@
 """Update control and reload-draft script, concatenated into the room page."""
 
+from portal_page_drafts_js import SCRIPT as DRAFTS
+
 JS = r"""(function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
   let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,checkShown=0,updateFailures=0;
@@ -92,13 +94,13 @@ JS = r"""(function(){
       // Pressing it still fires a manual check, announced in the tooltip and
       // accessible name; the bounded window acknowledges the click (#3987).
       btn.hidden=false;btn.disabled=busy||!d.can_start||manualChecking;btn.dataset.updateReady="queued";
-      // Only open pages hold it (#9009): a press is the request to restart now.
-      const held=d.bounce_blocked==="page_open"&&d.casting!==true;
+      // Only open pages or the 30 minutes hold it (#9009, #10845): a press is the request to restart now.
+      const held=["page_open","grouped"].includes(d.bounce_blocked)&&d.casting!==true;
       if(d.can_start&&!held)btn.dataset.updateAction="check";
       const detail=d.message||"Applies automatically when the room is ready";
       const pending=d.bounce_blocked==="restart_unproven"?"Verifying update":
         d.needs_restart===false?"Update pending":"Update ready";
-      // The host is offered the restart itself while pages are all that hold it (#9048).
+      // The host is offered the restart itself while that is all that holds it (#9048).
       const offer=held&&d.can_start&&d.needs_restart===true;
       name(manualChecking?"Checking updates…":offer?"Restart now":pending,
            manualChecking?"Asking the host for a fresh check":detail);
@@ -148,7 +150,7 @@ JS = r"""(function(){
       detail=h?.detail||btn.title;
     }else if(d.state==="available"||d.state==="deferred"){
       const blockers={restart_unproven:"Checking update",not_wired:"Restart unavailable",
-        candidate_changed:"Checking newer update",no_candidate:"Checking update",uptime:"Installs in a moment",page_open:"Waiting for open pages",
+        candidate_changed:"Checking newer update",no_candidate:"Checking update",uptime:"Installs in a moment",grouped:"Waiting up to 30 min",page_open:"Waiting for open pages",
         prepare_refused:"Getting ready",prepare_busy:"Waiting for room",admission_busy:"Waiting for room",
         admission_changed:"Waiting for room",claim_refused:"Waiting to restart",preparation_stale:"Getting ready",
         settlement_pending:"Finishing update",bounce_error:"Retrying restart"};
@@ -166,6 +168,10 @@ JS = r"""(function(){
     if(line)line.hidden=true;
     const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }
+  window.scHostRestarting=()=>{
+    const d={...window.scUpdateSnapshot?.d,ok:true,state:"restarting",message:"Restarting. This page reconnects by itself."};
+    window.scUpdateSnapshot={at:Date.now(),d};show(d);
+  };
   async function load(){
     if(document.hidden||stalePage||loading)return;
     loading=true;
@@ -293,32 +299,80 @@ JS = r"""(function(){
 (()=>{
   const key="sc_reload_draft_v1",find=$("findInput");
   let restored=null,read=false;
+  // One interrupted Find search is repeated once by the page that replaces this one. Only
+  // reads are noted here. "asked" is what this page still waits for; "resume" is what the
+  // last page left. A repeat is never noted, so it can neither be saved nor repeated again.
+  const KEEP_MS=600000,SOURCES=["magnet","youtube"];
+  let asked=null,resume=null,expiry,leaving=false;
+  const onFind=()=>location.hash==="#findPanel";
+  const recent=at=>Number.isFinite(at)&&Date.now()>=at&&Date.now()-at<KEEP_MS;
+  const drop=()=>{try{sessionStorage.removeItem(key)}catch(_){}};
+  const dropIn=ms=>{clearTimeout(expiry);expiry=setTimeout(drop,ms)};
+  // Nobody may sign in again on this page: the words still go away on time.
+  try{
+    const left=JSON.parse(sessionStorage.getItem(key)||"null");
+    if(left){if(Number.isFinite(left.saved)&&!recent(left.saved))drop();else dropIn(KEEP_MS-(Date.now()-left.saved)||KEEP_MS)}
+  }catch(_){}
+  const forgetFind=()=>{asked=resume=null};
+  find?.addEventListener?.("input",forgetFind);
+  find?.addEventListener?.("sc-find-submit",forgetFind);
+  window.scFindStarted=(source,q)=>{
+    if(asked?.q!==q)asked={q,from:new Set()};
+    asked.from.add(source);asked.at=Date.now();
+  };
+  window.scFindSettled=source=>{if(!stalePage)asked?.from.delete(source)};
+  // What a search says while its page is out of date; empty means show the real error.
+  window.scFindHeld=()=>!stalePage&&!leaving?"":!leaving&&reloadBlocked()?
+    "SmoothCast was updated. This page refreshes by itself when your playback, transfer or unsaved changes are finished.":
+    "Waiting for this page to refresh…";
+  window.scResumeFind=()=>{
+    if(!resume||!csrf||stalePage)return;
+    const {q,at,from,begun}=resume;resume=null;
+    if(!recent(at)||!onFind()||find.value.trim()!==q)return;
+    // Just after a restart the host may not offer YouTube yet; a later status asks again.
+    const wanted=from.filter(source=>!window.findSourceOff?.(source)),
+      ready=wanted.filter(source=>source!=="youtube"||(linkCapabilities.youtube_search??linkCapabilities.youtube)),
+      later=wanted.filter(source=>!ready.includes(source));
+    if(ready.length&&!begun)find.dispatchEvent(new Event("sc-find-submit"));
+    if(later.length)resume={q,at,from:later,begun:begun||ready.length>0};
+    for(const source of ready)find.dispatchEvent(new Event("sc-find-resume-"+source));
+  };
   const dirty=new Set();
   window.scMarkDraft=control=>{if(control)dirty.add(control)};
   window.scDraftSaved=control=>dirty.delete(control);
   document.addEventListener("input",event=>{
     const t=event.target;
+    // A typed list is a draft until it is emptied or searched; it stays in its box after that.
+    if(t?.id==="findListText"){if(t.value.trim())window.scMarkDraft(t);else window.scDraftSaved(t)}
     // Navigation is not a pending write; a link draft is tracked by its actual value.
     if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
         !["settingsFilter","settingsGroupSelect","linkInput","hostAccessPin"].includes(t.id))window.scMarkDraft(t);
   });
-  window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim()||!!$("liveLinkInput")?.value?.trim();
-  window.scSaveDrafts=()=>{
-    try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),
-      hash:location.hash,scroll:Math.max(0,window.scrollY||0)}))}catch(_){}
+"""+DRAFTS+r"""  // Only a page that really reloads hands its search on; other callers may stay.
+  window.scSaveDrafts=(reloading=false)=>{
+    leaving=reloading===true;
+    const again=leaving&&asked?.from.size&&recent(asked.at)&&onFind()&&find.value.trim()===asked.q;
+    try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),library:($("mediaSearch")?.value||"").slice(0,80),
+      pool:{tab:poolTab(),...Object.fromEntries(POOL_FILTERS.map(id=>[id,$(id)?.value]))},
+      hash:location.hash,scroll:Math.max(0,window.scrollY||0),saved:Date.now(),
+      ...(again?{again:{at:asked.at,from:[...asked.from]}}:{})}));dropIn(KEEP_MS)}catch(_){}
   };
   window.scRestoreDrafts=()=>{
     if(read)return;read=true;
     try{
       const value=JSON.parse(sessionStorage.getItem(key)||"null");sessionStorage.removeItem(key);
-      if(!value||value.hash!==location.hash)return;
+      if(!value||value.hash!==location.hash||(Number.isFinite(value.saved)&&!recent(value.saved)))return;
       restored=value;
-      if(find&&typeof value.find==="string"&&value.find){find.value=value.find.slice(0,512);find.dispatchEvent(new Event("input"))}
+      restorePool(value.pool);
+      const library=$("mediaSearch");
+      if(library&&typeof value.library==="string"&&value.library){library.value=value.library.slice(0,80);library.dispatchEvent(new Event("input"))}
+      if(find&&typeof value.find==="string"&&value.find){find.value=value.find.slice(0,512);find.dispatchEvent(new Event("input"));
+        if(Array.isArray(value.again?.from))resume={q:find.value.trim(),at:value.again.at,from:SOURCES.filter(name=>value.again.from.includes(name))}}
     }catch(_){}
   };
   window.scRestoreScroll=()=>{
-    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"auto"});
-    restored=null;
+    const top=restored&&Number.isFinite(restored.scroll)?Math.max(0,restored.scroll):-1;
+    restored=null;if(top>=0){window.scrollTo({top,behavior:"auto"});window.scFollowScroll?.(top)}
   };
 })();
 """

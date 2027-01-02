@@ -16,7 +16,7 @@ Two computers on the same LAN see each other with no settings.
 - Budget: Visible on every computer within 1 s typically, 3 s at p99.
 - Source: docs/VISION.md, Engineering bar; docs/MESH_DESIGN.md, Budgets
 - Test: `tests/test_mesh_service.py::test_two_services_find_each_other_sync_targets_and_see_departures`
-- Still to prove: Real multicast, timed. Seeded daemons on loopback are timed within 3 s by tests/test_mesh_end_to_end.py (Linux only).
+- Still to prove: Real multicast, timed: a hosted runner has none. Seeded daemons on loopback are timed within 3 s by tests/test_mesh_end_to_end.py, which passed with seeds 0, 1 and 2 on a hosted Linux runner (1 January 2027, run 53197938269).
 
 ## 2. One library (partial)
 
@@ -25,7 +25,7 @@ A file added on one computer is listed on the others.
 - Budget: Listed on every other computer within 30 s of being indexed (proposed).
 - Source: proposed
 - Test: `tests/test_federated_search.py::test_two_real_nodes_search_each_others_libraries`
-- Still to prove: A listed proof. tests/test_mesh_end_to_end.py covers it on Linux loopback; it skips elsewhere, so it is not listed as proof.
+- Still to prove: A listed proof. tests/test_mesh_end_to_end.py asserts the 30 s with three daemons on Linux loopback and passed with seeds 0, 1 and 2 on a hosted Linux runner (1 January 2027, run 53197938269). It skips elsewhere, so it is not listed as proof.
 
 ## 3. Play anywhere (partial)
 
@@ -34,7 +34,7 @@ A file held only on computer B starts on a TV chosen from computer A.
 - Budget: First frame within 2 s (direct play) or 4 s (transcode) at p95.
 - Source: docs/VISION.md, Engineering bar
 - Test: `tests/test_mesh_cast_routing.py::test_cast_now_loads_eligible_peer_before_copy_worker_runs`
-- Still to prove: The budget. tests/test_mesh_play_end_to_end.py plays B's film on A's fake receiver with real daemons on Linux loopback (it skips elsewhere, so it is not listed as proof), but the first segment took 5 to 12 s on a busy 4-core host, over the 4 s transcode budget (#9319).
+- Still to prove: The budget. tests/test_mesh_play_end_to_end.py plays B's film on A's fake receiver with real daemons on Linux loopback (it skips elsewhere, so it is not listed as proof), but the first segment is over the 4 s transcode budget (#9319). On hosted 4-core Linux runners, 20 plays each: p95 4.7 to 4.8 s idle and 5.1 to 5.3 s with every core busy, against 1.3 to 2.0 s and 2.6 to 3.3 s for the same film held on computer A. The first play after a start is not in those figures: it took 4.7 to 6.0 s, and 8.1 s once. An earlier 11.7 s on a busier computer was not reproduced. The encoder reads another computer's film at playback speed from its first frame, so two 2 s segments cost over 4 s. Direct play is never used for a film on another computer, so the 2 s budget does not arise. A real TV adds its own time.
 
 ## 4. Copies are exact (partial)
 
@@ -44,7 +44,7 @@ A copied file is byte-identical, and an interrupted copy resumes without startin
 - Source: proposed
 - Test: `tests/test_mesh_range_resume.py::test_full_get_resumes_byte_identically_at_any_offset`
 - Test: `tests/test_mesh_share_transfer.py::test_peer_receive_resumes_from_last_fsynced_chunk`
-- Still to prove: A listed proof. tests/test_mesh_copy_end_to_end.py cuts, restarts and corrupts real daemon copies on Linux loopback; it skips elsewhere, so it is not listed as proof.
+- Still to prove: A listed proof. tests/test_mesh_copy_end_to_end.py cuts, restarts and corrupts real daemon copies on Linux loopback and passed with seeds 0, 1 and 2 on a hosted Linux runner (1 January 2027, run 53197938269). It skips elsewhere, so it is not listed as proof.
 
 ## 5. Loss is survivable (partial)
 
@@ -54,7 +54,7 @@ If the computer holding the file disappears mid-playback, playback continues fro
 - Source: docs/VISION.md, Engineering bar (graceful leave); crash limit proposed
 - Test: `tests/test_mesh_playback_source.py::test_lost_peer_fails_over_to_a_peer_with_identical_bytes`
 - Test: `tests/test_mesh_playback_source.py::test_all_peers_gone_ends_cleanly`
-- Still to prove: Takeover by another copy with whole daemons, and a holder that goes silent instead of refusing connections. tests/test_mesh_play_end_to_end.py kills the only daemon holding the film on Linux loopback; it skips elsewhere, so it is not listed as proof.
+- Still to prove: The proposed 10 s is missed on purpose when the only holder goes silent: the message comes after about 17 s, because a sleeping disk or a Wi-Fi drop can outlast 10 s and a film that carries on late is better than one that ends. Another copy takes over from a silent holder after about 7 s. A listed proof is also missing: tests/test_mesh_play_end_to_end.py kills and silences a holder with whole daemons, with and without another copy, on Linux loopback, and skips elsewhere. With the only holder killed, the message came within 2.1 s with seeds 0, 1 and 2 on a hosted Linux runner (1 January 2027, run 53197938269). The position shown is checked only when the holder is killed, and the graceful hand-off within 3 s is not timed.
 
 ## 6. Leaving is clean (partial)
 
@@ -65,7 +65,7 @@ A computer that stops or crashes leaves the others' lists promptly, never linger
 - Test: `tests/test_mesh_membership.py::test_a_clean_goodbye_removes_the_node_within_half_a_second`
 - Test: `tests/test_mesh_membership.py::test_a_silent_crash_is_declared_dead_everywhere_within_budget`
 - Test: `tests/test_mesh_membership.py::test_sleeping_node_is_marked_down_by_others_and_rejoins_without_duplicates`
-- Still to prove: A listed proof of the stop, kill and restart with real daemons. tests/test_mesh_end_to_end.py covers it on Linux loopback; it skips elsewhere, so it is not listed as proof.
+- Still to prove: A listed proof of the stop, kill and restart with real daemons. tests/test_mesh_end_to_end.py covers it on Linux loopback: 0.1 s after a clean stop and at most 5.8 s after a crash, with seeds 0, 1 and 2 on a hosted Linux runner (1 January 2027, run 53197938269). It skips elsewhere, so it is not listed as proof.
 
 ## 7. Never interrupts (unproven)
 
@@ -77,4 +77,4 @@ Mesh sync and copying never stall a cast that is already playing.
 
 ## While computers update
 
-An update never cuts a film. A computer that is playing, or that another computer is reading a film or a copy from, waits. It updates after the reading stops: 30 seconds after the last read, also when the viewer crashed or left the network. A paused film still counts for as long as the playing computer keeps reading ahead. Computers on different versions keep seeing each other and playing from each other while the updates go round. tests/test_mesh_update_end_to_end.py runs this with real daemons on Linux loopback.
+An update never cuts a film. A computer that is playing, or that another computer is reading a film or a copy from, waits. It updates after the reading stops: 30 seconds after the last read, also when the viewer crashed or left the network. If it restarted for another update less than 30 minutes ago, it waits for the rest of that time. A paused film still counts for as long as the playing computer keeps reading ahead. Computers on different versions keep seeing each other and playing from each other while the updates go round. tests/test_mesh_update_end_to_end.py runs this with real daemons on Linux loopback.

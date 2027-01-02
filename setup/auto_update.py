@@ -648,8 +648,8 @@ def health_probe(stage: Path, *, installed: Path | None = None, env_ok=None, run
     if not managed_probe.entry_present(stage):
         return False
     try:
-        done = run([sys.executable, "-c", _SYNTAX_CHECK], cwd=str(stage),
-                   capture_output=True, timeout=120, check=False)
+        cmd, extra = _lower([sys.executable, "-c", _SYNTAX_CHECK])
+        done = run(cmd, cwd=str(stage), capture_output=True, timeout=120, check=False, **extra)
         if done.returncode != 0:
             return False
         if env_ok is None:
@@ -1308,15 +1308,46 @@ def _selected_restart_recovery(installed: Path, stage_root: Path, tip: str) -> b
     return service_restart_proof(installed, Path(stage_root) / tip[:12], tip)
 
 
-def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
+AUTOMATIC_INSTALL_INTERVAL_S = 1800    # waiting updates restart SmoothCast together (owner, #10845)
+
+
+def _last_automatic_install(receipt: dict, running: str | None) -> dict | None:
+    """When an update last installed itself, or None when unknown or when it did not take effect.
+
+    After a refused or rolled back update one of the builds in ``from`` runs again."""
+    last = receipt.get("automatic")
+    if not isinstance(last, dict):
+        return None
+    at, before = last.get("at"), last.get("from")
+    if type(at) is not int or not isinstance(before, list) or not running or running in before:
+        return None
+    return {"at": at, "from": before}
+
+
+def automatic_install_waits(installed: Path, stage_root: Path, tip: str) -> bool:
+    """True while the last automatic installation is under 30 minutes old (#10845).
+
+    The bounce receipt carries it across restarts. A stamp from the future is a
+    clock step and never waits; neither does a repair of the selected build."""
+    import version
+
+    last = _last_automatic_install(_read_json_object(stage_root / "service-bounce.json") or {},
+                                   version.RUNNING_REVISION)
+    return (last is not None and 0 <= int(time.time()) - last["at"] < AUTOMATIC_INSTALL_INTERVAL_S
+            and selected_revision(installed) != tip)
+
+
+def claim_service_bounce(installed: Path, stage_root: Path, tip: str, *, asked: bool = False) -> bool:
     """Record a bounded restart attempt, not permission to activate anything.
 
     The caller has already verified the stage and reserved idle admission.
     The supervisor independently verifies the official tip and local health.
+    An ``asked`` restart keeps the time of the last automatic one (#10845).
     """
     from cache_privacy import write_private_json_atomic
 
     import managed_activation
+    import version
 
     running = selected_revision(installed)
     if (not _SHA.fullmatch(tip or "") or not setting_enabled(installed)
@@ -1334,16 +1365,41 @@ def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
         elapsed = now - stamp
         if 0 <= elapsed < (600 if previous.get("commit") == tip else 120):
             return False
-    write_private_json_atomic(receipt, {"commit": tip, "at": now, "pid": os.getpid()})
+    # An update without a restart can have selected a newer build than the loaded one.
+    loaded = version.RUNNING_REVISION
+    automatic = _last_automatic_install(previous, loaded) if asked else {
+        "at": now, "from": [build for build in (loaded, running) if build != tip]}
+    write_private_json_atomic(receipt, {"commit": tip, "at": now, "pid": os.getpid(), "automatic": automatic})
     return True
 
 
 def release_unused_service_bounce(stage_root: Path, tip: str) -> None:
     """Drop a claim only when this daemon could not request exit."""
+    from cache_privacy import write_private_json_atomic
+
+    import version
+
     receipt = stage_root / "service-bounce.json"
     claimed = _read_json_object(receipt) or {}
     if claimed.get("commit") == tip and claimed.get("pid") == os.getpid():
-        receipt.unlink(missing_ok=True)
+        earlier = _last_automatic_install(claimed, version.RUNNING_REVISION)
+        if earlier is None:
+            receipt.unlink(missing_ok=True)
+        else:
+            write_private_json_atomic(receipt, {"automatic": earlier})
+
+
+def claimed_restart(since: float) -> str | None:
+    """The update a daemon started at *since* or later left for, or None (#10731).
+
+    Explains an exit in the log only; it authorises nothing."""
+    try:
+        claim = _read_json_object(service_stage_root() / "service-bounce.json") or {}
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+    commit, at = claim.get("commit"), claim.get("at")
+    known = isinstance(commit, str) and _SHA.fullmatch(commit) and type(at) is int and int(since) <= at <= time.time()
+    return commit if known else None
 
 
 PREPARED_RECEIPT = "service-prepared.json"

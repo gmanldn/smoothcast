@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 
+import conftest
 import product_remote_fence as fence
 import pytest
 
@@ -24,9 +25,12 @@ def clone(tmp_path):
 
 def refused(*argv, **kw):
     """The call never starts, and leaves the note that fails a test which swallowed the error."""
+    assert fence.take_hits(DIR) == [], "refusals from before this test that nothing reported"
     with pytest.raises(fence.RealRemoteCall, match="must supply a fake"):
         subprocess.run(argv, capture_output=True, **kw)
-    return len(fence.take_hits(DIR)) == 1
+    hits = fence.take_hits(DIR)
+    assert len(hits) == 1, hits
+    return True
 
 
 @pytest.mark.parametrize("argv", [("gh", "api", "user"), ("/usr/bin/gh", "pr", "list"), ("gh.exe", "issue", "view", "1")])
@@ -42,6 +46,19 @@ def test_the_real_gh_is_refused(argv):
     ("ls-remote", "ssh://git@github.invalid/a/b"), ("fetch", "https://localhost.github.invalid/a")])
 def test_a_network_git_command_on_a_real_remote_is_refused(clone, argv):
     assert refused("git", *argv, cwd=clone)
+
+
+@pytest.mark.parametrize("wrapper", [
+    ("nice", "-n", "10"), ("/usr/bin/nice", "-n10"), ("nice", "--adjustment=10"), ("nice", "--adjustment", "10"), ("nice", "-10"), ("nice",),
+    ("nice", "-n", "19", "ionice", "-c", "3"), ("ionice", "-c2", "-n", "7", "--"), ("taskset", "-c", "0,1", "nice", "-n", "10")])
+def test_a_priority_wrapper_does_not_hide_the_command(clone, wrapper):
+    """The updater runs ``nice -n 10 git ...``, which the fence once took for a program called nice (#10528)."""
+    assert refused(*wrapper, "git", "-C", str(clone), "fetch", "-q", "real")
+    assert refused(*wrapper, "git", "clone", "https://github.invalid/a/b.git", "x", cwd=clone)
+    assert refused(*wrapper, "gh", "api", "user")
+    for free in (("git", "-C", str(clone), "fetch", "-q", "origin"), ("git", "log", "--grep", "fetch"),
+                 ("echo", "git", "clone", "https://github.invalid/a/b.git"), ("python3", "gh"), ()):
+        assert fence.refusal([*wrapper, *free], cwd=clone) is None
 
 
 def test_the_remote_is_read_from_the_repository_the_command_names(clone, tmp_path):
@@ -93,6 +110,12 @@ def test_agent_helpers_are_refused_when_nothing_is_faked(monkeypatch):
     except fence.RealRemoteCall:
         pass
     assert fence.take_hits(DIR)
+
+
+def test_the_check_after_every_test_reads_the_notes_the_fence_writes():
+    """A module importing ``tests.conftest`` ran conftest twice, so whole runs checked a folder nothing wrote to."""
+    assert DIR == os.path.dirname(fence._NOTES) == str(conftest._FENCE_DIR)
+    assert "tests.conftest" not in sys.modules
 
 
 def test_a_swallowed_refusal_still_fails_the_test(tmp_path):

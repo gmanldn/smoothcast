@@ -49,13 +49,18 @@ _IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 _IPV6 = re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:%[\w.-]+)?(?![\w:])")
 # Absolute path shapes are collapsed to their basename before export.
 _WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s\"']*")
-_HOME_PATH = re.compile(r"~/[^\s\"']*")
+_HOME_PATH = re.compile(r"~[\\/][^\s\"']*")
 _ABS_PATH = re.compile(r"(?<![\w~./])/(?:[^\s/\"']+/)+[^\s/\"']*")
 # Credentials embedded in URLs, query strings, key=value pairs and auth headers.
-_URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@\"']+@")
+_URL_USERINFO = re.compile(r"(?i)(?<![a-z0-9+.-])([a-z0-9+.-]+://)[^\s/@\"']+@")
+_SECRET_WORD = "(?:token|password|passwd|secret|apikey|api_key|signature|auth|credential)"
+# A name is read once, from its start, and only when it holds a secret word and a value follows:
+# trying again at each "-" or word made a long dashed run take minutes (#10330).
 _SECRET_PAIR = re.compile(
-    r"(?i)\b((?:[\w-]*(?:token|password|passwd|secret|apikey|api_key|signature|auth|credential)[\w-]*"
-    r"|key|sig))([\"']?\s*[=:]\s*)(?:bearer\s+|basic\s+)?"
+    rf"(?i)((?:(?<![\w-])(?=[\w-]*{_SECRET_WORD})"
+    r"(?=[\w-]+[\"']?\s*[=:]\s*(?:\"[^\"]*\"|'[^']*'|[^\s&\"',;]))"
+    rf"[\w-]*{_SECRET_WORD}[\w-]*"
+    r"|\b(?:key|sig)))([\"']?\s*[=:]\s*)(?:bearer\s+|basic\s+)?"
     r"(?:\"[^\"]*\"|'[^']*'|[^\s&\"',;]+)")
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}")
 _SENSITIVE_KEY = re.compile(r"(token|password|secret|credential|apikey|api_key)", re.I)
@@ -98,9 +103,7 @@ def redact(text: object, *, home: str | None = None) -> str:
     if home:
         # HOME may point at a sandbox; the account's real folder must not show either.
         forms = {str(home), str(Path(str(home)).expanduser()), str(paths.account_home() or "")}
-        for form in sorted(forms, key=len, reverse=True):
-            if form:
-                value = value.replace(form, "~")
+        value = paths.hide_home(value, forms, lambda rest: _basename("~" + rest))
     value = _IPV6.sub(_mask_ipv6, value)
     value = _IPV4.sub("[ip]", value)
     value = _WIN_PATH.sub(lambda match: _basename(match.group(0)), value)

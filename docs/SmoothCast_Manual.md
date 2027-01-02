@@ -125,7 +125,7 @@ The room is one responsive page served by the host with local interface assets. 
 | --- | --- |
 | **Live** | Now Playing, the selected target, transport, ±10 s, mute, subtitles, picture and volume, plus one place to cast or add media |
 | **Queue** | The shared Up Next: vote, play now, play next, move, remove, and add files or links |
-| **Find** | SmartFind searches shared libraries, YouTube and openly licensed torrent sources together |
+| **Find** | Searches shared libraries, YouTube and the host's torrent sources together, as you type or with SmartFind |
 | **Media** | One pool of everything this room knows about: shared libraries, earlier uploads and unfinished shares |
 | **Mesh** | A live map of this room, nearby SmoothCast computers, receivers, transfers and network health |
 | **Screens** | Turn any browser into a screen or speaker and control it |
@@ -138,7 +138,7 @@ From the browser you can choose the soundtrack, pick an embedded subtitle track,
 
 #### On the Live pane
 
-- **Paste a link.** A box under Now Playing takes one YouTube video or magnet link; **Go** or Enter adds it to Up Next. Downloading needs the host's acquisition setting and a qualified worker.
+- **Paste a link.** A box under Now Playing takes one YouTube video or magnet link; it is added at once, or press **Add** if you typed it, and it goes to Up Next. Downloading needs the host's acquisition setting and a qualified worker.
 - **Skips.** **−10 s** and **+10 s** sit under Previous, Play / pause, Stop and Next. Each browser can choose 5, 10, 15, 20, 30 or 60 seconds in Settings.
 - **Looper.** A fold-out holding **−30 s** and **+30 s**, **Picture**, and chapter and soundtrack pickers when the film offers them.
 - **Floating bar.** While something is playing, paused or buffering, **Prev**, **Stop** and **Next** stay in reach on every pane for anyone allowed to change playback. They act exactly like the Live pane buttons.
@@ -223,7 +223,7 @@ Sources: docs/WEB_TRANSFER_JOURNEY.md; docs/UPLOAD_ARCHITECTURE.md; src/portal_u
 
 ### Find & Play
 
-*Your own shared collection comes first. One explicit search also asks external catalogues.*
+*Your own shared collection comes first. Pause for a second and Find also asks the online catalogues.*
 
 #### The house library
 
@@ -231,7 +231,11 @@ Search the folders the host has chosen to share, by title, artist or type, and a
 
 #### One Find, three discovery routes [unique]
 
-Type a title and press **SmartFind** or Enter. It searches the shared libraries, YouTube and the host's installed addons in parallel; **YouTube** and **Magnet** search one source on their own. External searches send your search terms to those providers. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
+Type a title. The shared libraries are searched as you type. When you stop typing for about a second, and the title has 3 or more characters, Find also searches YouTube and the host's installed addons; **SmartFind** or Enter does that at once. One line under the search box says what is being searched and what was found. **YouTube** and **Magnet** search one source on their own.
+
+Online searches send your words to those providers, including searches that start after a pause. Links, and filters such as `artist:name`, are not sent. To keep a source out, untick it behind the information button. The host can turn off **Automatic search** in Settings, **Torrent sources and trackers**, **Lists and automatic search**; then only SmartFind, Enter and the source buttons search online. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
+
+Results come in one order: what your shared libraries already hold, then magnet videos, YouTube, music and books. Each list starts with the first 10 rows. **Show more** reveals the rest of what was found, and the list says when it ends. A source that had nothing takes one short line.
 
 **More YouTube results** adds further videos, up to 600 ranked entries, though YouTube usually runs out first; deeper pages take longer. Live and upcoming streams are left out.
 
@@ -247,7 +251,7 @@ Results can be copied as canonical magnet links even when no torrent download wo
 
 #### Magnet settings
 
-The host's Settings pane has five parts. **Search reviewed open films** finds four Creative Commons Blender films (Big Buck Bunny, Cosmos Laundromat, Sintel and Tears of Steel) with no addon installed; switch it off and webtorrent.io is never asked. **Addons**: paste an addon's install link (it ends with `/manifest.json`, or starts with `stremio://`) and press **Add addon**; each addon can be switched off, removed or tested (**Test** checks that it answers right now), and up to 16 can be installed. An install link can hold your own key, so guests never see it. **My trackers** is one box for up to 100 addresses: paste lines, comma- or space-separated lists, or whole magnet links. Repeats are merged and refused lines are named with the reason. Every tracker you save is given to each download, ordered by measured peers and speed where measured, followed by any trackers the addon listed for that torrent. HTTPS is preferred. UDP trackers need an explicit port and cannot be measured from this computer, so they show as not measured. Private addresses, sign-in details and address parameters are refused, and each tracker learns your IP address and the torrent you chose. **DHT** finds peers without a tracker and is on by default. **Maximum search results** is 1 to 50. Restore defaults brings back the bundled public trackers (a mix of UDP, HTTP and HTTPS; only the HTTPS ones can be measured); an explicitly empty list stays empty until you do.
+The host's Settings page **Torrent sources and trackers** has two groups: where results come from, and how downloads find people. **Search with Prowlarr**: if Prowlarr is installed on the SmoothCast computer, SmoothCast finds it and connects it by itself, and follows it if its key or port changes. The page shows one line, such as "Prowlarr found on this computer and connected. 6 torrent sites", with **Turn off** and **Remove**; once you turn it off or remove it, it stays that way until you press **Turn on** or **Connect**. Some installs need one press of **Connect** first. **Do not use it** puts a notice away when you do not want that Prowlarr. If something is missing, the page says the one thing to do next: paste the key, add a torrent site in Prowlarr, start Prowlarr, or get it from prowlarr.com. **Choose torrent sites** picks the sites to search (at most 16 in one search). For a Prowlarr on another computer, or Jackett and other Torznab apps, open **Prowlarr is on another computer, or you use Jackett**, paste the address and API key, and press **Test and save**. SmoothCast does not search your network for Prowlarr, install it, or add torrent sites to it. Everyone in the room can search through them; only the host sees the address and the site names, and the key is never shown again. **Search reviewed open films** finds four Creative Commons Blender films (Big Buck Bunny, Cosmos Laundromat, Sintel and Tears of Steel) with no addon installed; switch it off and webtorrent.io is never asked. **Add-ons**: paste an addon's install link (it ends with `/manifest.json`, or starts with `stremio://`) and press **Add**; each addon can be switched off, removed or tested (**Test** checks that its manifest answers right now; it does not run a search), and up to 16 can be installed. An install link can hold your own key, so guests never see it. **Trackers** is one box for up to 100 addresses: paste lines, comma- or space-separated lists, or whole magnet links. Repeats are merged and refused lines are named with the reason. Every tracker you save is given to each download, ordered by measured peers and speed where measured, followed by any trackers the addon listed for that torrent. HTTPS is preferred. UDP trackers need an explicit port and cannot be measured from this computer, so they show as not measured. Private addresses, sign-in details and address parameters are refused, and each tracker learns your IP address and the torrent you chose. **DHT** finds peers without a tracker and is on by default. **Maximum search results** is 1 to 50. Restore defaults brings back the bundled public trackers (a mix of UDP, HTTP and HTTPS; only the HTTPS ones can be measured); an explicitly empty list stays empty until you do.
 
 #### From request to ready
 
@@ -557,7 +561,7 @@ Compatible files are passed through untouched. An explicit audio track, playback
 
 #### Encoders
 
-Linux uses VAAPI with a bounded software fallback; macOS and Windows use software libx264. Software output is bounded to 1080p and high-frame-rate sources to 30 fps. A VAAPI stall followed by a software success is remembered for 14 days per FFmpeg binary, render device, driver and kernel; `smoothcast --reprobe-encoder` clears it. FFmpeg runs at below-normal priority (`lower_ffmpeg_priority`).
+Linux uses VAAPI with a bounded software fallback; macOS and Windows use software libx264. Software output is bounded to 1080p and high-frame-rate sources to 30 fps. A VAAPI stall followed by a software success is remembered per FFmpeg binary, render device, driver and kernel: hardware is tried again after 10 minutes, then after an hour, then once a day if it keeps failing; a hardware start that works, or `smoothcast --reprobe-encoder`, clears it. A film the chip cannot read is converted in software until SmoothCast restarts, and does not count against the chip. FFmpeg runs at below-normal priority (`lower_ffmpeg_priority`).
 
 #### Automatic quality
 
@@ -825,7 +829,7 @@ Sources: docs/LIBRARY_INDEX.md; docs/MESH_PROTOCOL.md; docs/MESH_SEARCH.md; src/
 
 #### Job contract
 
-A guest confirms acquisition authority with each request. The room host executes: one active worker and at most four outstanding jobs per room, with the same canonical source coalesced. Stages are pending, resolving, downloading, verifying, queueing and ready, or a failure or cancellation. Free disk space is the only size limit: a download starts when the file fits with 2 GiB to spare and stops if free space falls below 512 MiB. It may take 30 minutes, or longer for files over 2 GiB, up to 12 hours. The feed never publishes a source URL, tracker, infohash, host path or peer address.
+A guest confirms acquisition authority with each request. The room host executes: one active worker and at most four outstanding jobs per room, with the same canonical source coalesced. Stages are pending, resolving, downloading, verifying, queueing and ready, or a failure or cancellation. Free disk space is the only size limit: a download starts when the file fits with 3 GiB to spare and stops if free space falls below 1.5 GiB. A refused download says how much free space it needs. It may take 30 minutes, or longer for files over 2 GiB, up to 12 hours. The feed never publishes a source URL, tracker, infohash, host path or peer address.
 
 #### Sources
 
@@ -980,6 +984,8 @@ These are different facts and are never merged. Loaded modules are not hot-reloa
 An installed copy resolves, downloads and qualifies its candidate from the official remote (`github.com/gmanldn/smoothcast`, `develop`), preferring a pinned HTTPS archive of the exact commit. It never reads a development checkout. If the installed updater is missing, a symlink or fails, the running build is kept. Automatic installation is Linux-only today; the tip is chosen independently of hosted CI. A background check runs on a nominal 30-second cadence with coalesced polls and error backoff, and an orange control in the web room's top right states the result: checking, downloading, verified ready, applying, restart needed, current or an actionable failure. Orange means a verified candidate you can act on, not merely a newer upstream version.
 
 #### Updates and casting
+
+Updates that restart SmoothCast install themselves together, as the newest version, at most once every 30 minutes. The update button on the SmoothCast computer shows that one is waiting; press **Restart now** to install it at once.
 
 An update must never interrupt a cast, a transfer or the page you are on. Process roles are tagged so a bounce touches only SmoothCast's own affected services; transfer admission is fenced so an idle restart cannot cut a transfer off; and a protected handoff requires a casting-owner readiness receipt. Cooperative prepare, ready and reattach messages are specified (#3985) and idle-only casting admission is enforced. A change whose scope cannot be proven non-disruptive stays staged behind the manual **Update** button. A separate cast agent that survives daemon restarts is designed but awaits approval (#3989).
 

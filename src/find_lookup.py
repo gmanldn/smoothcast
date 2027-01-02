@@ -6,16 +6,19 @@ a missing cache or any cache fault returns ``[]`` (unknown) and never raises.
 """
 from __future__ import annotations
 
-from concurrent.futures import wait
+from concurrent.futures import CancelledError, wait
 import threading
 import time
 
 import external_identify
+import find_editions
 import task_runtime
 
 LIMIT = 50
 LIVE_LIMIT = 80
 _FIND_KINDS = ("film", "show", "music", "book")
+_metadata_subject_terms = find_editions.subject_terms
+_book_supports_show_alias = find_editions.book_supports_show_alias
 
 
 class MetadataMatches(list):
@@ -161,7 +164,7 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
 
 # Bound queued plus running work, including after a caller's deadline. A
 # stalled DNS or provider must not create an unbounded backlog.
-_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in (*_FIND_KINDS, "film_exact", "film_tmdb")}
+_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in (*_FIND_KINDS, "audiobook", "film_exact", "film_tmdb")}
 
 
 def _exact_film(name, fetch, cancelled):
@@ -191,15 +194,18 @@ def _merge_film_observations(primary, exact, *, prefer_exact=True):
     else:
         # Neither broad catalogue may crowd the other out of the display budget.
         merged = rows[:max(10, 20 - len(additions))] + additions[:max(10, 20 - len(rows))]
+    return merged, _joint_status(status, other_status)
+
+
+def _joint_status(status, other_status):
+    """What two lookups for one group checked together."""
     if other_status == "not_searched":
-        return merged, status
+        return status
     if status == "not_searched":
-        return merged, "partial" if other_status in ("searched", "partial") else other_status
+        return "partial" if other_status in ("searched", "partial") else other_status
     if status == other_status == "searched":
-        return merged, "searched"
-    if status in ("searched", "partial") or other_status in ("searched", "partial"):
-        return merged, "partial"
-    return merged, "unavailable"
+        return "searched"
+    return "partial" if {status, other_status} & {"searched", "partial"} else "unavailable"
 
 
 def publish_early(lookup, classify, publish, enrich=None):
@@ -254,7 +260,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
     scope = runtime.scope(deadline=max(0.0, deadline - time.monotonic()))
     futures = {}
 
-    def submit(kind):
+    def submit(kind, query=name):
         slot = _KIND_SLOTS[kind]
         if cancelled() or scope.cancelled or not slot.acquire(blocking=False):
             return None
@@ -292,7 +298,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
             if kind == "film_exact":
                 found = _exact_film(name, observed_fetch, stopped)
             else:
-                found = external_identify.find_title_candidates(name, kind, observed_fetch, stopped)
+                found = external_identify.find_title_candidates(query, kind, observed_fetch, stopped)
             if stopped():
                 return [], "unavailable"
             status = ("partial" if failed else "searched") if succeeded else (
@@ -320,6 +326,9 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
             if future is not None:
                 futures[kind] = future
         if callable(fetch):
+            future = submit("audiobook")
+            if future is not None:
+                futures["audiobook"] = future
             parsed = external_identify.parse(name)
             if parsed is not None and parsed[2] is None and parsed[3] is None:
                 future = submit("film_exact")
@@ -345,7 +354,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
             found, status = outcome
             return (found if isinstance(found, list) else []), status
 
-        rows = []
+        found_by_kind = {}
         coverage = {}
         for kind in _FIND_KINDS:
             found, status = observation(kind)
@@ -353,8 +362,41 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
                 found, status = _merge_film_observations((found, status), observation("film_exact"))
                 found, status = _merge_film_observations((found, status), observation("film_tmdb"),
                                                         prefer_exact=False)
+            elif kind == "book":
+                spoken, spoken_status = observation("audiobook")
+                found, status = find_editions.with_audiobooks(found, spoken), _joint_status(status, spoken_status)
             coverage[kind] = status
-            rows.extend(found[:20])
+            found_by_kind[kind] = found[:20]
+
+        # A title search can name a novel whose series has a different title.
+        # Use a repeated proper name from that matched book's public description
+        # only as a hint; require the TV catalogue to confirm both the series
+        # name and the same author before it enters the result set.
+        aliases = find_editions.series_hint(name, found_by_kind.get("book", []))
+        shows = found_by_kind.get("show", [])
+        for alias in aliases:
+            future = submit("show", alias)
+            outcome = None
+            if future is not None:
+                try:
+                    outcome = future.result(timeout=max(0.0, deadline - time.monotonic() - 0.05))
+                except (TimeoutError, CancelledError):
+                    pass
+            if cancelled():
+                return []
+            related, status = outcome if outcome is not None and not scope.cancelled else ([], "unavailable")
+            for show in related:
+                if any(_book_supports_show_alias(book, show, alias)
+                       for book in found_by_kind.get("book", [])):
+                    shows.append({**show, "query_match": True})
+            previous = coverage.get("show")
+            if previous == "searched" and status != "searched":
+                coverage["show"] = "partial"
+            elif previous in ("unavailable", "not_searched"):
+                coverage["show"] = "partial" if status in ("searched", "partial") else "unavailable"
+        found_by_kind["show"] = shows[:LIVE_LIMIT]
+        find_editions.link_series(found_by_kind.get("book", []), shows, *aliases)
+        rows = [row for kind in _FIND_KINDS for row in found_by_kind.get(kind, [])]
         return MetadataMatches(rows, coverage)
     finally:
         scope.cancel()

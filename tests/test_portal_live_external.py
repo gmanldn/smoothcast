@@ -793,20 +793,22 @@ def test_refined_cinematic_live_geometry_preserves_controls(external_page):
                 entryRadius:parseFloat(css(entries[0]).getPropertyValue('--sc-radius-button')),
                 entries:entries.map(style),
                 quickHeight:quick.getBoundingClientRect().height,
+                add:css(document.getElementById('liveLinkGo')).backgroundImage,
                 navRadius:parseFloat(css(nav).borderTopLeftRadius),shadow:css(card).boxShadow,
                 sideways:document.documentElement.scrollWidth-document.documentElement.clientWidth};
             }""")
             assert geometry["cardRadius"] <= 8, (scheme, width, geometry)
-            # All five entry actions, identify included, share the owner-approved
-            # green/blue design (a neutral identify button read as a regression).
+            # All five entry actions, identify included, share one look. Since #10652 (owner,
+            # 1 January 2027) it is the quiet one: only the paste box's Add is bright.
             entries = geometry["entries"]
             assert len(entries) == 5 and geometry["entryRadius"] > 0, (scheme, width, geometry)
             assert all(e["radius"] == geometry["entryRadius"] and e["borderWidth"] == "2px"
                        and e["height"] >= 44 for e in entries), (scheme, width, geometry)
             for key in ("radius", "borderColor", "fill", "color", "glow"):
                 assert len({e[key] for e in entries}) == 1, (scheme, width, key, geometry)
-            assert entries[0]["fill"].startswith("linear-gradient("), (scheme, width, geometry)
-            assert geometry["quickHeight"] <= 110, (scheme, width, geometry)
+            assert entries[0]["fill"] == "none" and geometry["add"].startswith("linear-gradient("), (scheme, width, geometry)
+            # layout-limit: 56px paste box, one row of actions and one hint line (#10652)
+            assert geometry["quickHeight"] <= 145, (scheme, width, geometry)
             assert geometry["navRadius"] <= 8 and geometry["shadow"] == "none", (scheme, width, geometry)
             assert geometry["sideways"] <= 0, (scheme, width, geometry)
     assert page.locator("#identifyExternal").is_visible()
@@ -1069,7 +1071,7 @@ const fetch=async(url,options)=>{
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_link_job_timeout_reports_ambiguous_outcome_and_keeps_request_identity():
-    start = SCRIPT.index("async function post(path,body){")
+    start = SCRIPT.index("async function post(path,body,repeat=false,")
     end = SCRIPT.index('\nconst keepScreenOn=', start)
     fixture = r"""
 const assert=require("node:assert/strict");
@@ -1149,6 +1151,7 @@ def test_external_id_paint_follows_real_status_reconciliation(external_page, sch
     page.mouse.move(0, 0)
     for width in (320, 1280):
         page.set_viewport_size({"width": width, "height": 900})
+        seen = {}
         for available in (False, True, False, True):
             room.external = available
             page.evaluate("refresh()")
@@ -1160,17 +1163,18 @@ def test_external_id_paint_follows_real_status_reconciliation(external_page, sch
             expect(identify).to_have_attribute("data-entry-action", "true")
             paint = identify.evaluate("""el => {
                 const s = getComputedStyle(el);
-                return [s.backgroundImage,s.backgroundColor,s.color,s.boxShadow,s.opacity,s.borderRadius];
+                return [s.backgroundImage,s.backgroundColor,s.color,s.boxShadow,s.opacity,s.borderRadius,s.borderTopStyle];
             }""")
-            assert paint[4:] == ["1", "12px"], (scheme, width, available, paint)
-            if available:
-                assert "linear-gradient(135deg" in paint[0], paint
-                assert "rgb(36, 227, 237)" in paint[0] and "rgb(80, 173, 255)" in paint[0], paint
-                assert paint[2] == "rgb(7, 27, 45)" and paint[3] != "none", paint
+            assert paint[4:6] == ["1", "12px"], (scheme, width, available, paint)
+            if available:  # quiet since #10652 (owner, 1 January 2027): flat, with a solid outline
+                assert paint[0] == "none" and paint[3] == "none", paint
+                assert paint[1] != "rgba(0, 0, 0, 0)" and paint[6] == "solid", paint
             else:
                 # Greyed out keeps the fill flat but still carries the shared resting glow (#9978).
                 assert paint[:3] == ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)"], paint
                 assert _resting_glow(paint[3]), paint
+            seen[available] = paint
+        assert seen[True][1:3] != seen[False][1:3], (scheme, width, seen)
     assert room.actions == [], "observing status must not control playback"
 
 

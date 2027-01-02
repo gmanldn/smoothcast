@@ -58,7 +58,7 @@ Only the coordinator integrates; exact-SHA qualification governs acceptance.
    coding (even `--include-skipped`); recover on the original host with `start N`,
    else `agent.py adopt N --why ..` (idle 30 min) or integrate serially.
    Recheck PRs under the lease; stop on ambiguity.
-5. Once the PR is merged, record the handover with `agent.py finish`. Close an
+5. Run `agent.py finish` after `ship`; open PRs get a note, exit 7. Close an
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.
 

@@ -545,7 +545,7 @@ def test_screens_pane_lists_a_connected_screen_and_returns_to_empty_when_it_leav
             ann = Guest(browser, room, "Ann", (1280, 900))
             ann.open("meshPanel")
             ann.page.evaluate("location.hash = '#screensPanel'")
-            ann.page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade === 'meshPanel'")
+            ann.page.wait_for_function("() => document.getElementById('dashboard').dataset.roomBlade === 'meshPanel'")
             assert ann.page.locator('#dashboard > nav a[href="#meshPanel"]').get_attribute("aria-current") == "page"
             ann.page.locator("#screensList .empty").wait_for(state="visible")
             shown.append({"id": "tv1", "name": "Lounge TV", "video": True, "ready": True,
@@ -560,6 +560,92 @@ def test_screens_pane_lists_a_connected_screen_and_returns_to_empty_when_it_leav
             ann.page.locator("#screensList .empty").wait_for(timeout=8000)
             assert ann.page.locator("#screensCount").inner_text().strip() == ""
             assert room.app.queue == TRACKS[:2], "browsing Screens must not edit Up Next"
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
+def test_a_pane_that_is_only_passed_by_asks_the_room_for_nothing():
+    room = Room(TRACKS[:2])
+    asked: list[str] = []
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1440, 900))
+            ann.page.on("request", lambda sent: asked.extend(
+                path for path in ("/api/survey", "/api/screens/quick-connect") if path in sent.url))
+            ann.open("meshPanel")
+            wait_until(lambda: set(asked) == {"/api/survey", "/api/screens/quick-connect"}, "an open pane to ask for both")
+            ann.page.wait_for_function("() => document.querySelector('#roomSurvey .sv-body, #roomSurvey .sv-note, #roomSurvey .sv-group')")
+            ann.open("queuePanel")
+            asked.clear()
+            ann.page.evaluate("""async () => {
+                for (let i = 0; i < 12; i++) {
+                    location.hash = i % 2 ? "queuePanel" : "meshPanel";
+                    await new Promise(done => setTimeout(done, 60));
+                }
+            }""")
+            ann.open("meshPanel")
+            wait_until(lambda: set(asked) == {"/api/survey", "/api/screens/quick-connect"}, "a pane that stays open to ask")
+            assert asked.count("/api/screens/quick-connect") == 1, asked
+            assert asked.count("/api/survey") <= 2, asked  # the survey's own clock may have ticked meanwhile
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
+def test_a_guest_signs_a_tv_in_with_the_code_it_shows_and_sees_no_form_while_tv_apps_are_off():
+    import tv_apps_quickconnect
+    codes = tv_apps_quickconnect.QuickConnect()
+    room = Room(TRACKS[:2])
+    asked: list[str] = []
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ann.page.on("request", lambda sent: asked.append(sent.url) if "quick-connect" in sent.url else None)
+            ann.open("meshPanel")
+            form = ann.page.locator("#tvCodeForm")
+            ann.page.locator("#screensPanelHeading").scroll_into_view_if_needed()
+            wait_until(lambda: len(asked) == 1, "the pane to ask once")
+            assert form.is_hidden()
+
+            room.server.tv_apps = SimpleNamespace(
+                sessions=SimpleNamespace(quick_connect=codes), address_for=lambda _peer: "http://192.168.1.20:8096",
+                empty=lambda: True)
+            tv = codes.ask({"client": "Jellyfin", "device": "<b>Den</b>", "deviceid": "1", "version": "1", "token": ""}, "tv")
+            ann.page.locator("#dashboard > nav a[href='#queuePanel']").click()
+            ann.page.locator("#screensPanel").wait_for(state="hidden")
+            assert len(asked) == 1, "switched off, it must not keep asking"
+            ann.open("meshPanel")
+            ann.page.locator("#screensPanelHeading").scroll_into_view_if_needed()
+            ann.page.locator("#tvCodeWaiting").filter(has_text="<b>Den</b> (Jellyfin)").wait_for(timeout=8000)
+            assert form.locator("#tvCodeAddress").inner_text().endswith("type http://192.168.1.20:8096")
+            assert "nothing to show" in form.locator("#tvCodeEmpty").inner_text()
+            ann.page.get_by_label("Quick Connect code").fill(tv.code)
+            form.locator("#tvCodeSend", has_text="Sign in this TV").click()
+            ann.page.locator("#tvCodeMsg").filter(has_text="is signing in as Ann.").wait_for(timeout=8000)
+            assert codes.take(tv.secret).name == "Ann"
+            assert ann.page.evaluate("document.documentElement.scrollWidth") <= 390
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
+def test_the_screens_pane_says_why_jellyfin_apps_cannot_come_in():
+    import tv_apps_quickconnect
+    room = Room(TRACKS[:2])
+    room.server.tv_apps_trouble = "Another program already uses port 8096."
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ann.open("meshPanel")
+            ann.page.locator("#screensPanelHeading").scroll_into_view_if_needed()
+            ann.page.locator("#tvAppsTrouble").filter(has_text="already uses port 8096").wait_for(timeout=8000)
+            assert ann.page.locator("#tvCodeForm").is_hidden()
+            room.server.tv_apps = SimpleNamespace(
+                sessions=SimpleNamespace(quick_connect=tv_apps_quickconnect.QuickConnect()),
+                address_for=lambda _peer: None, empty=lambda: False)
+            ann.page.locator("#tvCodeForm").wait_for(timeout=12000)     # mended: the open pane finds out by itself
+            assert ann.page.locator("#tvAppsTrouble").is_hidden()
             ann.assert_clean()
     finally:
         room.close()

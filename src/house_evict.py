@@ -46,6 +46,8 @@ def evict(dest_dir: Path, budget_bytes: int,
     is unknown) stops the clean-up: over budget is better than a missing film (#10334).
     ``over`` is told whether the cache is still over budget afterwards.
     """
+    import mesh_cache_forget  # first use: keep it off the start-up import path
+    mesh_cache_forget.clear_leftovers(Path(dest_dir))
     held_now = keep if callable(keep) else lambda: keep or set()
     entries = []
     try:

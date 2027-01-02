@@ -1,6 +1,7 @@
 """Host magnet settings: peer discovery, the owner's trackers and the result limit.
 
-Where magnet results come from is the host's addon list (``stremio_addons``).
+Where magnet results come from is the host's addon list (``stremio_addons``)
+and their own indexers (``indexers``, #10479).
 This module holds only what applies to every download on this computer.
 """
 from __future__ import annotations
@@ -10,6 +11,7 @@ from pathlib import Path
 import find_extras
 import owner_trackers
 import paths
+import prowlarr_local
 import stremio_addons
 import tracker_book
 from store import Store
@@ -171,7 +173,11 @@ class Policy:
 
     def save(self, value: object) -> dict:
         clean = validate_policy(value)
-        if not self.store.write(clean):
+        # SmoothCast 2.8 drops every choice in a file without its archive switch, so keep that
+        # switch, or 2.8's default, for an owner who goes back (#10578).
+        stored = self.store.read()
+        archive = stored.get("archive") if isinstance(stored, dict) else None
+        if not self.store.write({**clean, "archive": archive is not False}):
             raise OSError("Could not save magnet settings.")
         return clean
 
@@ -193,8 +199,10 @@ def save_settings(body: object, *, policy: Policy | None = None,
     clean = validate_policy({"webtorrent": previous["webtorrent"], **body})
     policy.save(clean)
     if switches is not None and not (features or find_extras.Features()).save(switches):
-        if not policy.store.write(previous):
-            raise OSError("Could not save or restore magnet settings.")
+        try:
+            policy.save(previous)
+        except OSError:
+            raise OSError("Could not save or restore magnet settings.") from None
         raise OSError("Could not save the list search settings.")
     return clean
 
@@ -216,9 +224,9 @@ def tracker_options(policy: dict, extra=()) -> list[str]:
 
 
 def settings_snapshot() -> dict:
-    """The host's view. It holds addon addresses, so it is never sent to a guest."""
+    """The host's view. It holds addon and indexer addresses, so it is never sent to a guest."""
     policy = Policy().read()
-    return {"policy": policy, "addons": stremio_addons.snapshot(),
+    return {"policy": policy, "addons": stremio_addons.snapshot(), "indexers": prowlarr_local.snapshot(),
             "find_features": find_extras.Features().read(), "find_daily": find_extras.snapshot(),
             "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
             "tracker_limit": MAX_TRACKERS,

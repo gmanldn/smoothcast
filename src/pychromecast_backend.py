@@ -208,9 +208,11 @@ class _MediaStatusListener:
             else:
                 self.backend._awaiting_media_status.discard(self.identifier)
         # Keep the running app id on media-status publishes too (#420).
-        self.backend._publish(
-            self.identifier, self.backend._status_dict(None if ended else status, cast_status),
-            connection=self.cast)
+        snapshot = self.backend._status_dict(None if ended else status, cast_status)
+        if ended:
+            snapshot["media_absent"] = True
+            snapshot["status_stamp"] = time.time()
+        self.backend._publish(self.identifier, snapshot, connection=self.cast)
 
     def load_media_failed(self, _queue_item_id: int, error_code: int) -> None:
         self.backend._publish(
@@ -701,6 +703,18 @@ class PyChromecastBackend:
 
         return unsubscribe
 
+    def request_media_status(self, device: str) -> None:
+        """Ask a connected receiver's running app where it is; the answer is pushed (#10650)."""
+        identifier, _error = self._resolve(device, allow_connect=False)
+        if identifier is None:
+            return
+        with self._lock:
+            receiver = self._casts.get(identifier)
+            if (self._closed or receiver is None
+                    or self._connection_state.get(identifier, "CONNECTED") != "CONNECTED"):
+                return
+        _request_passive_media_status(receiver)
+
     def _status_dict(self, media_status: Any, cast_status: Any | None = None) -> ReceiverInfo:
         if media_status is None and cast_status is None:
             return {"player_state": "UNKNOWN"}
@@ -766,6 +780,7 @@ class PyChromecastBackend:
             # Receiver app status alone cannot distinguish an idle receiver
             # from an active media app whose media snapshot has not arrived.
             status["player_state"] = "UNKNOWN"
+            status["media_absent"] = False  # receiver-only update, not an empty MEDIA_STATUS
         if cast_status is not None:
             # Receiver-level facts let callers prove the TV is on its backdrop
             # before showing anything unprompted (#420); absent means unknown.

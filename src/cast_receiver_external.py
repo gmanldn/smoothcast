@@ -11,8 +11,13 @@ import native_youtube
 import playback_state
 
 
+EXTERNAL_ASK = 10.0  # seconds between checks that another app's media is still there
+
+
 class CastReceiverExternalMixin:
     """Another sender's playback: passive status sample and raw control."""
+
+    _external_asked = float("-inf")
 
     # -- another sender's playback (#3920) ----------------------------------------
     def external_info(self, *, now: float | None = None) -> dict | None:
@@ -36,7 +41,24 @@ class CastReceiverExternalMixin:
             return None
         if info:
             self._note_audio(info)
+            self._check_external(info, now)
         return info
+
+    def _check_external(self, info: dict, now: float) -> None:
+        """The cached report says another app is playing: ask now and then whether it
+        still is, in case its last message was lost (#10658). The answer is pushed."""
+        ours = self._session is not None or self._youtube_item is not None
+        if (ours or castctl.player_state(info) not in playback_state.PLAYING_STATES
+                or now - self._external_asked < EXTERNAL_ASK):
+            return
+        ask = getattr(self._backend, "request_media_status", None)
+        if not callable(ask):
+            return  # a backend without push reads the TV itself each time
+        self._external_asked = now
+        try:
+            ask(self._device)
+        except Exception:  # noqa: BLE001 - one unsent question; the connection reports its own loss
+            return
 
     def _own_backend(self, name: str):
         """This receiver's own backend call (several receivers may be observed at once);

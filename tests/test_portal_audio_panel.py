@@ -226,7 +226,7 @@ flush();
 """
 
 
-def _node(scenario: str) -> None:
+def _check_node(scenario: str) -> None:
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     body = audio.SCRIPT.replace("<script>", "").replace("</script>", "")
@@ -236,7 +236,7 @@ def _node(scenario: str) -> None:
 
 
 def test_guest_sees_no_shaping_controls_and_dead_live_controls_stay_disabled():
-    _node(r"""
+    _check_node(r"""
 assert.equal(nodes.audioShaping.hidden,true);assert.equal(nodes.audioShapingGuest.hidden,false);
 assert.equal(profile.disabled,true);
 const vol=add("volume",{disabled:true,value:"0"});add("volumeText",{textContent:"Volume unavailable"});
@@ -254,7 +254,7 @@ assert.equal(slider.disabled,true);assert.equal(reset.disabled,true);
 
 
 def test_live_mirrors_follow_and_drive_the_real_controls():
-    _node(r"""
+    _check_node(r"""
 const vol=add("volume",{value:"35"});add("volumeText",{textContent:"35%"});
 const mute=add("toggleMute",{textContent:"Unmute"});
 const row=add("audioTrackRow"),pick=add("audioTrackJump",{value:"2"});pick.parent=row;
@@ -296,7 +296,7 @@ assert.equal(nodes.audioClip.hidden,true);
 
 
 def test_shaping_mirrors_save_through_the_settings_inputs():
-    _node(r"""
+    _check_node(r"""
 const real=add("hostSetting-audio",{value:"dialogue"}),gain=add("hostSetting-music_autogain",{type:"checkbox",checked:true});
 add("hostSettingsStatus",{textContent:"Saved on this computer."});
 host.hidden=false;window.scAudioTabSync();flush();
@@ -316,7 +316,7 @@ assert.equal(profile.value,"original","a focused mirror is not overwritten mid-e
 
 
 def test_nothing_repaints_while_another_tab_is_shown():
-    _node(r"""
+    _check_node(r"""
 dash.attrs["data-room-blade"]="queuePanel";
 add("volume",{value:"80"});add("volumeText",{textContent:"80%"});
 window.scAudioTabSync();
@@ -328,7 +328,7 @@ assert.equal(nodes.audioVolume.value,"80");
 
 
 def test_slider_and_typed_value_are_two_handles_on_one_mirror_and_reset_writes_only_what_changed():
-    _node(r"""
+    _check_node(r"""
 const realBass=add("hostSetting-strip_bass",{type:"number",value:"3"}),realTop=add("hostSetting-strip_top",{type:"number",value:"0"});
 host.hidden=false;window.scAudioTabSync();flush();
 assert.equal(bass.value,"3");assert.equal(slider.value,"3");assert.equal(slider.disabled,false);assert.equal(reset.disabled,false);
@@ -435,7 +435,7 @@ def test_eq_editor_is_a_fixed_numeric_form_with_bounds_matching_the_model():
 
 
 def test_eq_editor_fills_from_the_preset_and_saves_whole_curve_through_the_mirror():
-    _node(r"""
+    _check_node(r"""
 const realPreset=add("hostSetting-eq_preset",{value:"speech"}),realBands=add("hostSetting-eq_bands",{value:""});
 add("hostSettingsStatus",{textContent:""});host.hidden=false;window.scAudioTabSync();flush();
 assert.equal(nodes.audioEqBand0.hidden,false);assert.equal(nodes.audioEqBand2.hidden,true);
@@ -464,7 +464,7 @@ assert.equal(nodes["audioEqBand0-freq"].disabled,true);assert.equal(nodes.audioE
 
 
 def test_eq_previous_next_cycle_presets_without_custom_and_wrap():
-    _node(r"""
+    _check_node(r"""
 const realPreset=add("hostSetting-eq_preset",{value:"flat"});add("hostSetting-eq_bands",{value:""});
 add("hostSettingsStatus",{textContent:""});host.hidden=false;window.scAudioTabSync();flush();
 nodes.audioEqNext.click();assert.equal(realPreset.value,"speech");
@@ -492,7 +492,7 @@ def test_custom_dynamics_are_in_the_compressor_card_with_individual_help():
 
 
 def test_custom_compressor_status_and_preset_actions_follow_real_authority():
-    _node(r"""
+    _check_node(r"""
 const realProfile=add("hostSetting-audio",{value:"dialogue"}),realPreset=add("hostSetting-compressor_preset",{value:"broadcast"});
 const realThreshold=add("hostSetting-compressor_threshold_db",{value:"-18",type:"number"});
 fillCompressor();window.scRestoreCompressorSnapshot=async()=>true;
@@ -532,7 +532,7 @@ def test_each_custom_compressor_has_one_rotary_and_native_numeric_controls():
 
 
 def test_compressor_rotary_previews_commits_once_and_cancels_on_authority_loss():
-    _node(r"""
+    _check_node(r"""
 add("hostSetting-audio",{value:"dialogue"});add("hostSetting-compressor_preset",{value:"custom"});
 const real=add("hostSetting-compressor_threshold_db",{value:"-30",type:"number"});
 host.hidden=false;window.scAudioTabSync();flush();
@@ -555,7 +555,7 @@ assert.equal(real.value,"-40");assert.deepEqual(real.events,["change"]);
 
 
 def test_compressor_ab_and_copy_paste_capture_values_not_mutable_references():
-    _node(r"""
+    _check_node(r"""
 (async()=>{
 const realProfile=add("hostSetting-audio",{value:"dialogue"}),realPreset=add("hostSetting-compressor_preset",{value:"custom"});
 fillCompressor();const realThreshold=nodes["hostSetting-compressor_threshold_db"];
@@ -626,7 +626,7 @@ const missing=window.scRestoreCompressorSnapshot(next);resolvePost({settings:{co
 
 
 def test_eq_filter_type_changes_normalize_pass_gain_and_respect_authority():
-    _node(r"""
+    _check_node(r"""
 const realPreset=add("hostSetting-eq_preset",{value:"speech"}),realBands=add("hostSetting-eq_bands",{value:""});
 const type=nodes["audioEqBand1-type"],gain=nodes["audioEqBand1-gain"];
 host.hidden=false;window.scAudioTabSync();flush();
@@ -696,7 +696,7 @@ def test_custom_eq_model_matches_python_at_all_filter_types_and_stacked_boosts()
 
 
 def test_custom_eq_curve_repaints_only_when_parameters_change_and_bypass_is_flat():
-    _node(r"""
+    _check_node(r"""
 const realPreset=add("hostSetting-eq_preset",{value:"custom"});
 const realBands=add("hostSetting-eq_bands",{value:"peak 1000 15 1 on | peak 1000 0 1 off | peak 2000 0 1 off | peak 3000 0 1 off | peak 4000 0 1 off | peak 5000 0 1 off"});
 const realBypass=add("hostSetting-eq_bypass",{type:"checkbox",checked:false});
@@ -721,7 +721,7 @@ assert.match(readout.textContent,/Waiting/);
 
 
 def test_eq_pointer_handles_preview_then_save_one_curve_and_fence_cancellation():
-    _node(r"""
+    _check_node(r"""
 const realPreset=add("hostSetting-eq_preset",{value:"custom"}),realBypass=add("hostSetting-eq_bypass",{type:"checkbox",checked:false});
 const saved="peak 1000 0 1 on | highpass 100 0 0.7 on | peak 2000 0 1 off | peak 3000 0 1 off | peak 4000 0 1 off | peak 5000 0 1 off";
 const realBands=add("hostSetting-eq_bands",{value:saved});
@@ -764,7 +764,7 @@ def test_eq_graph_has_one_numbered_handle_per_band_and_keyboard_guidance():
 
 
 def test_eq_comparison_copy_and_history_use_confirmed_immutable_states():
-    _node(r"""
+    _check_node(r"""
 (async()=>{
 const realPreset=add("hostSetting-eq_preset",{value:"speech"}),realBands=add("hostSetting-eq_bands",{value:""});
 const realBypass=add("hostSetting-eq_bypass",{type:"checkbox",checked:false});
@@ -845,7 +845,7 @@ assert.equal(await missing,false);assert.equal(reloads,2);assert.deepEqual(windo
 
 
 def test_eq_zoom_fit_expand_and_q_drag_use_correct_coordinates_without_extra_writes():
-    _node(r"""
+    _check_node(r"""
 const realPreset=add("hostSetting-eq_preset",{value:"custom"}),realBypass=add("hostSetting-eq_bypass",{type:"checkbox",checked:false});
 const saved="peak 1000 3 1 on | highpass 100 0 0.7 on | peak 2000 0 1 off | peak 3000 0 1 off | peak 4000 0 1 off | peak 5000 0 1 off";
 const realBands=add("hostSetting-eq_bands",{value:saved});
@@ -885,7 +885,7 @@ def test_eq_graph_view_controls_have_keyboard_labels_and_all_decade_axes():
 
 
 def test_custom_eq_model_uses_quantised_gain_in_stacked_bands():
-    _node(r"""
+    _check_node(r"""
 const realPreset=add("hostSetting-eq_preset",{value:"custom"});
 const realBands=add("hostSetting-eq_bands",{value:Array(10).fill("peak 1000 1.26 1 on").join(" | ")});
 add("hostSetting-eq_bypass",{type:"checkbox",checked:false});
@@ -901,13 +901,39 @@ assert.equal(realBands.events.length,0);
 
 
 def test_meter_distinguishes_unavailable_silent_and_live_states():
-    """#6226: no reading, true silence and live signal are three states, never conflated."""
-    script = audio.SCRIPT
-    assert 'meter.dataset.state=!metered?"unavailable":silent?"silent":"live"' in script
-    assert 'silent?"Silence":reading' in script
-    assert '"No level reading yet"' in script
-    # Silence needs a real metered reading with both channels at the floor.
-    assert "const silent=metered&&levelsPct.every(" in script
+    """A finite floor reading cannot prove silence. Preserve channel, source and clipping information."""
+    meter = portal_page_js.JS.split("function meterPercent", 1)[1].split("// The status feed", 1)[0]
+    paint = portal_page_js.JS.split("function paintLevels", 1)[1].split("// App presence", 1)[0]
+    _check_node("function meterPercent" + meter + "function paintLevels" + paint + r"""
+const $=id=>nodes[id];
+const monitorText=(id,value)=>{nodes[id].textContent=value};
+const live=add("masterLevels");
+const left=add("levelsL"),right=add("levelsR");
+live.kids=[left,right];
+const reading=add("levelsText");
+add("levelsClip");
+const audioLeft=add("audioTrackL",{
+  setAttribute(k,v){(this.attrs??={})[k]=v},
+  removeAttribute(k){delete this.attrs?.[k]},
+});
+paintLevels({floor:-60,l:-60,r:-30,provenance:"sender_estimate"},true);
+window.scAudioTabSync();flush();
+assert.equal(reading.textContent,"Estimated source level · Left ≤ −60 dBFS, right -30 dB");
+assert.equal(nodes.audioLevels.textContent,reading.textContent);
+assert.equal(audioLeft.attrs["aria-valuetext"],"Left ≤ −60 dBFS");
+assert.equal(right.style.getPropertyValue("--level"),"50%");
+paintLevels({floor:-60,l:-90,r:-60,provenance:"output_sent",clip:true},true);
+window.scAudioTabSync();flush();
+assert.equal(nodes.audioLevels.textContent,"Output sent to the TV · Left ≤ −60 dBFS, right ≤ −60 dBFS · clipping");
+assert.equal(nodes.audioMeter.dataset.state,"live");
+assert.equal(nodes.audioClip.hidden,false);
+paintLevels(null,true,"This source cannot be metered");
+window.scAudioTabSync();flush();
+assert.equal(nodes.audioLevels.textContent,"This source cannot be metered");
+assert.equal(nodes.audioMeter.dataset.state,"unavailable");
+assert.equal(audioLeft.attrs["aria-valuetext"],"No level reading");
+assert.equal(nodes.audioClip.hidden,true);
+""")
 
 
 def test_meter_scale_is_calibrated_to_the_monitor_floor_with_no_positive_headroom():
@@ -925,7 +951,7 @@ def test_meter_scale_is_calibrated_to_the_monitor_floor_with_no_positive_headroo
 
 def test_dynamics_meters_for_a_only_silence_overload_and_disconnected_fixtures():
     """#6226: one source of truth maps each fixture to honest bars, never a fake reading."""
-    _node(r"""
+    _check_node(r"""
 for(const id of ["InL","InR","OutL","OutR"])add("audioDyn"+id);
 for(const id of ["audioDynNeedle","audioDynReductionNeedle","audioDynReduction","audioDynGain","audioDynStatus"])add(id);
 nodes.audioDynNeedle.toggleAttribute=(k,v)=>{nodes.audioDynNeedle.hidden=v};

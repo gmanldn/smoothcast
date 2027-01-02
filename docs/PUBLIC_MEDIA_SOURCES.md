@@ -83,7 +83,13 @@ necessarily a distinct creative work, and never proves a file contains it.
 Recognised work rows expand independently and preserve their expanded state
 across refreshes by catalogue identity. Live provider-returned catalogue page
 links are exposed only when the HTTPS host, route and numeric ID match the
-reviewed identity; tracking parameters and fragments are removed. An Apple
+reviewed identity; tracking parameters and fragments are removed. The Apple
+audiobook search is a fifth bounded lookup at the same provider and storefront (#10604).
+It is shown as an edition of a book only when title and author agree, apart from
+the notes a store adds ("Unabridged", "Book 1", "Special Edition"); otherwise it
+stands alone. A book and a TV series are linked only when the TVmaze summary
+names the book's author and the titles agree, or when the book's description and
+that summary both name the series. Neither link says that anything can be played. An Apple
 song's album-page selector must match the song ID exactly. These links are
 optional, opened only by the user, and do not imply file, rental, purchase or
 streaming availability. Cached records may lack links. TVmaze episode links

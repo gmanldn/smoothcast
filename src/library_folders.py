@@ -6,6 +6,7 @@ docs/MESH_SEARCH.md section 1.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -53,6 +54,15 @@ def _shared(value) -> bool:
     return bool(value)
 
 
+def _derived_id(path: str, taken: set[str]) -> str:
+    """The same id on every load for a row stored without one: the index keys titles by it."""
+    for attempt in range(MAX_FOLDERS + 1):
+        digest = hashlib.sha256(f"{attempt}\0{path}".encode("utf-8", "surrogatepass")).hexdigest()
+        if f"f_{digest[:12]}" not in taken:
+            break
+    return f"f_{digest[:12]}"
+
+
 def load(cfg: dict) -> list[LibraryFolder]:
     """Valid folders from config; malformed rows are dropped, never raised."""
     rows = cfg.get("library_folders") if isinstance(cfg, dict) else None
@@ -69,7 +79,7 @@ def load(cfg: dict) -> list[LibraryFolder]:
         if not isinstance(path, str) or not os.path.isabs(path) or not label:
             continue
         if not isinstance(ident, str) or not ident or ident in seen_ids:
-            ident = "f_" + secrets.token_hex(6)
+            ident = _derived_id(path, seen_ids)
         if label.casefold() in seen_labels:
             continue
         seen_ids.add(ident)

@@ -24,10 +24,12 @@ import tempfile
 from typing import Callable
 
 SCHEMA = "smoothcast-deb-lifecycle/1"
-STEPS = ("install", "headless", "upgrade", "downgrade_refused",
+STEPS = ("install", "headless", "cast", "upgrade", "downgrade_refused",
          "failed_upgrade_keeps_previous", "repair", "remove", "settings_retained")
+PACKAGED_CAST = Path(__file__).with_name("packaged_cast.py")
 SETTINGS = b'{"deb_lifecycle_fixture":"must-survive"}\n'
 LIBRARY = "usr/lib/smoothcast"
+HELPER = f"{LIBRARY}/link-namespace"  # setuid root, in the Ubuntu packages only (#10498)
 RETIRED = f"{LIBRARY}/retired-in-the-next-version.txt"
 # Owned by dpkg on every target: a package shipping it is refused while unpacking.
 FOREIGN = "usr/share/dpkg/cputable"
@@ -45,8 +47,20 @@ def require_disposable(environ: dict[str, str]) -> None:
         raise LifecycleError("package changes are allowed only on a disposable hosted Linux worker")
 
 
-def run_command(args: list[str], *, env: dict[str, str] | None = None) -> "subprocess.CompletedProcess[str]":
-    return subprocess.run(args, env=env, capture_output=True, text=True, timeout=600, check=False)
+class Hung(subprocess.TimeoutExpired):
+    """Ended at the limit. It says what the command had written until then, such as apt's last step."""
+
+    def __str__(self) -> str:
+        said = [part.decode("utf-8", "replace") if isinstance(part, bytes) else part or "" for part in (self.stdout, self.stderr)]
+        return f"{super().__str__()}; its last output: {said[0][-2000:]!r}; its last errors: {said[1][-2000:]!r}"
+
+
+def run_command(args: list[str], *, env: dict[str, str] | None = None,
+                seconds: float = 600) -> "subprocess.CompletedProcess[str]":
+    try:
+        return subprocess.run(args, env=env, capture_output=True, text=True, timeout=seconds, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise Hung(exc.cmd, exc.timeout, exc.stdout, exc.stderr) from None
 
 
 def neighbours(version: str) -> tuple[str, str]:
@@ -75,7 +89,7 @@ class Lifecycle:
     def must(self, args: list[str], why: str, *, env: dict[str, str] | None = None) -> str:
         done = self.run(args, env=env)
         if done.returncode:
-            raise LifecycleError(f"{why}: exit {done.returncode}: {(done.stderr or done.stdout)[-600:]}")
+            raise LifecycleError(f"{why}: exit {done.returncode}: {(done.stderr or done.stdout)[-6000:]}")
         return done.stdout
 
     def apt(self, *args: str) -> "subprocess.CompletedProcess[str]":
@@ -95,8 +109,8 @@ class Lifecycle:
         status, _, version = done.stdout.strip().partition("|")
         return version if done.returncode == 0 and status == "install ok installed" else ""
 
-    def expect_healthy(self, version: str) -> None:
-        """Registered at this version, every packaged file intact, and settings untouched."""
+    def expect_healthy(self, version: str, helper: str = "4755") -> None:
+        """Registered at this version, every packaged file intact, the helper's rights right, settings untouched."""
         found = self.installed()
         if found != version:
             raise LifecycleError(f"installed version is {found or 'none'}, expected {version}")
@@ -104,6 +118,10 @@ class Lifecycle:
                  if line.strip() and "/usr/share/doc/" not in line]
         if drift:
             raise LifecycleError(f"installed files differ from the package: {drift[:5]}")
+        if self.target.startswith("ubuntu-"):  # dpkg --verify compares contents, not owner or mode
+            rights = self.must(["find", str(self.root / HELPER), "-printf", "%U:%G %m"], "no link helper").strip()
+            if rights != f"0:0 {helper}":
+                raise LifecycleError(f"the link helper's owner and mode are {rights}, expected 0:0 {helper}")
         self.expect_settings()
 
     def expect_settings(self) -> None:
@@ -164,17 +182,36 @@ class Lifecycle:
         self.expect_runs()
         self.expect_settings()
 
+    def cast(self) -> None:
+        """The installed package delivers a film to a fake receiver on this worker (#10484)."""
+        self.must([sys.executable, str(PACKAGED_CAST), str(self.root / LIBRARY / "SmoothCast")], "packaged cast")
+        self.expect_healthy(self.version)
+
     def upgrade(self) -> None:
         self.apt_ok("return to the older package", "--allow-downgrades", str(self.older))
         self.expect_healthy(self.older_version)
         retired = self.root / RETIRED
         if not retired.is_file():
             raise LifecycleError("the older fixture did not install its own file")
+        if self.target.startswith("ubuntu-"):
+            self.override_survives()
         self.apt_ok("upgrade", str(self.package))
         self.expect_healthy(self.version)
         if retired.exists():
             raise LifecycleError("the upgrade left a file from the older version")
         self.expect_runs()
+
+    def override_survives(self) -> None:
+        """An administrator who took the helper's rights away keeps that choice over an upgrade."""
+        rule, helper = [*self.elevate, "dpkg-statoverride"], str(self.root / HELPER)
+        self.must([*rule, "--update", "--add", "root", "root", "0755", helper], "cannot add the override")
+        try:
+            self.apt_ok("upgrade under an override", str(self.package))
+            self.expect_healthy(self.version, "755")
+        finally:
+            self.must([*rule, "--remove", helper], "cannot remove the override")
+        self.apt_ok("return to the older package without it", "--allow-downgrades", str(self.older))
+        self.expect_healthy(self.older_version)
 
     def downgrade_refused(self) -> None:
         if self.apt(str(self.older)).returncode == 0:

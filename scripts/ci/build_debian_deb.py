@@ -36,6 +36,18 @@ def validate_build_target(target: str, release_text: str, architecture: str) -> 
         raise ValueError(f"native {target} builder required")
 
 
+# Ubuntu stops ordinary programs from creating the worker's isolated space; Debian does not (#10498).
+LINK_HELPER = Path(__file__).resolve().parents[2] / "packaging/ubuntu/link_namespace.c"
+LINK_HELPER_FLAGS = ("-std=gnu11", "-D_GNU_SOURCE", "-O2", "-Wall", "-Wextra", "-Werror",
+                     "-fstack-protector-strong", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=2",
+                     "-fPIE", "-pie", "-Wl,-z,relro,-z,now")
+
+
+def compile_link_helper(output: Path) -> None:
+    subprocess.run(["/usr/bin/cc", *LINK_HELPER_FLAGS, "-o", str(output), str(LINK_HELPER)],
+                   check=True, timeout=60)
+
+
 DESKTOP_ENTRY = (
     "[Desktop Entry]\nType=Application\nName=SmoothCast\n"
     "Comment=Play media on compatible TVs and room screens\n"
@@ -93,6 +105,19 @@ def _write_md5sums(root: Path) -> None:
 # Debian 13 runtime Depends: the frozen payload bundles Python and modules, so only
 # the external ffmpeg/ffprobe binaries and glibc-level libraries are declared.
 DEBIAN_13_DEPENDS = "ffmpeg, libc6 (>= 2.41), libgcc-s1, libstdc++6, zlib1g"
+# Only the isolated search and download worker needs these, so they are Recommends: apt
+# installs them by default, and casting still installs without them. The worker runs
+# on the distribution's Python, not on the frozen payload's (src/link_provision.py).
+RECOMMENDS = "aria2, bubblewrap, curl, iproute2, nftables, python3 (>= 3.10), slirp4netns"
+# YouTube needs a JavaScript runtime. Ubuntu 24.04's QuickJS is older than yt-dlp accepts, so that
+# package brings one of its own (#10703).
+QUICKJS = "quickjs (>= 2025.04.26)"
+
+
+def recommends(target: str) -> str:
+    return RECOMMENDS if target == "ubuntu-24.04" else f"{RECOMMENDS}, {QUICKJS}"
+
+
 _DEPENDS_RE = r"[A-Za-z0-9.+:(), |<>=~\-]+"
 
 
@@ -131,7 +156,7 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         (control / "control").write_text(
             f"Package: smoothcast\nVersion: {version}\nArchitecture: amd64\n"
             f"Section: video\nPriority: optional\nMaintainer: {maintainer}\n"
-            f"Depends: {dependencies}\nBuild-Target: {target}\nDescription: SmoothCast media player and mesh\n"
+            f"Depends: {dependencies}\nRecommends: {recommends(target)}\nBuild-Target: {target}\nDescription: SmoothCast media player and mesh\n"
             + (f"Source-Sha: {source_sha}\n" if source_sha else ""),
             encoding="utf-8",
         )
@@ -146,7 +171,17 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         docs = root / "usr/share/doc/smoothcast"
         docs.mkdir(parents=True)
         shutil.copyfile(copyright_notice, docs / "copyright")
+        if target == "ubuntu-24.04":
+            from . import build_quickjs  # others import this file without its package
+            build_quickjs.build(root / "usr/lib/smoothcast/qjs", docs / "QuickJS-LICENSE")
         _normalise_modes(root)
+        if BUILD_TARGETS[target][0] == "ubuntu":
+            # The package's only privileged file, set after every mode above was made plain.
+            helper = root / "usr/lib/smoothcast/link-namespace"
+            if helper.exists() or helper.is_symlink():
+                raise ValueError("payload already has a link-namespace")
+            compile_link_helper(helper)
+            helper.chmod(0o4755)
         _write_md5sums(root)
         candidate = work / destination.name
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(candidate)],

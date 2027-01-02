@@ -20,12 +20,19 @@ BASELINE = {
     # Meter FIFO, built only by _open_pipe(), which returns None without os.mkfifo;
     # ffmpeg then writes a plain file that the reader tails (#9836).
     "audio_monitor.py": 1,
+    # os.geteuid root check for Homebrew's folders: read only after the frozen and
+    # `sys.platform != "darwin"` checks have both passed; its one caller is cli.py (#10484).
+    "frozen_runtime.py": 1,
     # The settings lock moved here from config_control.py: POSIX branch only, msvcrt beside it (#9342).
     "config_read.py": 1,
+    # Prowlarr ownership (#10779): _posix_owners checks platform before pwd/getuid;
+    # expected() selects the Windows SID checks on Windows. Both paths have regression tests.
+    "file_owner.py": 2,
     "link_acquisition.py": 11,
     # os.geteuid root check in the Linux-only peer-sandbox prerequisites; unreachable on
-    # Windows because unsupported_reason() returns first on any non-Linux platform (#7424).
-    "link_provision.py": 1, "room_checkpoint.py": 2, "startup_cleanup.py": 3,
+    # Windows because unsupported_reason() returns first on any non-Linux platform (#7424). It moved from
+    # link_provision.py to link_tools.user_id(); every caller asks for Linux first (#10788).
+    "link_tools.py": 1, "room_checkpoint.py": 2, "startup_cleanup.py": 3,
     # Owner check on the update receipt runs only after `os.name != "nt"` (#1975).
     "update_installed.py": 1,
     # The one place the daemon's fcntl import lives: guarded, with the Windows branch next to it (#2007).

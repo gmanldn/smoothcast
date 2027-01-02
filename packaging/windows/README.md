@@ -95,6 +95,5 @@ MSI still needs a fresh Windows workflow run for evidence. A hosted CI pass
 does not prove installation as a fresh standard non-admin user without UAC;
 that remains separate from the installer's `perUser` authoring and needs an
 explicit standard-user run. Signing (#536), repair and uninstall testing on
-Windows (#532, #535, #537), and FFmpeg payload provenance and notices (#529)
-remain separate release gates. The MSI is an unsigned test artefact until
-signed release qualification records otherwise.
+Windows (#532, #535, #537) remain separate release gates. The MSI is an unsigned
+test artefact until signed release qualification records otherwise.

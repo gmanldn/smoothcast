@@ -34,11 +34,11 @@ def _works(*films: dict) -> list[dict]:
             *({"kind": "book", "title": f"Book {n}"} for n in range(20))]
 
 
-def _answer(route, works: list[dict], downloads: bool = True) -> None:
+def _answer(route, works: list[dict], downloads: bool = True, books: str = "searched") -> None:
     # One download row: with none, a lone catalogue match is searched again by title (#8820).
     row = {"id": "a" * 40, "title": "Open download", "kind": "film"}
     final = {"results": [row] if downloads else [], "works": works,
-             "metadata_coverage": {k: "searched" for k in ("film", "show", "music", "book")}}
+             "metadata_coverage": {**dict.fromkeys(("film", "show", "music"), "searched"), "book": books}}
     route.fulfill(content_type="text/event-stream",
                   body=f"event: final\ndata: {json.dumps(final)}\n\nevent: done\ndata: {{}}\n\n")
 
@@ -68,7 +68,7 @@ def _search(page, query: str, works: list[dict]) -> None:
     page.route("**/api/search/magnets/stream", lambda route: _answer(route, works))
     page.locator("#findInput").fill(query)
     page.locator("#magnetSearch").click()
-    page.locator(".find-work-group").first.wait_for()
+    page.locator(".find-work-group:visible").first.wait_for()
 
 
 def _leads(page) -> bool:
@@ -148,7 +148,7 @@ def test_a_typo_with_no_downloads_still_leads_after_the_title_is_searched(find):
     page.locator("#magnetSearch").click()
     # expect() polls from outside the page; a string predicate needs eval, which the CSP blocks.
     expect(page.locator("#findInput")).to_have_value("The Godfather")
-    page.locator(".find-work-group").first.wait_for()
+    page.locator(".find-work-group:visible").first.wait_for()
     assert _leads(page)
 
 
@@ -169,7 +169,7 @@ def test_painted_videos_do_not_move_under_the_pointer(find):
     page.route("**/api/search/magnets/stream",
                lambda route: _answer(route, _works({"title": "Alien", "match_rank": 2})))
     page.locator("#magnetSearch").evaluate("el => el.click()")  # the pointer stays on the video
-    page.locator(".find-work-group").first.wait_for()
+    page.locator(".find-work-group:visible").first.wait_for()
     assert not _leads(page)
     # Magnet results now grow above the videos (#10131): the page scrolls by the same amount,
     # to the nearest whole pixel, and the pointer stays on the same row.
@@ -201,7 +201,7 @@ def test_a_card_opened_while_results_arrive_stays_open_until_a_new_query(find):
         page.evaluate("window.findStream = null")
         page.locator("#findInput").fill(query)
         page.locator("#magnetSearch").click()
-        page.wait_for_function("window.findStream !== null")
+        page.wait_for_function("() => window.findStream !== null")
         page.evaluate(_SEND, ["works", {"works": works}])
         card.wait_for()
 
@@ -219,3 +219,152 @@ def test_a_card_opened_while_results_arrive_stays_open_until_a_new_query(find):
     assert not card.evaluate("el => el.open")
     final("Second download")
     assert not card.evaluate("el => el.open")
+
+
+def test_smartfind_keeps_book_and_tv_works_without_magnet_results(find):
+    """#10604: one query can name two works, even with no download worker."""
+    page = find.page
+    query = "strike running grave"
+    works = [
+        {"kind": "show", "title": "Strike", "match_rank": 1},
+        {"kind": "book", "title": "The Running Grave", "author": "Robert Galbraith",
+         "year": 2023, "match_rank": 1},
+    ]
+    submitted = []
+
+    def answer(route):
+        submitted.append(route.request.post_data_json["q"])
+        _answer(route, works, downloads=False)
+
+    page.route("**/api/search/magnets/stream", answer)
+    page.locator("#findInput").fill(query)
+    page.locator("#findSubmit").click()
+
+    catalogue = page.locator(".find-work-catalogue")
+    expect(catalogue).to_be_visible()
+    expect(page.locator("#magnetLiveSummary")).to_have_text("No magnets found")
+    expect(page.locator("#magnetResults .queue-item")).to_have_count(0)
+
+    for kind, title in (("show", "Strike"), ("book", "The Running Grave")):
+        group = page.locator(f".find-work-group[data-kind={kind}]")
+        expect(group.locator("li.queue-item")).to_have_count(1)
+        assert _open(page, kind), "compact TV and book results must both be expanded"
+        row = group.locator("li.queue-item")
+        expect(row).to_be_visible()
+        expect(row).to_contain_text(title)
+
+    expect(page.locator(".find-work-group[data-kind=book] li.queue-item")).to_contain_text(
+        "Robert Galbraith")
+    expect(page.locator("#youtubeResults li").first).to_be_visible()
+    expect(page.locator("#findInput")).to_have_value(query)
+    assert submitted == [query], "multiple work identities must not trigger a replacement query"
+    assert _leads(page), "compact recognised works should lead unrelated YouTube results"
+    assert catalogue.evaluate(
+        "el => !document.getElementById('magnetResultsPanel').contains(el)")
+
+
+LINKED = [
+    {"kind": "show", "title": "Strike", "year": 2017, "match_rank": 1, "identity_id": "tvmaze:show:22390",
+     "catalogue_url": "https://www.tvmaze.com/shows/22390/strike"},
+    {"kind": "show", "title": "Strike Back", "year": 2010, "match_rank": 1, "identity_id": "tvmaze:show:1"},
+    {"kind": "book", "title": "The Running Grave", "author": "Robert Galbraith", "year": 2023, "match_rank": 1,
+     "identity_id": "apple:ebook:1", "catalogue_url": "https://books.apple.com/gb/book/the-running-grave/id1",
+     "adapted_as": ["tvmaze:show:22390", "tvmaze:show:404"],
+     "audiobook": {"title": "The Running Grave", "year": 2023, "identity_id": "apple:audiobook:2",
+                   "catalogue_url": "https://books.apple.com/gb/audiobook/the-running-grave/id2"}},
+    {"kind": "book", "format": "audiobook", "title": "Strike Out", "author": "Somebody Else", "match_rank": 1,
+     "identity_id": "apple:audiobook:3"},
+]
+
+
+def _groups(page) -> list[str]:
+    return page.eval_on_selector_all(".find-work-group", "els => els.filter(e => e.checkVisibility()).map(e => e.dataset.kind)")
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_books_and_audiobooks_filter_and_say_what_they_hold(find, width):
+    """#10604: each filter shows its own titles, with a source link and no way to play them."""
+    page = find.page
+    page.set_viewport_size({"width": width, "height": 800})
+    _search(page, "strike running grave", LINKED)
+    assert _groups(page) == ["show", "book", "audiobook"]
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    books, audiobooks = (page.locator(f"#findChips button[data-kind={kind}]") for kind in ("book", "audiobook"))
+    if width < 521:
+        page.get_by_role("button", name="More filters").click()
+    books.click()
+    expect(books).to_have_attribute("aria-pressed", "true")
+    assert _groups(page) == ["book"]
+    expect(page.locator("#findStatus")).to_have_text(
+        "Shared libraries do not list books. Any titles SmartFind found online are listed below.")
+    audiobooks.click()
+    expect(books).to_have_attribute("aria-pressed", "false")
+    assert _groups(page) == ["audiobook"]
+    rows = page.locator(".find-work-group[data-kind=audiobook] li.queue-item")
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_contain_text("Audiobook edition of the book “The Running Grave”")
+    expect(rows.last).not_to_contain_text("edition of")
+    rows.first.locator("summary").click()
+    link = rows.first.get_by_role("link")
+    expect(link).to_have_attribute("href", "https://books.apple.com/gb/audiobook/the-running-grave/id2")
+    expect(rows.first).to_contain_text("file availability not established")
+    expect(page.locator(".find-work-catalogue button")).to_have_count(0)
+    audiobooks.click()
+    assert _groups(page) == ["show", "book", "audiobook"]
+
+
+@pytest.mark.parametrize("state, text", [
+    ("searched", "No audiobooks found online for this search."),
+    ("partial", "No audiobooks found online so far. The lookup is not complete."),
+])
+def test_the_audiobook_filter_says_when_there_are_none(find, state, text):
+    page = find.page
+    page.route("**/api/search/magnets/stream", lambda route: _answer(route, LINKED[:2], books=state))
+    page.locator("#findInput").fill("strike")
+    page.locator("#magnetSearch").click()
+    page.locator(".find-work-group:visible").first.wait_for()
+    page.locator("#findChips button[data-kind=audiobook]").click()
+    none = page.get_by_text(text)
+    expect(none).to_be_visible()
+    page.locator("#findChips button[data-kind=show]").click()
+    expect(none).to_have_count(0)
+    assert _groups(page) == ["show"]
+    page.locator("#findInput").fill("")
+    page.locator("#findChips button[data-kind=book]").click()
+    expect(page.locator("#findStatus")).to_have_text(
+        "Shared libraries do not list books. Type a title or an author, then select SmartFind to look it up online.")
+
+
+def test_a_book_and_its_tv_series_name_each_other_only_when_linked(find):
+    page = find.page
+    _search(page, "strike running grave", LINKED)
+    shows = page.locator(".find-work-group[data-kind=show] li.queue-item")
+    expect(shows.first.locator(".find-work-link")).to_have_text("TV series of the book “The Running Grave”")
+    expect(shows.last.locator(".find-work-link")).to_have_count(0)
+    link = page.locator(".find-work-group[data-kind=book] .find-work-link")
+    expect(link).to_have_text("Book of the TV series “Strike” · Also an audiobook")
+    expect(link).to_be_visible()
+
+
+def test_a_show_searched_by_name_says_only_its_first_episode_was_asked_for(find):
+    page = find.page
+    row = {"id": "a" * 40, "title": "Strike.S01E01.720p", "kind": "show", "addon": True}
+
+    def answer(route):
+        named = "S0" in route.request.post_data_json["q"]
+        final = {"results": [row], "works": LINKED[:1], **({} if named else {"episode_assumed": True})}
+        route.fulfill(content_type="text/event-stream",
+                      body=f"event: final\ndata: {json.dumps(final)}\n\nevent: done\ndata: {{}}\n\n")
+
+    page.route("**/api/search/magnets/stream", answer)
+    page.locator("#findInput").fill("strike")
+    page.locator("#findSubmit").click()
+    note = page.locator("#magnetEpisodeNote")
+    expect(note).to_be_visible()
+    expect(note).to_contain_text("You named no episode, so your addons were asked for season 1, episode 1 only.")
+    page.locator("#findInput").fill("strike S02E01")
+    expect(note).to_be_hidden()
+    page.locator("#findSubmit").click()
+    expect(page.locator("#magnetResults .queue-item")).to_have_count(1)
+    expect(note).to_be_hidden()

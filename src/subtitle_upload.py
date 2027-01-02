@@ -19,7 +19,8 @@ from subtitle_encoding import SubtitleEncodingError, _clock, _read_regular, deco
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_UPLOAD_CUES = 20_000
 MAX_UPLOAD_CUE_CHARS = 4096
-_UPLOAD_SRT_TIME = re.compile(r"([0-9]{2,3}):([0-9]{2}):([0-9]{2}),([0-9]{3})")
+_UPLOAD_SRT_TIME = re.compile(r"([0-9]{1,3}):([0-9]{2}):([0-9]{2})[,.]([0-9]{3})")
+_VTT_HEADER_LINE = re.compile(r"[A-Za-z][A-Za-z0-9-]*:[^\n]*")  # "Kind: captions", as YouTube writes
 _UPLOAD_VTT_TIME = re.compile(r"(?:([0-9]{2,3}):)?([0-9]{2}):([0-9]{2})\.([0-9]{3})")
 
 
@@ -57,6 +58,8 @@ def normalize_uploaded_sidecar(data: bytes, suffix: str) -> bytes:
         header, separator, text = text.partition("\n")
         if not separator or not re.fullmatch(r"WEBVTT(?:[ \t][^\n]*)?", header):
             raise SubtitleEncodingError("Missing WebVTT header")
+        while (line := text.partition("\n")[0]) and "-->" not in line and _VTT_HEADER_LINE.fullmatch(line):
+            text = text.partition("\n")[2]
         if not text.startswith("\n"):
             raise SubtitleEncodingError("WebVTT header must end with a blank line")
     else:
@@ -94,7 +97,7 @@ def normalize_uploaded_sidecar(data: bytes, suffix: str) -> bytes:
         body = html.unescape(body)
         body = re.sub(r"<[^<>\n]*>|\{[^{}\n]*\}", "", body)
         body = "\n".join(line.strip(" \t") for line in body.split("\n"))
-        if (not body.strip() or "-->" in body or "<" in body or ">" in body
+        if (not body.strip() or "-->" in body or "<" in body
                 or "{" in body or "}" in body or html.unescape(body) != body
                 or any(not line.strip() for line in body.split("\n"))
                 or any((ord(ch) < 32 and ch not in "\t\n") or 127 <= ord(ch) <= 159 for ch in body)):

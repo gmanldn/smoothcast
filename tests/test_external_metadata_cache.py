@@ -679,3 +679,187 @@ def test_direct_provider_record_cannot_claim_or_refresh_qualified_alias(tmp_path
     assert result["runtime"] == 5400
     assert result["match_basis"] == "exact_title_year_unique"
     assert result["observed_at"] == NOW
+
+
+def _sparse_race_record():
+    return {"kind": "film", "title": "The Great Race", "year": 1965,
+            "provider": "Wikidata", "imdb_id": "tt0059243",
+            "confidence": 0.99, "match_basis": "exact_title_year_unique",
+            "runtime": 9600, "description": None, "genres": []}
+
+
+def test_sparse_film_retry_supplements_only_corroborated_missing_work_facts(tmp_path):
+    import external_metadata_cache as metadata
+
+    now, calls = [NOW], []
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "the great race", 1965, 0)
+    cache = MetadataCache(path, clock=lambda: now[0])
+    sparse = _sparse_race_record()
+    assert cache.put(query, sparse)
+
+    def lookup(q, cancelled):
+        calls.append(q)
+        return _film(123, "The Great Race", year=1965, description="A race around the world.") | {
+            "imdb_id": sparse["imdb_id"], "runtime": 9000}
+
+    def resolve(network=True):
+        return metadata.resolve_public_catalogue(query, cache=MetadataCache(path, clock=lambda: now[0]),
+                                                 lookup=lookup, cancelled=lambda: False, network=network)
+
+    assert resolve()["description"] is None and not calls
+    now[0] += metadata._SPARSE_RECHECK
+    assert resolve(False)["description"] is None and not calls
+    record = resolve()
+    assert record["identity_id"] == "imdb:title:" + sparse["imdb_id"]
+    assert record["description"] == "A race around the world." and record["genres"] == ["Drama"]
+    assert record["runtime"] == 9600 and record["field_observed_at"]["runtime"] == NOW
+    assert record["provenance"]["description"] == "Apple"
+    assert record["field_observed_at"]["description"] == now[0]
+    now[0] += metadata._SPARSE_RECHECK
+    assert resolve()["description"] == record["description"] and calls == [query]
+
+
+def test_sparse_film_failure_is_bounded_across_cache_instances(tmp_path, monkeypatch):
+    import external_metadata_cache as metadata
+
+    now, ticks, calls = [NOW], [100.0], []
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "the great race", 1965, 0)
+    cache = MetadataCache(path, clock=lambda: now[0])
+    assert cache.put(query, _sparse_race_record())
+    now[0] += metadata._SPARSE_RECHECK
+    monkeypatch.setattr(metadata.time, "monotonic", lambda: ticks[0])
+
+    def lookup(q, cancelled):
+        calls.append(q)
+        raise TimeoutError("provider unavailable")
+
+    def resolve():
+        return metadata.resolve_public_catalogue(query, cache=MetadataCache(path, clock=lambda: now[0]),
+                                                 lookup=lookup, cancelled=lambda: False, network=True)
+
+    assert resolve()["runtime"] == 9600 and calls == [query]
+    ticks[0] += metadata._SPARSE_RECHECK - 1
+    assert resolve()["runtime"] == 9600 and calls == [query]
+    ticks[0] += 1
+    assert resolve()["runtime"] == 9600 and calls == [query, query]
+    assert cache.get(query)["observed_at"] == NOW
+
+
+def test_sparse_retry_does_not_merge_distinct_provider_editions(tmp_path):
+    import external_metadata_cache as metadata
+
+    now = [NOW]
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: now[0])
+    query = ("film", "the great race", 1965, 0)
+    record = _film(123, "The Great Race", year=1965, description=None) | {
+        "imdb_id": "tt0059243", "genres": []}
+    assert cache.put(query, record)
+    now[0] += metadata._SPARSE_RECHECK
+    result = metadata.resolve_public_catalogue(
+        query, cache=cache, lookup=lambda q, c: dict(record, provider_id=456, description="Other edition."),
+        cancelled=lambda: False, network=True)
+    assert result is None and cache.get(query) is None
+    assert cache.get_identity("apple:movie:123")["description"] is None
+    assert cache.get_identity("apple:movie:456")["description"] == "Other edition."
+
+
+def test_sparse_cross_provider_retry_preserves_existing_synopsis(tmp_path):
+    import external_metadata_cache as metadata
+
+    now = [NOW]
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: now[0])
+    query = ("film", "the great race", 1965, 0)
+    record = _sparse_race_record() | {"description": "Existing verified description."}
+    assert cache.put(query, record)
+    now[0] += metadata._SPARSE_RECHECK
+    result = metadata.resolve_public_catalogue(
+        query, cache=cache,
+        lookup=lambda q, c: _film(123, "The Great Race", year=1965, description="Different wording.") | {
+            "imdb_id": record["imdb_id"], "genres": ["Comedy"]},
+        cancelled=lambda: False, network=True)
+    assert result["description"] == record["description"] and result["genres"] == ["Comedy"]
+    assert result["field_observed_at"]["description"] == NOW
+    assert result["provenance"]["description"] == "Wikidata"
+
+
+def test_sparse_cross_provider_retry_rejects_conflicting_work_identity(tmp_path):
+    import external_metadata_cache as metadata
+
+    now = [NOW]
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: now[0])
+    query = ("film", "the great race", 1965, 0)
+    record = _sparse_race_record()
+    assert cache.put(query, record)
+    now[0] += metadata._SPARSE_RECHECK
+    result = metadata.resolve_public_catalogue(
+        query, cache=cache, lookup=lambda q, c: _film(123, "The Great Race", year=1965) | {
+            "imdb_id": "tt0000001"},
+        cancelled=lambda: False, network=True)
+    assert result is None and cache.get(query) is None
+    assert cache.get_identity("imdb:title:" + record["imdb_id"])["description"] is None
+    assert cache.get_identity("apple:movie:123")["imdb_id"] == "tt0000001"
+
+
+def test_sparse_retry_cancellation_does_not_poison_retry_or_write(tmp_path):
+    import external_metadata_cache as metadata
+
+    now, stopped = [NOW], [False]
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: now[0])
+    query = ("film", "the great race", 1965, 0)
+    record = _sparse_race_record()
+    assert cache.put(query, record)
+    now[0] += metadata._SPARSE_RECHECK
+
+    def lookup(q, cancelled):
+        stopped[0] = True
+        return record | {"description": "Cancelled result."}
+
+    assert metadata.resolve_public_catalogue(query, cache=cache, lookup=lookup,
+                                              cancelled=lambda: stopped[0], network=True) is None
+    assert cache.get(query)["description"] is None
+    stopped[0] = False
+    result = metadata.resolve_public_catalogue(
+        query, cache=cache, lookup=lambda q, c: record | {"description": "Verified description.", "genres": ["Comedy"]},
+        cancelled=lambda: stopped[0], network=True)
+    assert result["description"] == "Verified description." and result["genres"] == ["Comedy"]
+
+
+def test_search_limit_counts_valid_records_not_corrupt_candidates(tmp_path):
+    path = tmp_path / "metadata.sqlite3"
+    cache = MetadataCache(path, clock=lambda: NOW)
+    assert cache.put_identity(_film(801, "Night Crossing"))
+    assert cache.put_identity(_film(802, "Night Crossing") | {"confidence": 0.93})
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE external_metadata_v2 SET metadata=? WHERE identity_id=?",
+                   ("{invalid", "apple:movie:801"))
+    assert [row["identity_id"] for row in cache.search("night", limit=1)] == ["apple:movie:802"]
+
+
+def test_expired_fts_candidate_does_not_hide_live_description_match(tmp_path):
+    now = [NOW]
+    path = tmp_path / "metadata.sqlite3"
+    cache = MetadataCache(path, clock=lambda: now[0])
+    query = ("film", "Night Crossing", 2024, 0)
+    assert cache.put(query, _film(801, "Night Crossing", description="An alpine lantern."))
+    now[0] += TTL - 10
+    assert cache.put(query, _film(801, "Night Crossing", description=None))
+    assert cache.put_identity(_film(802, "Other Film", description="Another alpine lantern.") |
+                              {"confidence": 0.93})
+    now[0] += 10
+    with sqlite3.connect(path) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='external_metadata_fts'").fetchone():
+            return  # this SQLite build supports only title-prefix search
+    assert [row["identity_id"] for row in cache.search("alpine lantern", limit=1)] == ["apple:movie:802"]
+
+
+def test_non_fts_search_checks_all_tokens_before_applying_limit(tmp_path):
+    path = tmp_path / "metadata.sqlite3"
+    cache = MetadataCache(path, clock=lambda: NOW)
+    assert cache.put_identity(_film(801, "Night Crossing"))
+    assert cache.put_identity(_film(802, "Night Garden") | {"confidence": 0.93})
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE IF EXISTS external_metadata_fts")
+    assert [row["identity_id"] for row in cache.search("night garden", limit=1)] == ["apple:movie:802"]
+    assert cache.search("night impossible") == []

@@ -122,17 +122,23 @@ SETTING_WHY: dict[str, str] = {
     "music_autogain": "tracks play at very different volumes back to back.",
     "eq_bypass": "you want to hear the original sound for a moment without losing your EQ curve.",
     "external_duration_lookup": "a YouTube cast shows no length or scrubber.",
+    "transcribe_unasked": "the text is ready when a film starts.",
+    "speech_model": "how many words a transcript gets wrong, and how long it takes.",
+    "keep_transcripts": "a long film need not be transcribed again after a restart or when it comes back.",
     "external_title_duration_lookup": "casts from other apps show no poster, year or length.",
     "burn_subs": "your TV cannot show separate captions.",
     "auto_theme": "you want a light screen by day and a dark one at night without switching.",
     "autonext": "you want films, episodes or music to continue in queue order without another click.",
     "skip_intro_auto": "you watch a series back to back and never want to press Skip intro.",
+    "auto_transcript": "you want every film's words on Live without pressing Start transcript.",
     "loop": "you want one film or song to repeat, such as background video.",
     "loop_all": "you want the whole queue to start again when it ends.",
     "auto_shutdown": "SmoothCast should close itself once the last film ends.",
     "notifications": "you want a record of finished, failed or offline events to look back on.",
     "show_cover_art": "you want album art on the Live pane and the TV.",
     "portal_screens": "phones and TVs in the house should act as screens or speakers.",
+    "portal_https": "phones should sing into karaoke, or you want the room's traffic encrypted.",
+    "tv_apps": "a TV has a Jellyfin app you would like to browse and play this library with.",
     "house_pin_enabled": "people you do not trust share your Wi-Fi.",
     "portal_link_youtube": "you want to add authorised YouTube links from the browser.",
     "portal_link_magnet": "you want to add authorised public torrents from the browser.",
@@ -440,6 +446,28 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": True,
         "apply_timing": "Applies to the next external video.",
     },
+    "transcribe_unasked": {
+        "group": "Captions",
+        "title": "Transcribe films in Up Next by itself",
+        "description": "Reads the speech of every film on this computer that joins Up Next, one after another, without anybody pressing Transcribe. It waits while a film is prepared for the TV. It keeps about two processor cores busy, so a laptop gets warm and its battery empties faster. Needs the speech engine, which is never installed by itself.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies immediately.",
+    },
+    "speech_model": {
+        "group": "Captions",
+        "title": "Speech model for transcripts",
+        "description": "A more accurate model makes fewer mistakes, most of all outside English; for several people talking in English the difference is small. The more accurate one takes about two to four times as long and needs 1.7 GB of free memory, the most accurate about five times and 2.7 GB; it can write a line where nobody speaks. Each is a separate download, made only when you press its button. Texts that are finished stay as they are.",
+        "kind": "choice", "default": "standard",
+        "choices": (("Standard", "standard"), ("More accurate, slower", "small"), ("Most accurate, slowest", "turbo")),
+        "apply_timing": "Applies to the next film that is transcribed.",
+    },
+    "keep_transcripts": {
+        "group": "Captions",
+        "title": "Keep transcripts on this computer",
+        "description": "Keeps the text of transcribed films in a private folder on this computer, so it is there again after a restart and when a film comes back. Everyone in the room can read it while its film is there. Sound is not kept and nothing is sent anywhere. Switching this off deletes every kept transcript.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies immediately.",
+    },
     "external_title_duration_lookup": {
         "group": "Shared room",
         "title": "Look up media details and artwork",
@@ -497,6 +525,15 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "web_only": True, "default": False,
         "apply_timing": "Applies from the next intro.",
     },
+    "auto_transcript": {
+        "group": "Queue behaviour",
+        "title": "Transcribe films automatically",
+        "description": "Off by default. Starts the live transcript by itself when a film file on this computer "
+                       "plays. It uses the processor while it runs, and needs the speech engine from Smart "
+                       "Subtitles. YouTube videos still need Start transcript.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies to the film playing now. Switching it off stops a transcript it started.",
+    },
     "loop": {
         "group": "Queue behaviour",
         "title": "Repeat current film",
@@ -549,6 +586,22 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
     },
+    "tv_apps": {
+        "group": "Shared room",
+        "title": "Answer Jellyfin apps on TVs",
+        "description": "Jellyfin apps on this network can sign in, browse your shared library folders and play from them. "
+                       "Once it is on, the Mesh tab shows what to do on the TV, under Screens.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies within a few seconds.",
+    },
+    "portal_https": {
+        "group": "Shared room",
+        "title": "Also serve the room over HTTPS",
+        "description": "Lets phones use their microphone for karaoke. Needs a certificate your devices already trust; "
+                       "the plain address keeps working.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies after a room restart.",
+    },
     "house_pin_enabled": {
         "group": "Shared room",
         "title": "Require a house PIN to join",
@@ -559,7 +612,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "portal_link_youtube": {
         "group": "Shared room",
         "title": "Let guests acquire YouTube links",
-        "description": "Authorised single videos only. Requires yt-dlp, FFprobe and an isolated host worker. "
+        "description": "Authorised single videos only. Downloads need an isolated worker. "
                        "Takes effect after a room restart.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
@@ -567,7 +620,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "portal_link_magnet": {
         "group": "Shared room",
         "title": "Let guests acquire BitTorrent magnets",
-        "description": "Authorised public torrents only. Requires aria2c, FFprobe and an isolated host worker "
+        "description": "Authorised public torrents only; Linux only for now, and on Ubuntu only from the .deb package. Requires aria2c, FFprobe and an isolated host worker "
                        "with restricted network access. Takes effect after a room restart.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
@@ -704,13 +757,13 @@ WITHHELD_CONTROLS: dict[str, HostControl] = {
 # admission. Every other catalogue key is a shared media/appearance control that
 # a later guest-readable route may expose; tests keep this list exhaustive.
 HOST_ADMIN_KEYS: frozenset[str] = frozenset({
-    "portal_port", "hls_port", "house_pin_enabled", "portal_screens",
+    "portal_port", "hls_port", "house_pin_enabled", "portal_screens", "tv_apps", "portal_https",
     "portal_link_youtube", "portal_link_magnet",
     "mesh_remote_acquisition", "mesh_accept_acquisition", "mesh_cache_gb", "mesh_backups",
     "cache_cap_mb", "auto_shutdown", "lower_ffmpeg_priority",
     "update_channel", "check_release_updates", "release_check_verify",
-    "auto_update_installed", "external_duration_lookup",
-    "external_title_duration_lookup", "prefetch_next_item",
+    "auto_update_installed", "external_duration_lookup", "auto_transcript",
+    "external_title_duration_lookup", "prefetch_next_item", "keep_transcripts", "transcribe_unasked", "speech_model",
 }) - WITHHELD_CONTROLS.keys()
 SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
 # The sound controls guests may also change (owner 2026-12-25). Nothing else is writable by a guest.
@@ -1010,6 +1063,7 @@ SETTINGS_JUMP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Room and receivers", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel")),
     ("Torrent sources and trackers", ("magnetSettingsPanel",)),
     ("Online film discovery", ("tmdbPanel",)),
+    ("Media servers in this home", ("mediaServersPanel",)),
     ("Maintenance and diagnostics", ("hostMaintenance", "hostTransfer")),
     ("Kept on the computer", ("hostLocalSettings",)),
 )
@@ -1157,6 +1211,8 @@ def web_overview_html() -> str:
     import portal_host_folders_panel  # deferred: keeps this module import-light
     import portal_host_maintenance
     import portal_host_transfer_panel
+    import portal_speech_model
+    import portal_transcript_kept
     return ("".join(sections) + host_controls_html() + portal_host_folders_panel.panel_html()
-            + portal_host_maintenance.panel_html() + portal_host_transfer_panel.panel_html()
+            + portal_transcript_kept.panel_html() + portal_speech_model.panel_html() + portal_host_maintenance.panel_html() + portal_host_transfer_panel.panel_html()
             + host_local_html())

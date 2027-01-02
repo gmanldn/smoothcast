@@ -23,6 +23,7 @@ import threading
 import time
 
 import error_log
+import fingerprint
 import growing_http
 from portal_upload_names import UploadError, _safe_name
 import room_checkpoint
@@ -68,6 +69,16 @@ def mark(root: Path, upload) -> None:
     except (OSError, ValueError):
         error_log.log_throttled("Guest upload marker failed", "A guest upload could not be marked",
                                 code="upload.retention_sweep_failed")
+
+
+def note_key(root: Path, path: Path) -> None:
+    """Before the 14-day rule deletes ``path``, record which mesh cache copy is then owed (#10563).
+
+    Raises OSError when the key cannot be saved: the caller keeps the file and tries again later.
+    """
+    row = _read(marker_path(root, path.stem))
+    if row is not None and fingerprint.valid_key(row.get("key")) is None:
+        _write(root, {**row, "key": fingerprint.quick_hash(path)})
 
 
 @contextmanager
@@ -163,12 +174,21 @@ def _settled(manager, upload_id: str, upload) -> bool:
             and upload.committed == upload.size and upload.early_cast != "requested")
 
 
+def _upload_files(manager, upload_id: str, suffix: str) -> list[Path]:
+    return [manager.root / f"{upload_id}{suffix}", manager._partial_path(upload_id),
+            manager._partial_path(upload_id, storage_only=True)]
+
+
+def _paths(manager, row: dict) -> list[Path]:
+    """Every name the upload's bytes can have in the upload folder."""
+    _name, suffix, _audio = _safe_name(row["name"])
+    return _upload_files(manager, row["id"], suffix)
+
+
 def _files(manager, row: dict) -> list[Path] | None:
     """The upload's present files, or None when any is not plainly this finished upload."""
-    _name, suffix, _audio = _safe_name(row["name"])
     present = []
-    for path in (manager.root / f"{row['id']}{suffix}", manager._partial_path(row["id"]),
-                 manager._partial_path(row["id"], storage_only=True)):
+    for path in _paths(manager, row):
         try:
             info = path.lstat()
         except FileNotFoundError:
@@ -177,6 +197,40 @@ def _files(manager, row: dict) -> list[Path] | None:
             return None
         present.append(path)
     return present
+
+
+def _still_shared(manager, row: dict, key: str) -> bool:
+    """Whether another upload still here has the same film, so also the same mesh cache copy.
+
+    The files decide: the 14-day rule leaves its uploads listed. Any doubt keeps the copy.
+    """
+    try:
+        for record in manager._media_catalogue().list():
+            if record.media_id == row["id"] or record.byte_length != row["size"]:
+                continue
+            _name, suffix, _audio = _safe_name(record.display_name, allow_other=True)
+            for path in _upload_files(manager, record.media_id, suffix):
+                try:
+                    if fingerprint.quick_hash(path) == key:
+                        return True
+                except FileNotFoundError:
+                    continue
+    except (OSError, ValueError, sqlite3.Error, UploadError):
+        return True
+    return False
+
+
+def _copies_forgotten(manager, row: dict) -> bool:
+    """Whether neither the mesh cache nor the browser conversions keep a deleted upload's film.
+
+    A copy in use, or shared with another upload, waits and does not hold up the other kind.
+    The marker stays meanwhile, so the copy still goes after the last such upload.
+    """
+    key = fingerprint.valid_key(row.get("key"))
+    cached = (key is None or manager.forget_copy is None
+              or not _still_shared(manager, row, key) and manager.forget_copy(key))
+    converted = manager.forget_prepared is None or manager.forget_prepared(_paths(manager, row))
+    return cached and converted
 
 
 def _tidy_one(manager, path: Path, row: dict, held: set[str], now: float) -> None:
@@ -193,7 +247,7 @@ def _tidy_one(manager, path: Path, row: dict, held: set[str], now: float) -> Non
         if present is None:
             return
         if not present:
-            if upload is None:
+            if upload is None and _copies_forgotten(manager, row):
                 path.unlink(missing_ok=True)  # already deleted another way
             return
         if row["free_since"] is None or row["free_since"] > now:
@@ -211,8 +265,13 @@ def _tidy_one(manager, path: Path, row: dict, held: set[str], now: float) -> Non
         if _recently_served(manager, upload_id, now):
             return
         _name, suffix, _audio = _safe_name(row["name"])
+        # The mesh cache holds the same film under its content key. Record that key first:
+        # once the upload has gone, a restart could not work out which copy is still owed.
+        row = {**row, "key": fingerprint.quick_hash(present[0])}
+        _write(manager.root, row)
         manager._remove_idle_media(upload_id, row["name"], suffix, upload)
-        path.unlink(missing_ok=True)  # last, so a failed delete is retried
+        if _copies_forgotten(manager, row):
+            path.unlink(missing_ok=True)  # last, so a failed delete is retried
     finally:
         if upload is not None:
             upload.lock.release()

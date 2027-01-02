@@ -7,11 +7,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import threading
 
+import link_auto
 import link_provision
+import link_tools
+import link_ubuntu_limit
 
 _LOCK = threading.Lock()
 
@@ -27,6 +29,9 @@ def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bo
             ("curl", provider.search_curl, "--version"),
         ) if path
     }
+    packaged = launcher == link_provision.packaged_launcher()
+    if packaged:
+        candidates.pop("curl", None)  # only for magnet search, and not part of the package
     peer = link_provision.is_peer_launcher(launcher)
     if peer and provider.tools.get("magnet"):
         candidates["aria2c"] = (provider.tools["magnet"], "--version")
@@ -40,7 +45,7 @@ def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bo
         return True, ("BitTorrent worker already qualified; restart the room if downloads remain unavailable."
                       if require_peer else "Search isolation already qualified.")
     identity = probe._identity(launcher)
-    result = probe.qualify(launcher, python=str(Path(sys.executable).resolve()))
+    result = probe.qualify(launcher, python="" if packaged else str(Path(link_provision.interpreter()).resolve()))
     if not result.verified:
         return False, "Search isolation failed: " + result.detail
     engines, observed = {}, {}
@@ -54,7 +59,7 @@ def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bo
             try:
                 done = subprocess.run([launcher, path, flag], cwd=staging,
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL, timeout=10, check=False)
+                                      stderr=subprocess.DEVNULL, timeout=40 if packaged else 10, check=False)
             except (OSError, subprocess.TimeoutExpired):
                 continue
             if done.returncode == 0 and before == probe._identity(path):
@@ -84,8 +89,24 @@ def prepare_room(provider, *, metadata=False) -> tuple[bool, str]:
         return bool(provider.search_available() or provider.magnet_search_available()), (
             "Using owner-configured link isolation.")
     with _LOCK:
-        ok, message = link_provision.install()
+        automatic = link_auto.wanted(provider.kinds)
+        # A worker that already runs with the system's slirp4netns goes on; Keeper moves it to ours.
+        ready = not link_tools.to_fetch() and (
+            not link_tools.awaited() or link_provision.is_peer_launcher(str(link_provision.wrapper_path())))
+        if automatic and ready and not link_auto.lacking(provider):
+            ok, message = link_provision.install(peer=True)
+            if ok:
+                ok, message = _qualify_builtin(provider, message, require_peer=True)
+            if ok:
+                provider.launcher = link_provision.default_launcher()
+                link_auto.say("ready")
+                return ok, message
+            link_auto.failed(message)
+        # Until the peer launcher passes, the web-only one keeps search and YouTube working.
+        ok, message = link_provision.install(peer=False) if automatic else link_provision.install()
         if not ok:
+            if link_ubuntu_limit.namespace_block():
+                provider.launcher = ""  # one set up before Ubuntu's limit came on cannot run now
             return False, message
         ok, message = _qualify_builtin(provider, message)
         if ok:
@@ -99,8 +120,15 @@ def setup_and_qualify(*, peer=None) -> tuple[bool, str]:
 
     if peer is True and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
         return False, "Custom isolation launcher configured; qualify its BitTorrent worker separately."
+    block = link_ubuntu_limit.namespace_block()
+    if not block:
+        try:  # before the lock: a slow connection must not keep the room from preparing search and YouTube
+            link_tools.fetch_missing(link_tools.OWN if peer is True else ("bwrap",))
+        except link_tools.FetchError as exc:
+            return False, str(exc)
     with _LOCK:
-        if peer is True:
+        if peer is True and not block:  # else no package can help
+            link_auto.choose_http(False)
             missing = link_acquisition.peer_engine_preflight(link_acquisition.CommandProvider())
             if missing:
                 return False, missing
@@ -108,7 +136,11 @@ def setup_and_qualify(*, peer=None) -> tuple[bool, str]:
         if not ok:
             return False, message
         provider = link_acquisition.CommandProvider(launcher=message)
-        return _qualify_builtin(provider, message, require_peer=True) if peer is True else _qualify_builtin(provider, message)
+        if peer is not True:
+            return _qualify_builtin(provider, message)
+        ok, message = _qualify_builtin(provider, message, require_peer=True)
+        link_auto.say("ready") if ok else link_auto.failed(message)
+        return ok, message
 
 
 def start_setup(on_done, *, peer=None) -> None:

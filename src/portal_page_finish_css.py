@@ -134,11 +134,10 @@ CSS += r"""
 #queuePanel .queue-management #queueFeedback{margin:var(--sc-space-xs) 0 0;overflow-wrap:anywhere}
 /* Keep the live region mounted for assistive technology, with no idle visual footprint. */
 #queuePanel #queueFeedback:empty{position:absolute;width:1px;height:1px;min-height:0;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{min-width:0;margin:0;padding:var(--sc-space-sm) 0;border:0;border-radius:0;background:transparent;box-shadow:none}
-#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{border-top:var(--hair)}
+#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>.queue-transfer-summary{min-width:0;margin:0;padding:var(--sc-space-sm) 0;border:0;border-radius:0;background:transparent;box-shadow:none}
+#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>.queue-transfer-summary{border-top:var(--hair)}
 #queuePanel .queue-contribution>.queue-transfer-summary{padding-bottom:0}
 #queuePanel .queue-contribution .transfer-journey{border:0;border-top:var(--hair);border-radius:0;background:transparent;padding:var(--sc-space-sm) 0;margin:var(--sc-space-sm) 0}
-#queuePanel .queue-contribution #linkAcquisition>summary{min-height:44px}
 @media(max-width:560px){
   #queuePanel .queue-management-row{align-items:flex-start}
   #queuePanel .queue-management #queueSelectionCount{flex:1 1 100%}
@@ -269,7 +268,7 @@ CSS += r"""
 #queuePanel #uploadCard>.toggle{grid-column:1;margin:0;min-width:0}
 #queuePanel #uploadCard>.actions{grid-column:2;margin:0;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);justify-content:flex-end;min-width:0}
 #queuePanel #uploadCard>.actions>button{flex:0 1 auto;min-height:44px;width:auto;max-width:100%;white-space:normal}
-#queuePanel #queueTransferDiagnostics,#queuePanel #queueContribution>#linkAcquisition,#queuePanel #queueAddToolbar #queueHelp{margin:0;padding:0;min-width:0;border:0;background:transparent;box-shadow:none}
+#queuePanel #queueTransferDiagnostics,#queuePanel #queueAddToolbar #queueHelp{margin:0;padding:0;min-width:0;border:0;background:transparent;box-shadow:none}
 #queuePanel #queueTransferDiagnostics>summary,#queuePanel #queueContribution>details>summary{min-height:44px;align-content:center;font-size:.85rem;color:var(--muted)}
 #queuePanel #queueContribution details summary{min-height:44px;align-content:center;overflow-wrap:anywhere}
 #queuePanel #queueContribution :is(p,dd,li,summary,button){min-width:0;overflow-wrap:anywhere}
@@ -296,7 +295,6 @@ CSS += r"""
 #queuePanel #uploadCard[data-review="active"]>.toggle{align-self:center}
 #queuePanel #uploadCard>.toggle .field-hint{font-weight:400}
 #queuePanel #queue{min-width:0}
-#queuePanel #linkAcquisition[open] #linkForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-xs) var(--sc-space-sm);align-items:center}
 #queuePanel #linkForm>label[for="linkInput"]{grid-column:1/-1;margin:0}
 #queuePanel #linkForm>#linkInput{grid-column:1/-1;min-width:0;margin:0}
 #queuePanel #linkForm>.toggle{margin:0;min-width:0}
@@ -308,14 +306,13 @@ CSS += r"""
 #queuePanel #queueAddToolbar #queueHelp>summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 #queuePanel #queueAddToolbar #queueHelp[open]{flex-basis:100%}
 #queuePanel #queueAddToolbar #queueHelp>.help-body{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
-#queuePanel #queueContribution:not(:has(>#uploadCard:not([hidden]),>#linkAcquisition:not([hidden]))){margin:0;padding:0;border:0}
+#queuePanel #queueContribution:not(:has(>#uploadCard:not([hidden]))){margin:0;padding:0;border:0}
 @media(max-width:640px){
  #queuePanel #queueContribution{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
  #queuePanel #queueContribution>#uploadCard[data-review="active"]{grid-template-columns:minmax(0,1fr)}
  #queuePanel #queueContribution>#uploadCard[data-review="idle"]{grid-column:auto}
  #queuePanel #queueContribution>#uploadCard[data-review="idle"]:has(#queueTransferDiagnostics[open]),#queuePanel #queueContribution>#uploadCard[data-review="idle"]:has(#uploadStatus:not(:empty)){grid-column:1/-1}
  #queuePanel #uploadCard[data-review="active"]>.actions{grid-column:1/-1}
- #queuePanel #linkAcquisition[open] #linkForm{grid-template-columns:minmax(0,1fr)}
  #queuePanel #linkForm>#linkSubmit{width:100%}
 }
 """
@@ -478,8 +475,49 @@ CSS += r"""
 #dashboard #findPanel #findInfo{margin-inline-start:auto}
 @media(max-width:520px){#dashboard #findPanel #findSubmit{padding-inline:var(--sc-space-sm)}}
 @media(max-width:400px){#dashboard #findPanel .find-field{padding-inline-start:var(--sc-space-xs);gap:0}#dashboard #findPanel #findInput{padding-inline:var(--sc-space-xs)}}
+/* At 360 px the hint in the box needs this room beside SmartFind. */
+@media(max-width:380px){#dashboard #findPanel #findSubmit{padding-inline:6px!important}#dashboard #findPanel #findInput{padding-inline-end:0}}
 @media(max-width:340px){#dashboard #findPanel .find-field{flex-wrap:wrap;padding-inline:var(--sc-space-xs)}#dashboard #findPanel #findSubmit{flex:1 1 100%}}
 #dashboard #findPanel #findEmpty{padding:0;border:0;background:transparent;box-shadow:none}
+/* One order of results, each with a short first set (#10772). */
+#dashboard #findPanel #findMoreKinds{display:none;min-height:44px;background:transparent;color:var(--text);border:0;box-shadow:none;text-decoration:underline}
+@media(max-width:520px){#dashboard #findPanel #findMoreKinds{display:inline-flex;align-items:center}#dashboard #findPanel #findChips:not([data-all]) :is([data-kind=book],[data-kind=audiobook],[data-kind=video],[data-available]):not([aria-pressed="true"]){display:none}}
+#dashboard #findPanel .find-later,#dashboard #findPanel .find-list .find-later{display:none!important}
+#dashboard #findPanel .find-more{margin:var(--sc-space-xs) 0 var(--sc-space-md)}
+#dashboard #findPanel .find-more[hidden],#dashboard #findPanel #findDownloadNote[hidden]{display:none}
+#dashboard #findPanel .find-more button,#dashboard #findPanel #youtubeMore{width:100%;min-height:44px}
+#dashboard #findPanel .find-more p{margin:0}
+#dashboard #findPanel #findDownloadNote{display:flex;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-xs) 0 0}
+#dashboard #findPanel #findDownloadWhy{min-height:44px;min-width:44px;padding:0 var(--sc-space-sm);border:0;background:transparent;box-shadow:none;color:var(--text);text-decoration:underline}
+#dashboard #findPanel #findInfoPop>.field-hint{margin:var(--sc-space-sm) 0 0;font-size:.8rem}
+#dashboard #findPanel .find-kind{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-xs) 0;color:var(--text)}
+#dashboard #findPanel .find-kind::before{content:"Searched as"}
+#dashboard #findPanel .find-kind[hidden],#dashboard #findPanel .find-kind-menu[hidden]{display:none}
+#dashboard #findPanel .find-kind-menu{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm)}
+#dashboard #findPanel .find-kind button{min-height:44px;border-radius:var(--sc-radius-pill)}
+#dashboard #findPanel .find-kind-menu button[aria-pressed=true]{font-weight:700}
+#dashboard #findPanel #findChips button:not([aria-pressed="true"]){background:transparent;color:var(--text);border:1px solid var(--line);box-shadow:none}
+#dashboard #findPanel:not(:has(#findResults .queue-item)) .find-results-head h3,#dashboard #magnetResultsPanel:not(:has(.queue-item))>h3,#dashboard #youtubeResultsPanel:not(:has(.queue-item))>h3{display:none}
+#dashboard #findPanel #magnetResults:empty,#dashboard #findPanel #youtubeResults:empty,#dashboard #findPanel .find-rows:empty,#dashboard #findPanel .find-progress-results:empty{display:none}
+#dashboard #magnetResultsPanel:not(:has(.queue-item)),#dashboard #youtubeResultsPanel:not(:has(.queue-item)),#dashboard #findMusicPanel,#dashboard #findBooksPanel{padding:0;border:0;background:transparent;box-shadow:none;margin:var(--sc-space-sm) 0}
+#dashboard #findPanel .find-rows,#dashboard #findPanel .find-rows .find-list{grid-template-columns:minmax(0,1fr);gap:0;margin:0;padding:0}
+#dashboard #findPanel .find-rows,#dashboard #findPanel .find-titles:has(>:not([hidden])){border:1px solid var(--line);border-radius:var(--sc-radius-sm);overflow:hidden;margin-bottom:var(--sc-space-sm)}
+#dashboard #findPanel .find-rows .queue-item{flex-direction:row;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);border:0;border-top:1px solid var(--line);border-radius:0;padding:var(--sc-space-xs) var(--sc-space-sm)}
+#dashboard #findPanel .find-rows .queue-item>div:first-child{flex:1 1 0;min-width:0}
+#dashboard #findPanel .find-rows .queue-item strong{display:block;font-size:.9rem;line-height:1.25;overflow-wrap:break-word}
+#dashboard #findPanel .find-rows .queue-actions{flex:0 0 auto;max-width:100%}
+#dashboard #findPanel .find-rows .queue-actions button{width:auto;min-height:44px}
+#dashboard #findPanel .find-rows .find-group-head,#dashboard #findPanel .find-titles .find-group-head{min-height:44px;margin:0;padding:var(--sc-space-xs) var(--sc-space-sm);color:var(--text)}
+/* A phone row is a title beside its tick box, one line of details and one line of buttons. */
+@media(max-width:520px){#dashboard #findPanel .find-group .queue-item,#dashboard #findPanel .find-progress-results .queue-item{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--sc-space-xs) var(--sc-space-xs);padding:var(--sc-space-xs)}#dashboard #findPanel .find-group .queue-item>.find-pick{grid-area:1/1;margin:0}#dashboard #findPanel .find-group .queue-item>div:first-child{grid-area:1/2}#dashboard #findPanel .find-group .queue-item:not(:has(>.find-pick))>div:first-child,#dashboard #findPanel .find-progress-results .queue-item>div:first-child,#dashboard #findPanel .find-group .queue-actions,#dashboard #findPanel .find-progress-results .queue-actions{grid-column:1/-1}#dashboard #findPanel .find-group .queue-actions{width:100%;flex-wrap:wrap;gap:var(--sc-space-xs)}#dashboard #findPanel .find-group .queue-actions button{flex:1 1 auto;padding:var(--sc-space-xs) 6px;font-size:.75rem}}
+/* What the home already holds is one compact line for each title. */
+#dashboard #findPanel #findResults .find-list{grid-template-columns:minmax(0,1fr);gap:0;border:1px solid var(--line);border-radius:var(--sc-radius-sm);overflow:hidden;margin:var(--sc-space-xs) 0 var(--sc-space-sm);padding:0}
+#dashboard #findPanel #findResults .queue-item{flex-direction:row;align-items:center;gap:var(--sc-space-sm);border:0;border-top:1px solid var(--line);border-radius:0;padding:var(--sc-space-xs) var(--sc-space-sm)}
+#dashboard #findPanel #findResults .queue-item:first-child{border-top:0}
+#dashboard #findPanel #findResults .queue-item>div:first-child{flex:1 1 0;min-width:0}
+#dashboard #findPanel #findResults .queue-actions{flex:0 0 auto;flex-wrap:nowrap;gap:var(--sc-space-xs)}
+#dashboard #findPanel #findResults .queue-actions button{width:auto;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm)}
+@media(max-width:520px){#dashboard #findPanel #findResults .queue-actions button{max-width:6.5em;white-space:normal;font-size:.75rem;line-height:1.15}}
 """
 
 
@@ -807,6 +845,12 @@ CSS += r"""
 @media(max-width:480px){
  #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
 }
+/* Compact click-only industry links; no third-party embed or extra card. */
+#playback #nowLinks:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;margin:2px 0;font-size:.78rem;line-height:1.4}
+#playback #nowLinks[data-waiting]{display:flex!important;flex-wrap:wrap;align-items:center;gap:2px 10px;margin:2px 0;font-size:.78rem;line-height:1.4;visibility:hidden}
+#playback #nowLinks a{color:var(--accent);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+#playback #nowLinks a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
 """
 
 # The queue fragment stays last: tests pin that the finish CSS ends with it.

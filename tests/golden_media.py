@@ -33,22 +33,51 @@ class Golden:
     suggests: bool = False  # search completion offers it (films and series only)
     never: tuple = ()  # creators whose works share words with the query but are not it
     artwork: bool = False  # a keyless catalogue offers its cover (films need the TMDB key)
+    also: tuple = ()  # independently identified cross-media works: (kind, title, identity)
+    never_titles: tuple = ()  # provider near matches which are not the named work
+    linked: tuple = ()  # every (book, TV series) pair the reply may link, by identity, and no other
+    refused: tuple = ()  # hosts that would not answer the recording in full; only the film group asks them
+    spoken: str = ""  # the audiobook shown as an edition of the named book
 
 
 DOGMA = dict(kind="film", title="Dogma", year=1999)
-GRAVE = dict(kind="book", title="The Running Grave", creator="Robert Galbraith", year=2023, artwork=True)
+GRAVE = dict(kind="book", title="The Running Grave", creator="Robert Galbraith", year=2023, artwork=True,
+             linked=(("apple:ebook:6448333508", "tvmaze:show:22390"),))
 HYPNOTIZE = dict(kind="music", title="Hypnotize", creator="The Notorious B.I.G.", year=1997, artwork=True)
+WIKIDATA = ("www.wikidata.org",)
 OTHER_HYPNOTIZE = ("System Of A Down", "The White Stripes")
 
 EXAMPLES = (
     Golden("dogma", suggests=True, **DOGMA),
     Golden("dogma kevin smith", **DOGMA),
-    Golden("strike running grave", never=("Richard Denham",), **GRAVE),
-    Golden("the running grave", **GRAVE),
+    Golden("strike running grave", never=("Richard Denham",), also=(("show", "Strike", "tvmaze:show:22390"),),
+           never_titles=("Strike!",), **GRAVE),
+    Golden("the running grave", also=(("show", "Strike", "tvmaze:show:22390"),),
+           never_titles=("Strike!",), **GRAVE),
     Golden("big hypnotise", never=OTHER_HYPNOTIZE, **HYPNOTIZE),
     Golden("b.i.g hypnotise", never=OTHER_HYPNOTIZE, **HYPNOTIZE),
     Golden("notorious big hypnotize", never=OTHER_HYPNOTIZE, **HYPNOTIZE),
     Golden("uk union jack", never=("Val McDermid",)),  # a picture, not the book "Union Jack"
+    # #10604, recorded 1 January 2027. Wikidata, asked about films only, answered some requests and
+    # refused the rest (HTTP 429), so these say nothing about films. One title, two series: only the 2016 one is from the book.
+    Golden("the night manager", kind="book", title="The Night Manager", creator="John le Carré", year=2013,
+           artwork=True, also=(("show", "The Night Manager", "tvmaze:show:2285"),
+                               ("show", "The Night Manager", "tvmaze:show:67063")),
+           linked=(("apple:ebook:727440360", "tvmaze:show:2285"),), spoken="apple:audiobook:1783091798", refused=WIKIDATA),
+    # A misspelling that is also the real name of a song. The series and the book meant are still found.
+    # TVmaze names no author for either series, so no book is linked to one.
+    Golden("dark mater", kind="music", title="Dark Mater", creator="Mensah", year=2011, artwork=True,
+           also=(("show", "Dark Matter", "tvmaze:show:61315"), ("show", "Dark Matter", "tvmaze:show:1819"),
+                 ("book", "Dark Matter", "apple:ebook:1069336628")), refused=WIKIDATA),
+    # An author plus a series, neither of them a title.
+    Golden("michael connelly bosch", kind="show", title="Bosch", year=2015, never_titles=("Bosch: Legacy",),
+           also=(("book", "The Black Echo", "apple:ebook:542194028"),),
+           linked=tuple((f"apple:ebook:{book}", "tvmaze:show:1216") for book in (
+               378483105, 378483435, 378800289, 485026598, 542194028, 1087702608, 1101815907, 1506128148, 1609191639)), refused=WIKIDATA),
+    # A book whose series and audiobook both have another name.
+    Golden("the black echo", kind="book", title="The Black Echo", creator="Michael Connelly", year=2012,
+           artwork=True, also=(("show", "Bosch", "tvmaze:show:1216"),), never_titles=("Bosch: Legacy",),
+           linked=(("apple:ebook:542194028", "tvmaze:show:1216"),), spoken="apple:audiobook:1503413921", refused=WIKIDATA),
 )
 PICTURE_NAME = "UK Union Jack.png"
 
@@ -84,11 +113,12 @@ def _words(text: str) -> set[str]:
     return {re.sub(r"ise$", "ize", word) for word in re.findall(r"[^\W_]{2,}", text)}
 
 
-def assert_well_formed(query: str, works: list) -> None:
+def assert_well_formed(query: str, works: list, related_identities=()) -> None:
     """Every row the page would draw: known group, related, readable, safe, listed once."""
     import external_identify
 
     shown = set()
+    related_identities = set(related_identities)
     for work in works:
         assert work["kind"] in ("film", "show", "music", "book"), work
         assert clean_text(work["title"]), work
@@ -108,7 +138,8 @@ def assert_well_formed(query: str, works: list) -> None:
                 assert value.startswith("/api/external/artwork?token="), work
             elif key != "description" and isinstance(value, str):
                 assert "://" not in value, work
-        assert _words(query) & _words(f"{work['title']} {creator or ''}"), f"unrelated: {work}"
+        assert (_words(query) & _words(f"{work['title']} {creator or ''}")
+                or work.get("identity_id") in related_identities), f"unrelated: {work}"
         row = (work["kind"], work["title"].casefold(), work.get("year"), (creator or "").casefold())
         assert row not in shown, f"listed twice: {row}"
         shown.add(row)
@@ -120,6 +151,8 @@ def assert_expected(example: Golden, works: list, classification: dict) -> None:
     assert classification["kind"] in allowed, classification
     creators = {work.get("artist") or work.get("author") for work in works}
     assert not creators & set(example.never), f"{example.query!r} listed another work: {works}"
+    titles = {work.get("title", "").casefold() for work in works}
+    assert not titles & {title.casefold() for title in example.never_titles}, works
     if not example.kind:
         return
     found = [work for work in works if work["kind"] == example.kind
@@ -127,6 +160,13 @@ def assert_expected(example: Golden, works: list, classification: dict) -> None:
              and work.get("year") == example.year
              and (work.get("artist") or work.get("author") or "") == example.creator]
     assert found, f"{example.query!r} did not find {example.title!r}: {works}"
+    for kind, title, identity in example.also:
+        assert any((work.get("kind"), work.get("title"), work.get("identity_id")) == (kind, title, identity)
+                   for work in works), works
+    links = {(work["identity_id"], series) for work in works for series in work.get("adapted_as", ())}
+    assert links == set(example.linked), links
+    if example.spoken:
+        assert example.spoken in [work["audiobook"]["identity_id"] for work in found if "audiobook" in work], found
     # #9188: the original leads its group, above any tribute, karaoke or cover.
     first = next(work for work in works if work["kind"] == example.kind)
     assert first in found, f"{example.query!r} listed {first} above the original"
@@ -205,7 +245,8 @@ def live() -> int:
         except (OSError, ValueError):
             suggestions = []
         try:
-            assert_well_formed(example.query, works)
+            assert_well_formed(example.query, works,
+                               (identity for _kind, _title, identity in example.also))
             assert_expected(example, works, classification)
             assert_suggestions(example, suggestions)
             verdict = "PASS" + (f" (with refusals: {sorted(set(refused))})" if refused else "")

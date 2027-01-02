@@ -302,6 +302,22 @@ def _raw_get(url, *, rcvbuf=32 * 1024):
     return sock
 
 
+# What macOS keeps as the receive buffer whatever is asked (run 52659571893).
+MACOS_RECEIVE_BUFFER = 406_208
+
+
+def _wait_for(rate, *, elsewhere):
+    """The shortest read wait that can tell a reader at *rate* from a stopped one.
+
+    macOS reopens a full receive window late: 245,760 of those bytes were read
+    with nothing accepted (#9797), and only an empty buffer is sure to reopen it.
+    Half as long again covers a late window update.
+    """
+    if sys.platform != "darwin":
+        return elsewhere
+    return 1.5 * MACOS_RECEIVE_BUFFER / rate
+
+
 def _drain(sock, srv, *, size, rate=None):
     """Read to EOF at *rate* bytes/s; also describe the run for a failure message.
 
@@ -339,17 +355,18 @@ def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
     # (low-bitrate media under -readrate), must not be cut off mid-body (#3042).
     import os
 
+    rate = 650 * 1024
     body = os.urandom(3 * 1024 * 1024)
     g = Growing(str(tmp_path / "slow.partial"), len(body), "id")
     g.append(body, 0, "id")
-    srv = GrowingServer(wait=0.5)
+    srv = GrowingServer(wait=_wait_for(rate, elsewhere=0.5))
     url = srv.add(g)
     srv.start()
     # Not the 32 KiB default: that is two loopback segments on macOS, where the
     # body stopped at the same byte on two runs (51516144713, 51594839167).
     sock = _raw_get(url, rcvbuf=64 * 1024)
-    try:  # ~650 KiB/s: each 1 MiB chunk takes about 3 read-waits
-        received, report = _drain(sock, srv, size=16 * 1024, rate=650 * 1024)
+    try:  # each 1 MiB chunk takes about 3 read-waits, and longer than one on macOS
+        received, report = _drain(sock, srv, size=16 * 1024, rate=rate)
     finally:
         sock.close()
         srv.close()
@@ -362,19 +379,18 @@ def test_reader_slower_than_the_writable_threshold_is_not_dropped(tmp_path):
     # never pausing for more than a fraction of it (#9916).
     import os
 
-    body = os.urandom(768 * 1024)
+    rate = 100 * 1024
+    # macOS buffers over half a MiB, so only the second 1 MiB chunk outlasts its
+    # longer wait there; the writable threshold under test is Linux's (#9973).
+    body = os.urandom((2048 if sys.platform == "darwin" else 768) * 1024)
     g = Growing(str(tmp_path / "trickle.partial"), len(body), "id")
     g.append(body, 0, "id")
-    # macOS keeps a ~400 KiB receive buffer whatever is asked and, with data still
-    # queued, reopens the window only once a quarter of it is free (XNU
-    # tcp_output): ~1 s at this rate, so half a second cannot tell slow from
-    # stopped there. The writable threshold under test is Linux's (#9973).
-    srv = GrowingServer(wait=2.0 if sys.platform == "darwin" else 0.5)
+    srv = GrowingServer(wait=_wait_for(rate, elsewhere=0.5))
     url = srv.add(g)
     srv.start()
     sock = _raw_get(url, rcvbuf=16 * 1024)
-    try:  # ~100 KiB/s
-        received, report = _drain(sock, srv, size=4 * 1024, rate=100 * 1024)
+    try:
+        received, report = _drain(sock, srv, size=4 * 1024, rate=rate)
     finally:
         sock.close()
         srv.close()
@@ -423,6 +439,33 @@ def test_reader_is_kept_when_the_platform_takes_whole_slices(tmp_path, monkeypat
         sock.close()
         srv.close()
     assert received.endswith(body), f"body of {len(body)} cut off: {report}"
+
+
+def test_a_film_is_not_cut_when_its_reader_takes_nothing_for_a_whole_read_wait(tmp_path):
+    # FFmpeg at playback speed frees no buffer space the kernel will report for
+    # 27 s at 32 kbit/s, longer than the 20 s read wait, and the film ended early
+    # (#9797). Same shape at small scale, through the server films are served by.
+    import os
+
+    import growing_http
+
+    body = os.urandom(3 * 1024 * 1024)
+    g = Growing(str(tmp_path / "quiet.partial"), len(body), "id")
+    g.append(body, 0, "id")
+    growing_http.shutdown()
+    url = growing_http.publish(g)
+    srv = growing_http._shared
+    srv.wait = 0.3
+    sock = _raw_get(url)
+    try:
+        threading.Event().wait(1.2)  # four read waits with both buffers full
+        received, report = _drain(sock, srv, size=64 * 1024)
+    finally:
+        sock.close()
+        growing_http.shutdown()
+    assert received.endswith(body), f"body of {len(body)} cut off: {report}"
+    # 16 kbit/s speech still empties the ~406 KB macOS receive buffer in time.
+    assert srv.send_wait * 2000 > 406_208
 
 
 def test_a_dropped_reader_leaves_the_reason_on_the_server(tmp_path):
@@ -611,5 +654,221 @@ def test_verified_sparse_http_simultaneous_readers_wake_independently():
             condition.notify_all()
         threads[0].join(5)
         assert results == {"a": data[4:8], "b": data[8:12]}
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_admitted_near_tail_index_fetches_without_waiting_for_sequential_upload(tmp_path, changed):
+    from growing_http import PartialFile
+    from growing_file import Stalled
+
+    path = tmp_path / "near.partial"
+    path.write_bytes(b"head")
+    condition = threading.Condition() if changed else None
+    source = PartialFile(path, 100, lambda: (4, time.time()), changed=condition)
+    source.index_bounds = (80, 92)
+    calls = []
+
+    class Index:
+        live = True
+
+        def is_serving(self):
+            return self.live
+
+        def serving(self):
+            return self.live
+
+        def read(self, pos, n, **kwargs):
+            calls.append((pos, n))
+            return b"i" * n
+
+    source.index = Index()
+    assert source.read(80, 100, wait=0) == b"i" * 12
+    assert source.read(0, 4, wait=0) == b"head"
+    for pos in (4, 79, 92):
+        with pytest.raises(Stalled):
+            source.read(pos, 1, wait=0)
+    source.index.live = False
+    with pytest.raises(Stalled):
+        source.read(80, 1, wait=0)
+    assert calls == [(80, 12)]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_cancelled_near_tail_source_never_requests_browser_bytes(tmp_path, changed):
+    from growing_http import PartialFile
+    from growing_file import Cancelled
+
+    path = tmp_path / "cancelled.partial"
+    path.write_bytes(b"head")
+    condition = threading.Condition() if changed else None
+    source = PartialFile(path, 100, lambda: (4, time.time()), lambda: True, changed=condition)
+    source.index_bounds = (80, 92)
+    source.index = object()
+    with pytest.raises(Cancelled):
+        source.read(80, 8, wait=0)
+
+
+@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize("mode", ["closed", "timeout", "not_serving"])
+def test_index_read_hands_off_to_completed_upload(tmp_path, changed, mode):
+    from growing_http import PartialFile
+    from growing_file import Cancelled, Stalled
+
+    data = bytes(range(100))
+    path = tmp_path / "handoff.partial"
+    path.write_bytes(data[:4])
+    state = {"received": 4}
+    condition = threading.Condition() if changed else None
+    source = PartialFile(path, len(data), lambda: (state["received"], time.time()), changed=condition)
+    source.index_bounds = (80, 92)
+
+    def finish():
+        path.write_bytes(data)
+        state["received"] = len(data)
+
+    class Index:
+        def is_serving(self):
+            return True
+
+        def serving(self):
+            if mode == "not_serving":
+                finish()
+                return False
+            return True
+
+        def read(self, pos, n, **kwargs):
+            assert (pos, n) == (80, 12)
+            finish()
+            raise Cancelled() if mode == "closed" else Stalled()
+
+    source.index = Index()
+    assert source.read(80, 100, wait=0) == data[80:92]
+    assert source.complete()
+    assert source.read(92, 8, wait=0) == data[92:]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize("mode", ["incomplete", "cancelled", "superseded"])
+def test_index_read_does_not_mask_source_failure(tmp_path, changed, mode):
+    from growing_http import PartialFile
+    from growing_file import Cancelled, Stalled, Superseded
+
+    data = bytes(range(100))
+    path = tmp_path / "failed.partial"
+    path.write_bytes(data[:4])
+    state = {"received": 4, "cancelled": False}
+    condition = threading.Condition() if changed else None
+    source = PartialFile(path, len(data), lambda: (state["received"], time.time()),
+                         lambda: state["cancelled"], changed=condition)
+    source.index_bounds = (80, 92)
+
+    class Index:
+        def is_serving(self):
+            return True
+
+        def serving(self):
+            return True
+
+        def read(self, pos, n, **kwargs):
+            if mode != "incomplete":
+                path.write_bytes(data)
+                state["received"] = len(data)
+            if mode == "cancelled":
+                state["cancelled"] = True
+                raise Cancelled()
+            if mode == "superseded":
+                raise Superseded()
+            raise Stalled()
+
+    source.index = Index()
+    expected = {"incomplete": Stalled, "cancelled": Cancelled, "superseded": Superseded}[mode]
+    with pytest.raises(expected):
+        source.read(80, 12, wait=0)
+
+
+@pytest.mark.parametrize("accepted_before", [0, 3])
+def test_zero_byte_send_closes_reader_without_crediting_progress(monkeypatch, accepted_before):
+    from collections import deque
+    from types import SimpleNamespace
+
+    import growing_http
+
+    conn, peer = socket.socketpair()
+    calls = []
+    real_send = socket.socket.send
+
+    def send(sock, data, *args):
+        if sock is not conn:
+            return real_send(sock, data, *args)
+        calls.append(len(data))
+        if accepted_before and len(calls) == 1:
+            return real_send(sock, data[:accepted_before], *args)
+        if len(calls) == 1 + bool(accepted_before):
+            return 0
+        pytest.fail("a zero-byte send must not be retried as progress")
+
+    monkeypatch.setattr(socket.socket, "send", send)
+    handler = object.__new__(growing_http._Handler)
+    handler.connection = conn
+    handler.server = SimpleNamespace(send_wait=300.0, wait=2.0)
+    handler._accepted = handler._refusals = 0
+    handler._recent = deque(maxlen=4)
+    handler._last_accept = -1.0
+    try:
+        with pytest.raises(ConnectionError, match="reader stopped accepting bytes"):
+            handler._send_body(memoryview(b"abcdefgh"))
+        assert len(calls) == 1 + bool(accepted_before)
+        assert handler._accepted == accepted_before
+        assert list(handler._recent) == ([accepted_before] if accepted_before else [])
+        assert handler._refusals == 0
+        assert conn.gettimeout() == 2.0
+        assert (handler._last_accept >= 0) == bool(accepted_before)
+        if accepted_before:
+            peer.settimeout(1.0)
+            assert peer.recv(8) == b"abc"
+    finally:
+        conn.close()
+        peer.close()
+
+
+def test_zero_byte_send_releases_the_only_http_reader_slot(tmp_path, monkeypatch):
+    import growing_http
+
+    monkeypatch.setattr(growing_http, "MAX_READERS", 1)
+    g = Growing(str(tmp_path / "zero-send.partial"), len(DATA), "id")
+    g.append(DATA, 0, "id")
+    srv = GrowingServer(wait=2.0, send_wait=300.0)
+    real_send = socket.socket.send
+    zero = threading.Event()
+
+    def send(sock, data, *args):
+        if (not zero.is_set() and not sock.getblocking()
+                and sock.getsockname()[1] == srv.server_address[1]):
+            zero.set()
+            return 0
+        return real_send(sock, data, *args)
+
+    monkeypatch.setattr(socket.socket, "send", send)
+    url = srv.add(g)
+    srv.start()
+    try:
+        with _get(url) as response:
+            with pytest.raises(http.client.IncompleteRead) as exc:
+                response.read()
+        assert zero.is_set() and exc.value.partial == b""
+        assert srv.give_ups[-1]["body_accepted"] == 0
+        assert srv.give_ups[-1]["recent_accepts"] == []
+        assert "reader stopped accepting bytes" in srv.give_ups[-1]["reason"]
+        deadline = time.monotonic() + 3.0
+        while True:
+            try:
+                with _get(url, "bytes=0-9") as response:
+                    assert response.read() == DATA[:10]
+                break
+            except (urllib.error.URLError, ConnectionError, http.client.HTTPException):
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
     finally:
         srv.close()

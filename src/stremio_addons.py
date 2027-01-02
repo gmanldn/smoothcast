@@ -44,7 +44,7 @@ _PRIVATE = (".local", ".localhost", ".internal", ".lan", ".home", ".onion", ".i2
 _TYPE = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
 _EPISODE = re.compile(r"\b(?:s(\d{1,2})\s?e(\d{1,3})|(\d{1,2})x(\d{2,3}))\b", re.I)
-_IMDB = re.compile(r"\btt\d{5,10}\b")
+_IMDB = re.compile(r"\btt[0-9]{5,10}\b", re.I)
 _SEEDS = re.compile(r"\N{BUST IN SILHOUETTE}\s*(\d{1,7})\b")
 _SIZE = re.compile(r"\N{FLOPPY DISK}\s*(\d{1,5}(?:\.\d{1,2})?)\s*([KMGT])i?B\b", re.I)
 _UNITS = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
@@ -230,11 +230,11 @@ def test(url: str, fetch_manifest, registry: Registry) -> dict:
     try:
         manifest = parse_manifest(fetch_manifest(url))
     except (OSError, ValueError) as exc:
-        return {"url": url, "ok": False, "message": f"{name} did not answer: {exc}"}
+        return {"url": url, "ok": False, "message": f"{name} did not pass the manifest check: {exc}"}
     registry._save([{**a, "manifest": manifest} if a["url"] == url else a for a in registry.read()])
     does = " and ".join(filter(None, ("names titles" if manifest["search"] else "",
                                       "lists torrents" if manifest["stream"] is not None else "")))
-    return {"url": url, "ok": True, "message": f"{manifest['name']} answered. It {does}."}
+    return {"url": url, "ok": True, "message": f"{manifest['name']} passed the manifest check. It says it {does}. No search was run."}
 
 
 def _worded(fetch_manifest):
@@ -296,13 +296,18 @@ class Title:
         return f"{self.name} ({self.year})" if self.year else self.name
 
 
-def parse_titles(raw: bytes, kind: str) -> list[Title]:
+def _answer_list(raw: bytes, key: str, kind: str) -> list:
     try:
-        metas = json.loads(raw.decode("utf-8")).get("metas")
-    except (ValueError, AttributeError, RecursionError):
-        raise ValueError("The addon's title answer could not be read.") from None
-    if not isinstance(metas, list):
-        raise ValueError("The addon's title answer could not be read.")
+        reply = json.loads(raw.decode("utf-8"))
+        if isinstance(reply, dict) and "error" not in reply and isinstance(reply.get(key), list):
+            return reply[key]
+    except (ValueError, RecursionError):
+        pass
+    raise ValueError(f"The addon's {kind} answer could not be read.")
+
+
+def parse_titles(raw: bytes, kind: str) -> list[Title]:
+    metas = _answer_list(raw, "metas", "title")
     found = []
     for meta in metas[:50]:
         if not isinstance(meta, dict):
@@ -349,12 +354,7 @@ def _stream_row(stream: object, title: Title, addon: str) -> tuple[dict, dict] |
 
 
 def parse_streams(raw: bytes, title: Title, addon: str) -> list[tuple[dict, dict]]:
-    try:
-        streams = json.loads(raw.decode("utf-8")).get("streams")
-    except (ValueError, AttributeError, RecursionError):
-        raise ValueError("The addon's stream answer could not be read.") from None
-    if not isinstance(streams, list):
-        raise ValueError("The addon's stream answer could not be read.")
+    streams = _answer_list(raw, "streams", "stream")
     rows = map(lambda stream: _stream_row(stream, title, addon), streams[:500])
     return [row for row in rows if row is not None]
 
@@ -436,16 +436,16 @@ def _sequential(jobs):
 
 
 class AddonRows(list):
-    """Find rows whose ``coverage`` says how far the addons got; "searched" needs an answered stream request."""
+    """Find rows whose ``coverage`` says how far the addons got; ``attempts`` counts requests, for the host only."""
 
 
-def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Title], bool, bool]:
-    """The works a search names, best title match first; whether all answered; whether any could be asked."""
-    wanted = named[0] if named else text
+def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Title], list[bool]]:
+    """The works a search names, best title match first; and for each title lookup, whether it answered."""
+    wanted, year = find_query.split_year(named[0] if named else text)   # catalogues keep the year apart (#10463)
     direct = _IMDB.search(text)
     if direct:
-        return [Title(direct.group(), kind, direct.group())
-                for kind in (("series",) if named else ("movie", "series"))], True, True
+        return [Title(direct.group().lower(), kind, direct.group().lower())
+                for kind in (("series",) if named else ("movie", "series"))], []
     asks = [(addon, kind, catalog) for addon in addons for kind, catalog in addon["manifest"]["search"]
             if not named or kind == "series"]
 
@@ -464,8 +464,8 @@ def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Tit
             seen.add((title.type, title.id))
             ranked.append((-find_query.title_identity_rank(wanted, title.name), order, title))
     ranked.sort(key=lambda item: item[:2])
-    exact = [title for rank, _, title in ranked if rank < 0]
-    return (exact or [title for _, _, title in ranked[:1]])[:MAX_TITLES], None not in answers, bool(asks)
+    exact = find_query.of_year([title for rank, _, title in ranked if rank < 0], year)
+    return (exact or find_query.of_year([title for _, _, title in ranked], year)[:1])[:MAX_TITLES], [answer is not None for answer in answers]
 
 
 def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_once=_sequential,
@@ -481,7 +481,7 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
     streamers = [addon for addon in addons if addon["manifest"]["stream"] is not None]
     if not streamers:
         return [], True
-    titles, complete, could_ask = _titles(text, named, addons, fetch, at_once, stopped)
+    titles, looked_up = _titles(text, named, addons, fetch, at_once, stopped)
     asks = []
     for title in titles:
         video = title.id
@@ -508,20 +508,20 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
     if show is not None and guide_for(text) is None:   # beside the streams, and never a failed search
         jobs.append(lambda: _learn_guide(text, show, addons, fetch, stopped))
     for answer in (answers := at_once(jobs)[:len(asks)]):
-        if answer is None:
-            complete = False
-            continue
-        for row, hints in answer:
+        for row, hints in answer or ():
             if row["id"] not in rows and len(rows) < MAX_ROWS:
                 rows[row["id"]] = row
                 reported[row["id"]] = hints.pop("reported")
                 remember_hints(row["id"], hints)
     found = AddonRows(sorted(rows.values(), key=lambda row: -reported[row["id"]]))
+    complete = all(looked_up) and None not in answers
     if complete:
-        found.coverage = ("no_title_lookup" if not could_ask else "not_applicable" if not titles
+        found.coverage = ("no_title_lookup" if not looked_up and not titles else "not_applicable" if not titles
                           else "no_torrent_lookup" if not asks else "searched" if found else "no_torrents")
     else:
-        found.coverage = "partial" if any(answer is not None for answer in answers) else "incomplete"
+        found.coverage = "partial" if any(a is not None for a in answers) or not asks and any(looked_up) else "incomplete"
+    found.attempts = {"addons": len(addons), "title_lookups": len(looked_up), "title_answers": sum(looked_up),
+                      "torrent_lookups": len(asks), "torrent_answers": sum(a is not None for a in answers)}
     return found, complete
 
 

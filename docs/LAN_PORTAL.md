@@ -144,6 +144,31 @@ SmoothCast homepage from the portless URL, following at most one redirect.
 This is explicit native acceptance; the fake Chromecast test uses real
 loopback HTTP with virtualised DNS and port 80, not the physical LAN.
 
+### HTTPS as well (optional)
+
+Browsers give a page the microphone, and a few other things, only over HTTPS or on the computer's own
+`localhost`. So a phone can sing into karaoke only if the room is also served over HTTPS (#340). It is
+off by default and plain HTTP keeps working beside it.
+
+1. Get a certificate your phones already trust, for a name whose address is the SmoothCast computer's
+   home address, such as `tv.example.com` → `192.168.1.20`. With a domain of your own, Let's Encrypt
+   gives one through its DNS challenge; nothing has to be reachable from the internet. Some routers
+   refuse names that lead to home addresses ("DNS rebind protection"); allow this one name there.
+2. Put it in the folder `https` beside SmoothCast's settings file as `cert.pem` (the full chain) and
+   `key.pem` (no password, readable by your account only: `chmod 600`). Links to those files work.
+3. Switch on **Also serve the room over HTTPS** in Settings and restart the room. Settings then shows
+   the address, for example `https://tv.example.com:8443/`, or what is wrong.
+
+- A certificate you sign yourself works only on devices where you installed its authority. SmoothCast
+  never makes or installs a certificate, and never asks you to click past a browser's warning.
+- A missing, expired, mismatched or unreadable certificate keeps HTTPS shut and leaves the room alone.
+  A renewed one is picked up within about a minute, without a restart.
+- Only the windowless room serves HTTPS; the room of the desktop window does not.
+- Whether the name leads to this computer is checked once, when the room starts.
+- Each address has its own sign-in. A page opened over HTTPS shows an HTTPS invitation and QR.
+- `SMOOTHCAST_HTTPS` (`0` or `1`) overrides the setting. `SMOOTHCAST_HTTPS_PORT` changes the port from
+  `8443`. `SMOOTHCAST_HTTPS_NAME` picks the name, which a wildcard certificate needs.
+
 ### Port 80 on Linux
 
 A stock Linux user may not bind ports below 1024 (`net.ipv4.ip_unprivileged_port_start`
@@ -324,13 +349,14 @@ the file enters Up Next and can retry a failed or cancelled download
 (`POST /api/link-jobs/retry`); verified previously acquired media is reused
 instead of downloading again.
 
-External acquisition defaults to **off**. The owner can enable the YouTube
-and BitTorrent switches in **Preferences → Playback → Queue behaviour**,
-or set `portal_link_youtube` and `portal_link_magnet` in the local
-configuration. Restart the room for a change to take effect. Each enabled provider requires its
-host-installed executable (`yt-dlp` or `aria2c`), FFprobe, and an absolute
-executable path in the host environment variable `SMOOTHCAST_LINK_SANDBOX`.
-The launcher must enforce the local owner's egress and filesystem policy:
+Link downloads default to **on**, and run only through a qualified isolated
+worker. The owner can turn off `portal_link_youtube` or `portal_link_magnet` in
+Settings → Shared room; restart the room for a change to take effect. On Linux
+the app sets up and tests its own launcher when the room starts
+([LINK_SANDBOX](LINK_SANDBOX.md)). The `.deb` packages carry `yt-dlp`; a source
+install uses the one in its own environment. `aria2c` and FFprobe come from the
+system. An owner's own launcher can replace it: an absolute executable path in
+the host environment variable `SMOOTHCAST_LINK_SANDBOX`. That launcher must enforce the local owner's egress and filesystem policy:
 deny internal/private/link-local destinations (including DNS rebinding),
 expose only the job staging directory and required read-only runtime,
 enforce a hard disk quota, and kill the entire descendant process tree.
@@ -339,9 +365,17 @@ It receives the executable and individual arguments, never a shell command.
 launcher's OS-level restrictions. Install optional engines with the platform setup's `--link-tools` flag.
 Use `smoothcast --link-check` for bounded local diagnostics. Preferences
 shows missing prerequisites without starting a worker.
-Automatic cross-platform sandbox setup and
-real-provider qualification are outstanding; unavailable workers are shown as
+macOS and Windows source installs have no launcher of their own yet, and qualification with real
+providers is outstanding; unavailable workers are shown as
 unavailable instead of silently attempting unrestricted downloads.
+
+When the host allows a link kind but its worker is not qualified, a submitted
+link is kept as a **waiting** row in the acquisition journal and runs nothing.
+It starts by itself, once, when the worker qualifies and the submitter's session
+is still active. A waiting row survives a restart, but sessions do not: any
+paired guest who may add links can then press **Retry** to start it, or remove
+it. "Cast now" is not remembered for a waiting row. A link kind the host has
+switched off is still refused.
 
 The first slice accepts HTTPS single-video YouTube links (not playlists or
 active live streams) and v1 public magnet infohashes. Guest tracker/webseed
@@ -350,17 +384,26 @@ matched to the requested infohash, checked for unsafe paths and aggregate
 size, and the largest supported audio/video file is selected. Private,
 v2-only, unsafe or oversized torrents are rejected. No post-download seeding
 is requested. Free disk space is the only size limit: a download starts when the
-file fits with 2 GiB to spare, and stops if free space falls below 512 MiB.
+file fits with 3 GiB to spare, and stops if free space falls below 1.5 GiB.
 The time budget is 30 minutes for files up to 2 GiB and grows with the size,
 to 12 hours at most. Only completed readable audio/video is offered to Up
 Next; acquisition does not bypass DRM or access controls. Acquire only media
 you are entitled to download.
 
 A `.torrent` file (up to 2 MiB) chosen or dropped in the existing file picker,
-or a magnet dropped or pasted onto the page, fills the add-link box; nothing
-downloads until the existing add button is pressed. The file is reduced to its
+or a magnet dropped onto the page, is added to Up Next in one step. So is a
+YouTube or magnet link pasted anywhere on the page, including the Live, Queue and
+Find boxes, with the same checks as the add-link box. Other text fields keep what
+is pasted into them, and the clipboard is never read except on a paste. If the
+link cannot be added it stays in the box with the reason. The paste box is always
+open at the top of Queue and of Live's controls. Pasting away from those boxes
+leaves you on the same screen with a short message and an **Open Queue** link; a
+refused link is kept in Queue's box. The file is reduced to its
 bare v1 infohash, so its trackers and webseeds are never used and metadata is
 fetched again exactly as for a pasted magnet.
+
+Find's **Add to queue** also works without a ready worker, as a waiting row, where
+the host allows magnets; **Cast now** does not.
 
 Available workers advertise `acquire-youtube-local` and/or
 `acquire-magnet-local` in existing mesh node capabilities. These mean the
@@ -667,7 +710,7 @@ root containment and durable-write checks remain authoritative.
 
 ## Find: openly licensed torrents (issue #633)
 
-The browser Find pane searches the house immediately. A magnet search asks the Stremio-protocol addons the host installed in Settings; SmoothCast ships no torrent source of its own. The qualified local magnet worker must have curl installed. Each result is identified by its BitTorrent v1 infohash only: when a download is requested, torrent metadata is fetched for that infohash and validated by the existing acquisition inspector, and guest-supplied tracker and webseed parameters are discarded. Searching never starts a payload download. One addon failing does not fail the search; the page says the answer is incomplete. When no addon answers, that is reported as an error rather than an empty result. See [magnet discovery](MAGNET_DISCOVERY.md).
+The browser Find pane searches the house immediately, and the online sources about a second after typing stops (or at once with SmartFind or Enter). The status field `find_auto_search` carries the host's **Automatic search** switch; when it is off, only SmartFind, Enter and the source buttons search online. The host runs one search of each kind at a time: the page waits for its turn, and a search the page has dropped is stopped. A magnet search asks the Stremio-protocol addons the host installed in Settings; SmoothCast ships no torrent source of its own. The qualified local magnet worker must have curl installed. Each result is identified by its BitTorrent v1 infohash only: when a download is requested, torrent metadata is fetched for that infohash and validated by the existing acquisition inspector, and guest-supplied tracker and webseed parameters are discarded. Searching never starts a payload download. One addon failing does not fail the search; the page says the answer is incomplete. When no addon answers, that is reported as an error rather than an empty result. See [magnet discovery](MAGNET_DISCOVERY.md).
 
 API references: https://archive.org/advancedsearch.php and https://archivesupport.zendesk.com/hc/en-us/articles/360004715251-Archive-BitTorrents.
 

@@ -16,6 +16,8 @@ import time
 import uuid
 from pathlib import Path
 
+import paths
+
 KEEP = 20
 MAX_FILE = 64 * 1024
 
@@ -26,11 +28,15 @@ _HEADER = re.compile(
 _TOKEN = re.compile(
     r"""(?i)\b(\w*(?:token|csrf|secret|password)|pin|authorization|cookie)(=|:)\s*(?:"[^"]*"|'[^']*'|\S+)""")
 # URLs carry hosts, media names and query secrets; keep only that one was present (#5145).
-_URL = re.compile(r"""(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+""")
+# It starts only at the first character of a run, or a long dotted run is slow.
+_URL = re.compile(r"""(?i)(?<![a-z0-9+.-])[a-z0-9+.-]+://[^\s"'<>]+""")
 _PATH = re.compile(r"(?:(?<=\s)|^|(?<=[=\"']))/(?:[^\s\"':]+/)*[^\s\"':]+")
-# Quoted Windows paths may contain spaces and JSON-escaped separators.
-_WIN_QUOTED = re.compile(r"""(["'])(?:[A-Za-z]:[\\/]+|\\{2,})[^"'\r\n]+\1""")
-_WIN = re.compile(r"""\b[A-Za-z]:[\\/]+[^\s"']+""")
+# Quoted Windows paths may contain spaces and JSON-escaped separators. FFmpeg's filter
+# escaping puts backslashes before the drive's colon.
+_WIN_QUOTED = re.compile(r"""(["'])(?:[A-Za-z]\\*:[\\/]|\\{2})[^"'\r\n]+\1""")
+# A path ends at a space, a quote or a colon, unless the colon belongs to a drive ("a.mkv;D:/b").
+_IN_PATH = r"""(?:[^\s"':]|:(?=[\\/]))"""
+_WIN = re.compile(rf"\b[A-Za-z]\\*:[\\/]+{_IN_PATH}+")
 
 
 def redact(text: str) -> str:
@@ -39,6 +45,9 @@ def redact(text: str) -> str:
     text = _TOKEN.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
     text = _URL.sub("<url>", text)
     text = _WIN_QUOTED.sub(lambda m: m.group(1) + "<path>" + m.group(1), text)
+    # An unquoted path ends at its first space, which may be inside the account's own name.
+    homes = {str(paths.home()), str(paths.account_home() or "")}
+    text = paths.hide_home(text, homes, lambda _rest: "<path>", _IN_PATH)
     text = _WIN.sub("<path>", text)
     return _PATH.sub("<path>", text)
 

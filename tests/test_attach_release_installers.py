@@ -12,6 +12,7 @@ from scripts.ci import attach_release_installers as attach
 from scripts.ci import release_artifacts
 from scripts.ci import rolling_installers as ri
 from tests.test_rolling_installer_manifest import OTHER, SHA, run_artifacts, write
+from tests.test_ubuntu_link_evidence import receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -81,6 +82,10 @@ def github(tmp_path):
     root = run_artifacts(tmp_path / "run", VERSION)
     write(root / f"installer-evidence-{SHA}" / "installer-evidence.json",
           ri.collect(root, version=VERSION, sha=SHA, run_url=RUN_URL, now=NOW, channel=ri.EVIDENCE))
+    for target in ("ubuntu-24.04", "ubuntu-26.04"):
+        digest = ri.digest(ri.package_path(root, target, VERSION, SHA))
+        write(root / f"link-worker-{target}-{SHA}" / "deb-link-worker.json",
+              {**receipt(target), "commit": SHA, "sha256": digest})
     return FakeGitHub(root)
 
 
@@ -95,9 +100,11 @@ def files(github, tmp_path):
     """Everything the workflow has ready when it starts uploading."""
     ready = fetch(github, tmp_path)
     for name in ("SmoothCast-2.9.0-x64.msi", *attach.ARCHIVES):
-        for path in (tmp_path / "native" / name, tmp_path / "native" / f"{name}.sha256"):
-            path.write_bytes(path.name.encode())
-            ready.append(path)
+        package = tmp_path / "native" / name
+        package.write_bytes(package.name.encode())
+        checksum = package.with_name(f"{name}.sha256")
+        checksum.write_text(f"{ri.digest(package)}  {name}\n", encoding="ascii")
+        ready.extend((package, checksum))
     return ready
 
 
@@ -304,3 +311,77 @@ def test_owner_steps_and_release_text_cover_every_file():
     for target in ri.TARGETS:
         assert ri.asset_name(target, VERSION).split("2.9.0", 1)[1] in notes
     assert "unsigned" in release_artifacts.notes(TAG, subjects=["one"])
+
+
+@pytest.mark.parametrize("fault", ["digest", "name", "missing", "oversized", "nonascii", "duplicate", "empty"])
+def test_attachment_preflight_refuses_bad_local_pairs_before_any_write(github, files, fault):
+    package = next(path for path in files if path.suffix == ".msi")
+    checksum = package.with_name(package.name + ".sha256")
+    if fault == "digest":
+        checksum.write_text(f"{'0' * 64}  {package.name}\n")
+    elif fault == "name":
+        checksum.write_text(f"{ri.digest(package)}  wrong.msi\n")
+    elif fault == "missing":
+        checksum.unlink()
+    elif fault == "oversized":
+        checksum.write_bytes(b"x" * 4097)
+    elif fault == "nonascii":
+        checksum.write_bytes(b"\xff")
+    elif fault == "duplicate":
+        files = [*files, package]
+    elif fault == "empty":
+        package.write_bytes(b"")
+    before = list(github.release["assets"])
+    with pytest.raises(ri.Refused):
+        attach.upload(github, tag=TAG, files=files)
+    assert github.calls == []
+    assert github.release["assets"] == before
+
+
+@pytest.mark.parametrize("fault", ["empty", "symlink", "directory"])
+def test_an_unusable_package_is_refused_before_github_is_asked(github, files, tmp_path, monkeypatch, fault):
+    """Its checksum is right (a directory has none), so only the check of the file itself can refuse it."""
+    package = next(path for path in files if path.suffix == ".msi")
+    if fault == "empty":
+        package.write_bytes(b"")
+        package.with_name(package.name + ".sha256").write_text(f"{ri.digest(package)}  {package.name}\n")
+    elif fault == "symlink":
+        package.symlink_to(package.rename(tmp_path / "elsewhere.msi"))
+    else:
+        package.unlink()
+        package.mkdir()
+        (package / "inside.msi").write_bytes(b"x")  # some file systems give an empty directory size 0
+    for call in ("runs", "download", "releases", "upload", "delete_asset"):
+        monkeypatch.setattr(github, call, lambda *_, call=call: pytest.fail(f"asked GitHub: {call}"))
+    with pytest.raises(ri.Refused, match=f"unusable attachment {package.name}"):
+        attach.upload(github, tag=TAG, files=files)
+
+
+def test_binary_checksum_marker_is_supported(github, files):
+    package = next(path for path in files if path.suffix == ".msi")
+    package.with_name(package.name + ".sha256").write_text(f"{ri.digest(package)} *{package.name}\n")
+    attach.upload(github, tag=TAG, files=files)
+    assert not attach.missing_files(github.release, VERSION)
+
+@pytest.mark.parametrize("target", ["ubuntu-24.04", "ubuntu-26.04"])
+def test_expired_ubuntu_acquisition_receipt_refuses_every_attachment(github, tmp_path, target):
+    (github.artifacts / f"link-worker-{target}-{SHA}").rename(github.artifacts / "expired-worker")
+    with pytest.raises(ri.Refused, match="no valid artifacts"):
+        fetch(github, tmp_path)
+    assert not (tmp_path / "native").exists()
+
+
+@pytest.mark.parametrize("target", ["ubuntu-24.04", "ubuntu-26.04"])
+@pytest.mark.parametrize("change", [
+    {"steps": {"peer_worker_refused_by_ubuntu": "pass"}},
+    {"sha256": "0" * 64},
+    {"commit": OTHER},
+    {"swarm": {}},
+    {"kernel": {"kernel/apparmor_restrict_unprivileged_userns": "0"}},
+])
+def test_invalid_ubuntu_acquisition_receipt_refuses_every_attachment(github, tmp_path, target, change):
+    path = github.artifacts / f"link-worker-{target}-{SHA}" / "deb-link-worker.json"
+    write(path, {**ri.load(path), **change})
+    with pytest.raises(ri.Refused):
+        fetch(github, tmp_path)
+    assert not (tmp_path / "native").exists()

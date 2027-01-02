@@ -1,7 +1,9 @@
 """Headless frozen-runtime regression tests; never start GUI or a real receiver."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import subprocess
 import sys
 import types
 import unittest
@@ -39,6 +41,97 @@ class FrozenRuntimeTests(unittest.TestCase):
                     frozen_runtime.catt_command("/untrusted/catt", ["-d", "TV", "play"]),
                     [str(Path("/tmp/SmoothCastCLI")), frozen_runtime.CATT_FLAG, "-d", "TV", "play"],
                 )
+
+    def test_a_packaged_cast_uses_the_packaged_helper_not_a_python_script(self):
+        script = Path("/x/headless_cast_helper.py")
+        with mock.patch.object(frozen_runtime, "is_frozen", return_value=False):
+            self.assertEqual(frozen_runtime.cast_helper_command(script, ["h:1", "url"]),
+                             [sys.executable, str(script), "h:1", "url"])
+        helper = types.ModuleType("headless_cast_helper")
+        helper.main = mock.Mock(return_value=7)
+        with mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \
+             mock.patch.object(frozen_runtime, "companion_executable", return_value=Path("/tmp/SmoothCastCLI")), \
+             mock.patch.dict(sys.modules, {"headless_cast_helper": helper}):
+            command = frozen_runtime.cast_helper_command(script, ["h:1", "url"])
+            self.assertEqual(command[0], str(Path("/tmp/SmoothCastCLI")))
+            with mock.patch.object(sys, "argv", command):
+                self.assertEqual(cli.main(), 7)
+        helper.main.assert_called_once_with(["h:1", "url"])
+
+    def _path_after(self, path, *, frozen=True, platform="darwin", uid=501):
+        """PATH a child of the packaged app would see, started with *path* (None = unset)."""
+        with mock.patch.object(frozen_runtime, "is_frozen", return_value=frozen), \
+             mock.patch.object(frozen_runtime.sys, "platform", platform), \
+             mock.patch.object(frozen_runtime.os, "geteuid", return_value=uid, create=True), \
+             mock.patch.dict(os.environ, {} if path is None else {"PATH": path}):
+            if path is None:
+                del os.environ["PATH"]
+            frozen_runtime.add_homebrew_to_path()
+            frozen_runtime.add_homebrew_to_path()  # a child repeats it
+            return os.environ.get("PATH")
+
+    def test_the_macos_app_looks_in_homebrews_folders_last(self):
+        finder, brew = "/usr/bin:/bin:/usr/sbin:/sbin", ":/opt/homebrew/bin:/usr/local/bin"
+        self.assertEqual(self._path_after(finder), finder + brew)
+        self.assertEqual(self._path_after("/usr/local/bin:/usr/bin"), "/usr/local/bin:/usr/bin:/opt/homebrew/bin")
+        self.assertEqual(self._path_after(None), os.defpath + brew)
+        for other in ({"frozen": False}, {"platform": "linux"}, {"platform": "win32"}, {"uid": 0}):
+            with self.subTest(other):
+                self.assertEqual(self._path_after(finder, **other), finder)
+
+    def test_only_macos_ever_asks_for_the_posix_user_id(self):
+        for platform in ("win32", "linux"):
+            with self.subTest(platform), \
+                 mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \
+                 mock.patch.object(frozen_runtime.sys, "platform", platform), \
+                 mock.patch.object(frozen_runtime.os, "geteuid", create=True) as geteuid:
+                frozen_runtime.add_homebrew_to_path()
+                geteuid.assert_not_called()  # Windows has no such call
+
+    @unittest.skipIf(os.name == "nt", "a macOS app's processes are POSIX")
+    def test_every_packaged_macos_process_and_its_children_get_the_folders(self):
+        seen = []
+
+        def child_path(args):
+            done = subprocess.run(["/bin/sh", "-c", 'printf %s "$PATH"'], capture_output=True, text=True, check=True)
+            seen.append((args[0], done.stdout))
+            return 0
+
+        for flag in (frozen_runtime.SERVER_FLAG, frozen_runtime.CATT_FLAG, frozen_runtime.CAST_HELPER_FLAG):
+            with mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \
+                 mock.patch.object(frozen_runtime.sys, "platform", "darwin"), \
+                 mock.patch.object(frozen_runtime.os, "geteuid", return_value=501), \
+                 mock.patch.object(frozen_runtime, "dispatch_frozen_helper", side_effect=child_path), \
+                 mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}), \
+                 mock.patch.object(sys, "argv", ["SmoothCast", flag]):
+                self.assertEqual(cli.main(), 0)
+            self.assertEqual(seen[-1], (flag, "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"))
+
+    @unittest.skipIf(os.name == "nt", "the Linux package's processes are POSIX")
+    def test_a_packaged_linux_process_keeps_its_libraries_to_itself(self):
+        def tool_and_own_program(args):
+            seen.append(subprocess.run(
+                ["/bin/sh", "-c", 'printf %s "${LD_LIBRARY_PATH-unset}|${PYINSTALLER_RESET_ENVIRONMENT-unset}"'],
+                capture_output=True, text=True, check=True).stdout)
+            return 0
+
+        bundle = "/usr/lib/smoothcast/_internal"
+        for started_with, platform, expected in (
+                ({"LD_LIBRARY_PATH": bundle}, "linux", "unset|1"),
+                ({"LD_LIBRARY_PATH": bundle + ":/mine", "LD_LIBRARY_PATH_ORIG": "/mine"}, "linux", "/mine|1"),
+                ({"LD_LIBRARY_PATH": "/mine"}, "darwin", "/mine|unset")):
+            seen = []
+            with self.subTest(expected), mock.patch.dict(os.environ, started_with), \
+                 mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \
+                 mock.patch.object(frozen_runtime.sys, "platform", platform), \
+                 mock.patch.object(frozen_runtime, "dispatch_frozen_helper", side_effect=tool_and_own_program), \
+                 mock.patch.object(sys, "argv", ["SmoothCast", frozen_runtime.SERVER_FLAG]):
+                os.environ.pop("PYINSTALLER_RESET_ENVIRONMENT", None)
+                self.assertEqual(cli.main(), 0)
+            self.assertEqual(seen, [expected])
+        with mock.patch.dict(os.environ, {"LD_LIBRARY_PATH": "/mine"}):
+            frozen_runtime.restore_library_path()  # run from source: the user's own value stays
+            self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/mine")
 
     def test_frozen_catt_requires_console_companion(self):
         with mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \

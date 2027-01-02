@@ -183,6 +183,10 @@ def test_micro_selection(args, n, micro):
 def _isolated(tmp_path, monkeypatch, micro_slots):
     monkeypatch.setenv("SMOOTHCAST_PROCESS_BUDGET_DIR", str(tmp_path))
     monkeypatch.delenv(plugin.HELD, raising=False)
+    # The suite's own lane settings would send the small session to the full heavy pool, where
+    # pytest.exit() ends the whole run (or this xdist worker) instead of failing one test.
+    monkeypatch.delenv("SMOOTHCAST_BROWSER_SMOKE", raising=False)
+    monkeypatch.delenv(plugin.LANE, raising=False)
     monkeypatch.setattr(plugin, "skip_reason", lambda *a, **k: None)
     monkeypatch.setattr(process_budget, "default_slots", lambda *a, **k: 1)
     monkeypatch.setattr(process_budget, "micro_slots", lambda *a, **k: micro_slots)
@@ -450,3 +454,52 @@ def test_serialize_identical_prunes_stale_unheld_locks_only(tmp_path):
     assert (tmp_path / "identical-mine.lock").exists()
     live.close()
     mine.close()
+
+
+FAKE_DDTRACE = """import os, secrets, tempfile
+from types import SimpleNamespace
+queue = None
+if os.environ.get("DD_REMOTE_CONFIGURATION_ENABLED", "true") != "false":
+    queue = SimpleNamespace(filename=os.path.join(tempfile.gettempdir(), secrets.token_hex(8)))
+    open(queue.filename, "w").close()
+config = SimpleNamespace(_extra_services_queue=queue)
+"""
+
+
+def test_a_run_and_its_children_leave_no_ddtrace_file_in_the_temp_folder(tmp_path):
+    """ddtrace autoloads into every pytest and never deletes its shared file (#10551)."""
+    import subprocess
+    lib, work, scratch = tmp_path / "lib", tmp_path / "work", tmp_path / "scratch"
+    package, info = lib / "ddtrace" / "internal" / "settings", lib / "ddtrace-0.dist-info"
+    for folder in (package, info, work, scratch):
+        folder.mkdir(parents=True)
+    for folder in (lib / "ddtrace", lib / "ddtrace" / "internal", package):
+        (folder / "__init__.py").touch()
+    (package / "_config.py").write_text(FAKE_DDTRACE)
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: ddtrace\nVersion: 0\n")
+    (info / "entry_points.txt").write_text("[pytest11]\nddtrace = ddtrace.internal.settings._config\n")
+    root = Path(__file__).resolve().parents[1]
+    (work / "conftest.py").write_text((root / "conftest.py").read_text("utf-8").replace(
+        "Path(__file__).resolve().parent", f"Path({str(root)!r})"))
+    (work / "test_child.py").write_text(
+        "import subprocess, sys\n\n\ndef test_child():\n"
+        "    assert 'ddtrace.internal.settings._config' in sys.modules\n"
+        "    subprocess.run([sys.executable, '-c', 'import ddtrace.internal.settings._config'], check=True)\n")
+    env = {**os.environ, "TMPDIR": str(scratch), "TEMP": str(scratch), "TMP": str(scratch),
+           "SMOOTHCAST_TMPDIR": str(scratch), plugin.HELD: "1",
+           "PYTHONPATH": os.pathsep.join([str(lib), str(Path(pytest.__file__).resolve().parents[1])])}
+    env.pop("DD_REMOTE_CONFIGURATION_ENABLED", None)
+    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_child.py"],
+                          cwd=work, env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert [p.name for p in scratch.iterdir() if p.is_file()] == []
+
+
+def test_a_missing_or_different_ddtrace_is_left_alone(monkeypatch):
+    name = "ddtrace.internal.settings._config"
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    plugin.drop_ddtrace_file()
+    odd = SimpleNamespace(config=SimpleNamespace(_extra_services_queue=None))
+    monkeypatch.setitem(sys.modules, name, odd)
+    plugin.drop_ddtrace_file()
+    assert odd.config._extra_services_queue is None

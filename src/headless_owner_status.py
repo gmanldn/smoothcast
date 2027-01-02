@@ -93,6 +93,8 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         for hook, ran_out in (("on_encoder_death", False), ("on_media_end", True)):
             if hasattr(port, hook):
                 setattr(port, hook, lambda media, ran_out=ran_out: self._port_ended(port, media, load, ran_out))
+        if hasattr(port, "on_subtitles_ready"):  # a TV that is sent whole films: this one is prepared now
+            port.on_subtitles_ready = lambda media, index: self._subtitles_ready(port, load, index)
         if hasattr(port, "on_source_lost"):
             port.on_source_lost = lambda media, why: self._port_ended(port, media, load, False, why)
         connect = getattr(port, "connect", None)
@@ -105,6 +107,10 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
                           code="cast.backend_failure")
             return
         self._status.start(device)
+
+    def _subtitles_ready(self, port, generation: int, index: int) -> None:
+        if generation == self._load_generation:
+            self.handle("subtitles", {"index": index}, expected_port=port)
 
     _restarting = False
 
@@ -140,7 +146,11 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             if self._closing or generation != self._load_generation:
                 return
             if not self._load_idle.is_set():
-                self._pending_status = (event, generation)
+                kept = self._pending_status
+                # A lost film often looks finished next: its loss must stay the reason (#10808).
+                if (kept is None or kept[1] != generation or kept[0].kind != receiver_watch.FAILED
+                        or event.kind != receiver_watch.FINISHED):
+                    self._pending_status = (event, generation)
                 return  # retire/advance only after the current LOAD has settled
             port = self._port
             snap = self.room.snapshot()
@@ -266,7 +276,11 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             # Unknown source time is not permission to restart from zero.
             if type(position) not in (int, float) or not 0 <= position < 1e12:
                 return
-            if not port.pace.step_down(media):
+            # A TV playing steadily reports nothing: the last report can be many minutes old.
+            display = getattr(port, "playback_display", lambda _media: None)(media)
+            if display is not None and display[0] is not None:
+                position = display[0]
+            if not port.pace.step_down(media, require_slow=True):
                 return
             self._restart_play(port, media, position)
         if self.on_change is not None:

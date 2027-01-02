@@ -46,7 +46,7 @@ async function post(path,body){calls.push({path,body});if(fail){fail=false;throw
 (async()=>{
   const input=$("linkInput"),button=$("linkSubmit");
   input.value="https://youtu.be/dQw4w9WgXcQ";
-  assert.equal(updateLinkControls(),true);assert.equal(button.textContent,"Add YouTube video to Up Next");
+  assert.equal(updateLinkControls(),true);assert.equal(button.textContent,"Add");
   const event={preventDefault(){}};
   await linkForm.listeners.submit(event);
   assert.equal(calls.length,1);assert.equal(calls[0].path,"/api/link-jobs");
@@ -63,10 +63,14 @@ async function post(path,body){calls.push({path,body});if(fail){fail=false;throw
   assert.equal(input.value,"");assert.equal(linkAttempt,null);assert.equal(refreshes,1);
   assert.equal(feedback,"Download accepted; Up Next updates when ready");
   linkCapabilities={youtube:false,magnet:true};input.value="https://youtu.be/dQw4w9WgXcQ";
+  // #10581: allowed by the host but no worker yet: the add is sent and waits in Up Next.
+  assert.equal(updateLinkControls(),true);assert.match($("linkAvailability").textContent,/waits in Up Next/);
+  linkStorageAvailable=null;assert.equal(updateLinkControls(),false,"no job store to keep it in");linkStorageAvailable=true;
+  linkOwnerEnabled={youtube:false};
   assert.equal(updateLinkControls(),false,"unavailable source cannot submit");
   assert.equal(button.disabled,true);assert.match($("linkAvailability").textContent,/unavailable in this room/);
   input.value="magnet:?xt=urn:btih:"+"a".repeat(40);
-  assert.equal(updateLinkControls(),true);assert.equal(button.textContent,"Add torrent media to Up Next");
+  assert.equal(updateLinkControls(),true);assert.equal(button.textContent,"Add");
   await linkForm.listeners.submit(event);
   assert.equal(calls.length,3);assert.equal(calls[2].body.url,"magnet:?xt=urn:btih:"+"a".repeat(40));
   assert.notEqual(calls[2].body.request_id,calls[0].body.request_id);
@@ -177,8 +181,6 @@ def test_pasted_link_pending_row_is_visible_then_becomes_committed_up_next(url, 
             guest = Guest(browser, room, "Pasted link UI", (390, 844))
             guest.open("queuePanel")
             page = guest.page
-            page.locator("#openUploadEntry").click()
-            page.locator("#openLinkAcquisition").click()
             page.locator("#linkInput").fill(url)
             add = page.locator("#linkSubmit")
             assert add.is_enabled()

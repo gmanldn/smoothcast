@@ -267,6 +267,10 @@ class RenditionAdmission:
             with self._lock:
                 self._offering = False
 
+    def forget(self, sources):
+        """Remove the outputs that serve only these source files; False while any is owed (#10559)."""
+        return self._cache.forget(sources)
+
     def close(self):
         with self._lock:
             self._closed = True

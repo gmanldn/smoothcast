@@ -6,10 +6,10 @@ metadata must not be guessed into a colour conversion.
 from __future__ import annotations
 
 from functools import lru_cache
-import re
 import subprocess
 
 from async_jobs import UserFacingError
+import encoder_ladder
 import errors
 import media_tools
 
@@ -47,7 +47,7 @@ def _listed_filters() -> frozenset[str]:
     )
     if result.returncode:
         raise OSError(f"ffmpeg -filters exited with {result.returncode}")
-    return frozenset(re.findall(r"(?m)^\s*[.A-Z|]{3}\s+(\w+)\s+", result.stdout))
+    return encoder_ladder.parse_filters(result.stdout)
 
 
 def filters_available() -> bool:
