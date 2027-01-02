@@ -22,10 +22,11 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts"), str(Path(__file__).resolve().parent)]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts"), str(ROOT / "setup"), str(Path(__file__).resolve().parent)]
 from controlled_swarm import App, Swarm, command, make_film, need
 from deb_lifecycle import LifecycleError, require_disposable
 
@@ -115,31 +116,8 @@ def installed_package(app: str, work: Path) -> dict:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-# Run by the installed build's own Python when its updater refuses: which of its checks said no.
-WHY_REFUSED = """
-import subprocess, sys
-from pathlib import Path
-installed, tip = Path(sys.argv[1]), sys.argv[2]
-sys.path[:0] = [str(installed / "setup"), str(installed / "src")]
-import auto_update as a, managed_fetch as m, paths
-root = paths.cache_dir() / "staged-develop"
-stage, have = root / tip[:12], a.selected_revision(installed)
-print("installed", have, "stage is an archive", m.is_archive_stage(stage), "holds", sorted(p.name for p in root.iterdir()))
-for name, ask in (("stage", lambda: a._verify_stage(stage, tip, subprocess.run)),
-                  ("forward", lambda: a.is_forward(stage, have, tip)),
-                  ("history", lambda: a._sync_cache(root, a.ORIGIN, subprocess.run)),
-                  ("ancestor", lambda: a._git("merge-base", "--is-ancestor", have, tip, cwd=root / ".cache.git")),
-                  ("versions", lambda: [a.revision_version(stage, one) for one in (have, tip)]),
-                  ("changes", lambda: a._git("status", "--porcelain", "--untracked-files=all", cwd=stage))):
-    try:
-        print(name, ask())
-    except Exception as exc:
-        print(name, type(exc).__name__, exc, getattr(exc, "stderr", ""), exc.__cause__)
-"""
-
-
 class Source(Unattended):
-    """A source install in a profile of its own, updated by its own updater."""
+    """A source install in a profile of its own. It runs as its service does, and updates itself."""
 
     def __init__(self, work: Path, swarm: Swarm, older: str, commit: str):
         self.installed = work / "opt" / "smoothcast"
@@ -157,9 +135,11 @@ class Source(Unattended):
         shim.parent.mkdir(parents=True)
         shim.write_text(f'#!/bin/sh\nexec /usr/bin/git -c url.file://{self.develop}.insteadOf={official} "$@"\n', encoding="utf-8")
         shim.chmod(0o755)
-        self.env.pop("PYTHONPATH")  # the tests' own import hooks
-        self.env.update(PATH=f"{shim.parent}:{self.env['PATH']}", SMOOTHCAST_NO_BROWSER="1",
-                        SMOOTHCAST_PORTABLE_LATEST="0")  # start what is installed, as the service does
+        # What smoothcast-core.service sets.
+        self.env.update(PATH=f"{shim.parent}:{self.env['PATH']}", PYTHONPATH="setup:src", SMOOTHCAST_LAUNCH="daemon",
+                        SMOOTHCAST_NO_BROWSER="1", SMOOTHCAST_BOOT_FOREGROUND="1")
+        self.stopping = threading.Event()
+        self.service: threading.Thread | None = None
 
     def run(self, *args: str, timeout: float = 1200) -> str:
         done = subprocess.run(args, env=self.env, cwd=self.sandbox.root, capture_output=True, text=True,
@@ -173,6 +153,9 @@ class Source(Unattended):
     def install(self, base: Path) -> None:
         self.run("/usr/bin/python3", str(base / "setup" / "bootstrap.py"), "--target", "linux", "--yes",
                  "--no-shortcuts", "--install-dir", str(self.installed), timeout=1800)
+        import boot_service  # what its --enable leaves behind, apart from the calls to systemd
+        import install_location
+        (self.installed / install_location.BOOT_SERVICE_MARKER).write_bytes(boot_service.MARKER)
 
     @staticmethod
     def daemons() -> list[int]:
@@ -191,10 +174,21 @@ class Source(Unattended):
         return ""
 
     def start(self) -> None:
-        with self.errors.open("ab") as log:
-            subprocess.Popen(["/usr/bin/python3", self.app, "--web-daemon", "--minimised"], cwd=self.sandbox.root,
-                             env=self.env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        self.stopping.clear()
+        self.service = threading.Thread(target=self.serve, daemon=True)
+        self.service.start()
         self.enter()
+
+    def serve(self) -> None:
+        """This container has no systemd: the unit's own command, started again when the unit would be."""
+        while not self.stopping.is_set():
+            with self.errors.open("ab") as log:
+                self.process = subprocess.Popen(
+                    ["/usr/bin/python3", "-u", str(self.installed / "setup" / "boot_service.py"), "--run"],
+                    cwd=self.installed, env=self.env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+            if self.process.wait() in (0, 3):
+                return
+            self.stopping.wait(2)
 
     def enter(self, seconds: float = 180) -> None:
         import headless_e2e as e2e
@@ -209,6 +203,15 @@ class Source(Unattended):
                 time.sleep(1)
 
     def stop(self) -> None:
+        self.stopping.set()
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(60)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+        if self.service is not None:
+            self.service.join(10)
         for number in (signal.SIGTERM, signal.SIGKILL):
             for pid in self.daemons():
                 try:
@@ -226,21 +229,15 @@ class Source(Unattended):
         finally:
             super().__exit__(*exc)
 
-    def update(self) -> str:
-        """A new commit is on develop: the installed build's own updater, as its timer runs it, until that answers."""
+    def update(self) -> float:
+        """A new commit is on develop. Nobody runs the updater: the service finds it, prepares it and starts again."""
         self.publish(self.commit)
-        said, deadline = "", time.monotonic() + 900
+        began = time.monotonic()
         while self.build() != self.commit:
-            need(time.monotonic() < deadline, f"the update did not arrive, running {self.build()}: {said[-3000:]}")
-            said += self.run(str(self.installed / ".venv/bin/python"), str(self.installed / "setup/auto_update.py"),
-                             "--run", "--installed", str(self.installed))
-            if said.count("could not be verified") >= 3:
-                python = self.installed / ".venv/bin/python"
-                raise LifecycleError("the updater refused our commit: " + self.run(
-                    str(python), "-c", WHY_REFUSED, str(self.installed), self.commit))
+            need(time.monotonic() - began < 1500, f"the update did not arrive, running {self.build()}: {self.log()}")
             time.sleep(5)
         self.enter()
-        return said
+        return round(time.monotonic() - began, 1)
 
     def copies(self) -> dict[str, tuple]:
         """Our own programs in this profile: the place, and facts that change when one is fetched again."""
@@ -269,7 +266,7 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
         need(receipt["before"]["build"] == older != commit, f"the older build is {older}, running {host.build()}")
         need(receipt["before"]["offered"].get("magnet") is not True, "the old build needs no repair")
         step("let it update itself")
-        receipt["updater"] = host.update().splitlines()[-12:]
+        receipt["updated_after_seconds"] = host.update()
         step("wait for downloads, then download")
         host.download("after the update")
         receipt["downloads"], ours = host.receipts, host.copies()
