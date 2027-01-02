@@ -78,7 +78,7 @@ def test_held_dispatch_selects_oldest_exact_red_ready_prs():
              held_row(4, "sc/issue-4-a", labels=[]),
              held_row(5, "sc/issue-5-a", autoMergeRequest={}),
              held_row(6, "sc/issue-6-a", headRefOid="bad")]
-    assert [c[1] for c in repair.held_candidates(rows)] == list(range(101, 109))
+    assert [c[1] for c in repair.held_candidates(rows, now=0)] == list(range(101, 109))
     assert repair.held_candidates([held_row(1), held_row(2)]) == []
 
 
@@ -118,6 +118,57 @@ def test_dispatch_refuses_live_author_and_prioritises_next_repair(monkeypatch):
     assert repair.start_held_repair(fake) is None and len(picked) == 1
 
 
+def test_source_only_candidates_require_no_pending_checks_and_unique_ticket():
+    empty = held_row(101, "sc/issue-101-repair", statusCheckRollup=[])
+    success = held_row(102, "sc/issue-102-repair", statusCheckRollup=[
+        {"status": "COMPLETED", "conclusion": "SUCCESS"}])
+    pending = held_row(103, "sc/issue-103-repair", statusCheckRollup=[
+        {"status": "IN_PROGRESS", "conclusion": None}])
+    draft = held_row(104, "sc/issue-104-repair", statusCheckRollup=[], isDraft=True)
+    assert [c[1] for c in repair.source_candidates([empty, success, pending, draft], now=0)] == [101, 102]
+    assert repair.source_candidates([empty, held_row(105, "sc/issue-101-other")], now=0) == []
+    rows = [held_row(n, f"sc/issue-{n}-repair", statusCheckRollup=[]) for n in range(110, 117)]
+    seen = {c[1] for minute in range(7) for c in repair.source_candidates(rows, now=minute*60)}
+    assert seen == set(range(110, 117))
+
+
+def test_source_only_handback_requires_specific_trusted_exact_head_refusal():
+    source = handback()
+    source["body"] = source["body"].replace(": red", ": invalid test source: tests/test_x.py")
+    assert repair.handed_back([source], 100, HEAD, source_only=True)
+    assert not repair.handed_back([handback()], 100, HEAD, source_only=True)
+    assert not repair.handed_back([{**source, "author_association": "NONE"}], 100, HEAD, source_only=True)
+    assert not repair.handed_back([source], 100, "b" * 40, source_only=True)
+
+
+def test_dispatch_recovers_prepublication_source_hold_within_existing_budget(monkeypatch):
+    from types import SimpleNamespace
+    import argparse
+    import agent_adopt
+
+    source = held_row(100, statusCheckRollup=[])
+    rows = [source] + [held_row(n, f"sc/issue-{n}-repair") for n in range(101, 120)]
+    comment = handback()
+    comment["body"] = comment["body"].replace(": red", ": invalid test source: tests/test_x.py")
+    probes, picked = [], []
+
+    def comments(ticket):
+        probes.append(ticket)
+        return [comment] if ticket == 42 else []
+
+    fake = SimpleNamespace(queue_json=lambda *a: rows, argparse=argparse,
+                           td=SimpleNamespace(DigestError=ValueError), issue_comments=comments)
+    monkeypatch.setattr(agent_adopt, "inspect", lambda *_a, expected: expected)
+    monkeypatch.setattr(agent_adopt, "run", lambda a, args: picked.append(args) or 0)
+    assert repair.start_held_repair(fake) == 0
+    assert picked[0].expected_repair == (100, BRANCH, HEAD)
+    assert len(probes) == 1
+    probes.clear()
+    comment["body"] = handback()["body"]  # generic hold is not sufficient for a green PR
+    assert repair.start_held_repair(fake) is None
+    assert len(probes) == 8 and len(picked) == 1
+
+
 def test_uncertain_adoption_does_not_fall_through_to_another_ticket(monkeypatch):
     from types import SimpleNamespace
     import argparse
@@ -134,3 +185,42 @@ def test_uncertain_adoption_does_not_fall_through_to_another_ticket(monkeypatch)
     monkeypatch.setattr(agent_adopt, "run", uncertain)
     with pytest.raises(OSError, match="claim outcome unknown"):
         repair.start_held_repair(fake)
+
+
+def test_held_discovery_rotates_tail_without_sacrificing_oldest_or_budget():
+    rows = [held_row(n, f"sc/issue-{n}-repair") for n in range(100, 117)]
+    seen = set()
+    for minute in range(13):
+        selected = repair.held_candidates(list(reversed(rows)), now=minute * 60)
+        numbers = [item[1] for item in selected]
+        assert numbers[:4] == [100, 101, 102, 103]
+        assert len(numbers) == len(set(numbers)) == 8
+        seen.update(numbers)
+    assert seen == set(range(100, 117))
+    assert repair.held_candidates(rows[:8], now=600) == repair.held_candidates(rows[:8], now=0)
+
+
+def test_dispatch_reaches_eligible_repair_behind_permanent_prefix(monkeypatch):
+    from types import SimpleNamespace
+    import argparse
+    import agent_adopt
+
+    rows = [held_row(n, f"sc/issue-{n}-repair") for n in range(100, 112)]
+    probes, picked = [], []
+
+    def comments(ticket):
+        probes.append(ticket)
+        return [handback(pr=ticket)] if ticket == 110 else []
+
+    fake = SimpleNamespace(queue_json=lambda *a: rows, argparse=argparse,
+                           td=SimpleNamespace(DigestError=ValueError), issue_comments=comments)
+    monkeypatch.setattr(agent_adopt, "inspect", lambda *_a, expected: expected)
+    monkeypatch.setattr(agent_adopt, "run", lambda a, args: picked.append(args) or 0)
+    monkeypatch.setattr(repair.time, "time", lambda: 0)
+    assert repair.start_held_repair(fake) is None
+    assert len(probes) == 8
+    probes.clear()
+    monkeypatch.setattr(repair.time, "time", lambda: 60)
+    assert repair.start_held_repair(fake) == 0
+    assert len(probes) <= 8
+    assert picked[0].expected_repair == (110, "sc/issue-110-repair", HEAD)

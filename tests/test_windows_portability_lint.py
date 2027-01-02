@@ -25,6 +25,9 @@ BASELINE = {
     "frozen_runtime.py": 1,
     # The settings lock moved here from config_control.py: POSIX branch only, msvcrt beside it (#9342).
     "config_read.py": 1,
+    # Prowlarr ownership (#10779): _posix_owners checks platform before pwd/getuid;
+    # expected() selects the Windows SID checks on Windows. Both paths have regression tests.
+    "file_owner.py": 2,
     "link_acquisition.py": 11,
     # os.geteuid root check in the Linux-only peer-sandbox prerequisites; unreachable on
     # Windows because unsupported_reason() returns first on any non-Linux platform (#7424). It moved from

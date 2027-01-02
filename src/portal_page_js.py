@@ -546,7 +546,7 @@ function renderNowIdentity(s,titleCopy){
   }
   if(summary){const value=parts.join(" · ");if(summary.textContent!==value)summary.textContent=value;summary.hidden=!value}
   const linkBox=$("nowLinks"),links=[];
-  if(linkBox&&s.active&&s.v!==1){
+  if(linkBox&&s.active){
     for(const item of (Array.isArray(s.industry_links)?s.industry_links:[]).slice(0,4)){
       if(!item||typeof item.href!=="string")continue;
       const ok=(item.label==="IMDb"&&/^https:\/\/www\.imdb\.com\/title\/tt[0-9]{7,10}\/$/.test(item.href))||
@@ -577,7 +577,9 @@ function renderNowIdentity(s,titleCopy){
   if(linkBox){const signature=JSON.stringify(links);if(linkBox.dataset.signature!==signature){linkBox.dataset.signature=signature;
     linkBox.replaceChildren(...links.map(item=>{const a=document.createElement("a");a.textContent=item.label+" ↗";a.href=item.href;a.target="_blank";
       a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title=item.search?"Search the catalogue in a new tab (match not yet verified)":"Open verified "+item.label+" information in a new tab";return a}))}
-    linkBox.hidden=!links.length}
+    // The last known picture (v 1) only keeps the row's height: the real links arrive without a jump.
+    const waiting=s.v===1&&links.length>0;
+    linkBox.hidden=waiting||!links.length;if(waiting)linkBox.dataset.waiting="1";else delete linkBox.dataset.waiting}
   const detailNode=$("nowDetails"),description=s.active&&s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
   const synopsis=$("nowSynopsis"),synopsisText=description.slice(0,500);
   if(synopsis){if(synopsis.textContent!==synopsisText)synopsis.textContent=synopsisText;synopsis.hidden=!synopsisText}
@@ -6154,6 +6156,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const title=$("title"),state=$("state"),dash=$("dashboard");
   if(!home||!top||!pill||!pillTitle||!title||!state||!dash||!home.addEventListener)return;
   let lastNavigatedHash=null;
+  let focusDuringNavigation=null;
   function syncRoomBlade(navigate=false,focusHeading=navigate){
     const target=$(location.hash.slice(1));
     const owner=target&&dash.contains(target)&&target.closest("#homePanel,#projectsPanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
@@ -6174,7 +6177,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(!blade||target===blade)window.scrollTo({top:0,behavior:"auto"});
       else if(target.getClientRects().length)target.scrollIntoView({block:"start",behavior:"auto"});
     }
-    if(newNavigation&&focusHeading&&blade&&target){
+    const alreadyFocused=focusDuringNavigation&&focusDuringNavigation===document.activeElement;
+    if(newNavigation)focusDuringNavigation=null;
+    if(newNavigation&&focusHeading&&blade&&target&&!alreadyFocused){
       if((blade===target||["uploadCard","queuePanel","playback","screensPanel"].includes(target.id))&&!target.contains(document.activeElement)){
         const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="projectsPanel"?"projectsHeading":selected==="findPanel"?"findHeading":selected==="mediaPanel"?"mediaHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="videoPanel"?"videoHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
         if(heading&&heading.focus)heading.focus({preventScroll:true});
@@ -6187,6 +6192,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     window.scRestoreScroll?.();
   };
   window.addEventListener("hashchange",()=>syncRoomBlade(true));
+  // A keyboard user can reach the next control before hashchange runs.
+  window.addEventListener("focusin",event=>{
+    if(location.hash!==lastNavigatedHash)focusDuringNavigation=event.target;
+  });
   $("openFindEntry")?.addEventListener("click",event=>{
     // The input is hidden until the blade switches. Preserve modified-link navigation.
     if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;

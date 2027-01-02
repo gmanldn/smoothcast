@@ -184,3 +184,28 @@ def test_unchanged_deferred_cast_preserves_authorized_playback():
     assert casts == ["/cache/film.mkv"]
     assert host.queue[0] == "/cache/film.mkv"
     assert moves == ["queue_move"]
+
+
+def test_cast_now_takes_over_a_copy_that_was_only_added():
+    """The copy keeps going for whoever asked last, also after the first guest has left (#10809)."""
+    host, casts, _moves = _deferred_cast_host()
+    gone = set()
+    host._portal.server.session_key_active = lambda key: key not in gone
+    host._portal_fetch_remote("key", "Alex", "first guest")
+    done = host.done
+    host.owner._load_generation += 1                # something else was cast before Cast now was pressed
+    host._portal_fetch_remote("key", "Sam", "second guest", placement="now", cast_target=host.target)
+    gone.add("first guest")
+    done("/cache/film.mkv")
+    assert casts == ["/cache/film.mkv"]
+    assert host.queue[0] == "/cache/film.mkv"
+
+
+def test_something_cast_after_that_still_wins():
+    host, casts, _moves = _deferred_cast_host()
+    host._portal_fetch_remote("key", "Alex", "session")
+    done = host.done
+    host._portal_fetch_remote("key", "Alex", "session", placement="now", cast_target=host.target)
+    host.owner._load_generation += 1
+    done("/cache/film.mkv")
+    assert not casts and host.queue[-1] == "/cache/film.mkv"

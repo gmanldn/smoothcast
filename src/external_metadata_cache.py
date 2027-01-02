@@ -465,6 +465,9 @@ class MetadataCache:
         if not query or not self.path.is_file() or self.path.is_symlink():
             return []
         limit = max(1, min(100, limit if type(limit) is int else 20))
+        # Limit returned records, not unvalidated index candidates. Keep the
+        # extra work bounded even if the index contains many expired facts.
+        candidate_limit = max(64, 4 * limit)
         now = self.clock()
         tokens = query.split()[:8]
         match = " AND ".join(f'"{token}"*' for token in tokens)
@@ -472,20 +475,30 @@ class MetadataCache:
             with closing(sqlite_busy.connect_bounded(
                     self.path.absolute().as_uri() + "?mode=ro", "interactive", uri=True)) as db:
                 rows = []
-                if _has_fts(db):
+                fts = _has_fts(db)
+                if fts:
                     rows = db.execute("""SELECT m.identity_id, m.metadata, m.observed_at, m.expires_at, m.metadata_revision
                         FROM external_metadata_fts f JOIN external_metadata_v2 m USING(identity_id)
                         WHERE external_metadata_fts MATCH ? AND m.expires_at>?
                         ORDER BY m.confidence DESC, m.observed_at DESC, m.identity_id LIMIT ?""",
-                                      (match, now, limit)).fetchall()
+                                      (match, now, candidate_limit)).fetchall()
                 else:
                     prefix = tokens[0]
                     rows = db.execute("""SELECT identity_id, metadata, observed_at, expires_at, metadata_revision
                         FROM external_metadata_v2 WHERE title_key>=? AND title_key<? AND expires_at>?
                         ORDER BY confidence DESC, observed_at DESC, identity_id LIMIT ?""",
-                                      (prefix, prefix + "\uffff", now, limit)).fetchall()
-            return [record for row in rows if (record := _with_times(*row[1:], now=now, expected_identity=row[0])) is not None
-                    and (not record.get("expired_fields") or merge.visible_search_match(record, tokens))]
+                                      (prefix, prefix + "\uffff", now, candidate_limit)).fetchall()
+            found = []
+            for row in rows:
+                record = _with_times(*row[1:], now=now, expected_identity=row[0])
+                if record is None:
+                    continue
+                if (not fts or record.get("expired_fields")) and not merge.visible_search_match(record, tokens):
+                    continue
+                found.append(record)
+                if len(found) >= limit:
+                    break
+            return found
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return []
 

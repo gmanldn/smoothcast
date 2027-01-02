@@ -41,6 +41,8 @@ def expected(fd: int, folder: Path, service: str) -> bool:
 
 
 def _posix_owners(service: str) -> set[int]:
+    if sys.platform == "win32" or os.name != "posix":
+        raise OSError("POSIX owner lookup unavailable")
     import pwd
     owners = {0, os.getuid()}
     try:
