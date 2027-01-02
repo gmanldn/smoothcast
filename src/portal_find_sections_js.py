@@ -2,14 +2,15 @@
 
 The order on the page is the shared libraries, magnet videos, YouTube, music, then books.
 The magnet and title scripts ask here where a kind belongs. Each list starts with a few
-rows; Show more reveals rows already fetched, and a row once shown is not hidden again.
+rows, and every group in it with a share of them, so many films never hide a series. Show
+more reveals rows already fetched, and a row once shown is not hidden again.
 """
 
 JS = r"""
 (()=>{
   const input=$("findInput"),pane=$("findPanel"),magnets=$("magnetResults"),music=$("findMusicResults"),books=$("findBooksResults"),library=$("findResults");
   if(!input||!pane||!magnets||!music||!books||!library||typeof MutationObserver!=="function")return;
-  const FIRST=10,STEP=20,MOST=50,EXTRA="[data-kind=book],[data-kind=audiobook],[data-kind=video],[data-available]";
+  const FIRST=10,SHARE=3,STEP=20,MOST=50,EXTRA="[data-kind=book],[data-kind=audiobook],[data-kind=video],[data-available]";
   const lists=[magnets,music,books],titles=[$("findMusicTitles"),$("findBooksTitles")];
   window.scFindHome=kind=>kind==="music"?music:kind==="book"?books:magnets;
   window.scFindWorkHome=kind=>kind==="music"?titles[0]:kind==="book"||kind==="audiobook"?titles[1]:null;
@@ -18,8 +19,8 @@ JS = r"""
   window.scFindClear=()=>{for(const box of [music,books,...titles])box.replaceChildren();sections()};
   // One entry for each list that can be long: how many rows it shows, and which were already on screen.
   const units=new Map();
-  function limit(name,rows,place,noun){
-    let unit=units.get(name);
+  function limit(name,groups,place,noun){
+    const rows=groups.flat();let unit=units.get(name);
     if(!unit){
       const box=document.createElement("div"),button=document.createElement("button"),end=document.createElement("p");
       box.className="find-more";button.type="button";button.className="secondary";button.dataset.more=name;end.className="field-hint";
@@ -34,13 +35,12 @@ JS = r"""
     }
     const words=input.value.trim();
     if(unit.words!==words){unit.words=words;unit.size=FIRST;unit.seen=new Set()}
-    unit.rows=rows.length;unit.hidden=[];
-    rows.forEach((row,index)=>{
-      const key=row.dataset.findAnchor||"";
-      const keep=index<unit.size||unit.seen.has(key)||row.contains(document.activeElement)||!!row.querySelector(".find-pick:checked");
-      row.classList.toggle("find-later",!keep);
-      if(keep)unit.seen.add(key);else unit.hidden.push(row);
-    });
+    const key=row=>row.dataset.findAnchor||"",keep=new Set(rows.filter(row=>unit.seen.has(key(row))||
+      row.contains(document.activeElement)||row.querySelector(".find-pick:checked")));
+    for(const group of groups)for(const row of group.slice(0,SHARE))keep.add(row);
+    for(const row of rows){if(keep.size>=unit.size)break;keep.add(row)}
+    for(const row of rows){row.classList.toggle("find-later",!keep.has(row));if(keep.has(row))unit.seen.add(key(row))}
+    unit.rows=rows.length;unit.hidden=rows.filter(row=>!keep.has(row));
     const left=unit.hidden.length;
     unit.button.hidden=!left;unit.end.hidden=Boolean(left)||rows.length<=FIRST;unit.box.hidden=unit.button.hidden&&unit.end.hidden;
     unit.button.textContent="Show "+Math.min(STEP,left)+" more "+noun;
@@ -50,20 +50,20 @@ JS = r"""
   const shown=node=>!node.hidden;
   // A heading goes with its rows: no "Films (24)" above nothing.
   function headings(nodes){for(const node of nodes){const rows=[...node.querySelectorAll(".queue-item")];node.classList.toggle("find-later",rows.length>0&&rows.every(row=>row.classList.contains("find-later")))}}
-  function rowsOf(list){return [...list.querySelectorAll(".find-group")].filter(group=>shown(group)&&group.dataset.kind!=="related").flatMap(group=>[...group.querySelectorAll(".queue-item")])}
+  function rowsOf(list){return [...list.querySelectorAll(".find-group")].filter(group=>shown(group)&&group.dataset.kind!=="related").map(group=>[...group.querySelectorAll(".queue-item")])}
   function sections(){
     const arriving=pane.querySelector(".find-progress-results:not([hidden])");
-    limit("magnet",[...(arriving?[...arriving.children].filter(shown):[]),...rowsOf(magnets)],box=>magnets.after(box),"magnet videos");
+    limit("magnet",[arriving?[...arriving.children].filter(shown):[],...rowsOf(magnets)],box=>magnets.after(box),"magnet videos");
     limit("music",rowsOf(music),box=>music.after(box),"music results");
     limit("book",rowsOf(books),box=>books.after(box),"books");
     for(const list of lists){headings(list.querySelectorAll(".find-season"));headings([...list.querySelectorAll(".find-group")].filter(group=>group.dataset.kind!=="related"))}
     for(const group of pane.querySelectorAll(".find-work-group")){
       const list=group.querySelector("ul");
-      limit("titles:"+group.dataset.kind,[...list.querySelectorAll(".queue-item")],box=>list.after(box),"titles");
+      limit("titles:"+group.dataset.kind,[[...list.querySelectorAll(".queue-item")]],box=>list.after(box),"titles");
     }
     // A show, an album or a playlist that was opened is listed whole; a search of the libraries starts short.
     const q=input.value.trim(),searched=q&&!/[\w-]+:(?=\S)/.test(q)&&!library.querySelector(".season-head");
-    limit("library",searched?[...library.querySelectorAll(".queue-item")]:[],box=>library.after(box),"library results");
+    limit("library",[searched?[...library.querySelectorAll(".queue-item")]:[]],box=>library.after(box),"library results");
     for(const list of library.querySelectorAll("ul.find-list")){
       const rows=[...list.children],none=Boolean(searched)&&rows.length>0&&rows.every(row=>row.classList.contains("find-later"));
       list.classList.toggle("find-later",none);
