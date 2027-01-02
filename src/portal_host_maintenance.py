@@ -53,13 +53,17 @@ _link = {"state": "idle", "message": ""}
 
 def link_setup_status() -> dict:
     """Progress of the isolation setup for the Settings pane; never includes host paths."""
+    import link_auto
     import link_diagnostics
     import link_provision
     reason = link_provision.unsupported_reason()
     limit = _ubuntu_limit()
+    auto = link_auto.status()
     with _link_lock:
+        # What SmoothCast does by itself is newer than the result of an earlier press.
+        newer = auto["message"] if _link["state"] != "running" and not limit else ""
         return {**_link, "supported": not reason, "peer_supported": not (reason or limit or link_provision.magnets_unsupported()),
-                "message": _link["message"] or (
+                "message": newer or _link["message"] or (
                     "Not available here: " + reason + "." if reason else limit or link_diagnostics.download_tools_notice())}
 
 
@@ -109,6 +113,7 @@ def _peer_room_message(room) -> str:
 
 def start_link_setup(on_ready=None, *, peer=False, room=None) -> dict:
     """Install and attack-test the link-isolation launcher off the request thread."""
+    import link_auto
     import link_setup
     if peer:
         reason = link_setup.link_provision.unsupported_reason(peer=True)
@@ -140,7 +145,7 @@ def start_link_setup(on_ready=None, *, peer=False, room=None) -> dict:
             except Exception:  # noqa: BLE001 - report failure without exposing paths
                 ok, text = False, "Isolation qualified but room worker refresh failed. Retry setup."
         with _link_lock:
-            _link.update(state="ok" if ok else "failed", message=text)
+            _link.update(state="ok" if ok else "failed", message=link_auto.without_paths(text))
 
     if peer:
         link_setup.start_setup(done, peer=True)
@@ -451,9 +456,9 @@ _PANEL = r"""<section id="roomPlayback" class="preference-map" hidden aria-label
 <select id="hostSleep" aria-label="Sleep timer"></select></div>
 <div class="host-setting"><strong>Set up link isolation</strong>
 <span id="hostLinkLiveStatus" class="field-hint" role="status">Local downloads: checking…</span>
-<span class="field-hint">Last setup: <span id="hostLinkSetupStatus" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span></span>
+<span class="field-hint">Last setup: <span id="hostLinkSetupStatus" role="status">SmoothCast sets this up by itself. Check again repeats the safety check.</span></span>
 <span><button id="hostLinkSetup" type="button" class="secondary">Set up</button>
-<button id="hostPeerSetup" type="button" class="secondary">Set up BitTorrent worker (Linux)</button></span></div>
+<button id="hostPeerSetup" type="button" class="secondary">Check again</button></span></div>
 <div class="host-setting"><strong>Save diagnostics bundle</strong>
 <span><button id="hostDiagnosticsPreview" type="button" class="secondary">Preview</button>
 <button id="hostDiagnosticsSave" type="button" class="secondary">Save</button></span>

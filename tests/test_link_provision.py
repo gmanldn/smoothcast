@@ -220,6 +220,7 @@ def test_updated_install_without_aria2_gets_the_exact_command_until_it_is_there(
     _tools(monkeypatch, tools)
     notice = link_diagnostics.download_tools_notice()
     assert "sudo apt install aria2)" in notice and "Casting is not affected" in notice
+    assert "by itself" in notice and "Set up" not in notice
     assert link_diagnostics.download_tools_notice() == notice
     tools -= {"slirp4netns"}
     assert "sudo apt install aria2 slirp4netns)" in link_diagnostics.download_tools_notice()
