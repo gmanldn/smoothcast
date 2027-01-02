@@ -34,6 +34,6 @@ jobs:
       - if: matrix.part == 'faketv'
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
-          python -m pytest -q -rfEs --timeout=300 --tb=short tests/test_tv_progress_bar_e2e.py tests/test_fakecast_media_fetch.py tests/test_hls_timeline.py
+          python -m pytest -vv -rfEs --timeout=300 --tb=short tests/test_tv_progress_bar_e2e.py
       - if: matrix.part == 'lab'
         run: python tmpci/lab.py
