@@ -25,7 +25,7 @@ jobs:
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {fetch-depth: 0, ref: '3583a71ae7efe54cde4ddeed7f982e152bda1af6'}
+        with: {fetch-depth: 0, ref: 'df3994421027f411a7da23df10690d60df56c0e0'}
       - run: git rev-parse HEAD
       - if: matrix.old
         run: git checkout $(git merge-base HEAD origin/develop) -- src && git status --short | head -20
@@ -41,7 +41,7 @@ jobs:
       - if: matrix.tests
         env: {SMOOTHCAST_TEST_CONTEXT: '1', SMOOTHCAST_BROWSER_SMOKE: '${{ matrix.browser }}'}
         shell: bash
-        run: python -m pytest -v -rs -p no:cacheprovider --tb=short -n 0 ${{ matrix.tests }}
+        run: python -m pytest -v -rs --durations=12 -p no:cacheprovider --tb=short -n 0 ${{ matrix.tests }}
       - if: matrix.name == 'mutants'
         env: {SMOOTHCAST_TEST_CONTEXT: '1'}
         shell: python
@@ -77,7 +77,7 @@ jobs:
               try:
                   out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=no", "-n", "0", "-rf",
                                         "tests/test_room_sign_ins.py"], capture_output=True, text=True, timeout=300)
-                  failed = sorted({re.sub(r"\\[.*| - .*", "", l.split("::")[1]) for l in out.stdout.splitlines() if l.startswith("FAILED")})
+                  failed = sorted({re.sub(r"\[.*| - .*", "", l.split("::")[1]) for l in out.stdout.splitlines() if l.startswith("FAILED")})
                   tail = out.stdout.strip().splitlines()[-1]
               except subprocess.TimeoutExpired:
                   failed, tail = ["timeout"], "timeout"
