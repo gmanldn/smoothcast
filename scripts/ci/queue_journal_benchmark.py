@@ -2,7 +2,7 @@
 """Time queue moves from command to acknowledgement with the durable journal on (#9375).
 
     python3 scripts/ci/queue_journal_benchmark.py                 # print the numbers
-    python3 scripts/ci/queue_journal_benchmark.py --check         # budgets and 30% ratchet
+    python3 scripts/ci/queue_journal_benchmark.py --check         # p95 budgets and 30% p50 ratchet
     python3 scripts/ci/queue_journal_benchmark.py --write         # record the baseline
     python3 scripts/ci/queue_journal_benchmark.py --summary       # JSON, for a scoreboard
 
@@ -132,15 +132,15 @@ def run(runner: str, moves: int = MOVES) -> dict:
 
 
 def evaluate(report: dict, baseline: dict | None = None, *, slack: float = 1.0) -> list[str]:
-    """Why *report* misses a budget or regressed; the ratchet compares like runners only."""
+    """Why *report* misses a budget or regressed; the p50 ratchet compares like runners only."""
     problems = []
     for name, row in report["writers"].items():
         if row["p95_ms"] > BUDGET_P95_MS[name] * slack:
             problems.append(f"{name} writer(s): p95 {row['p95_ms']} ms is over "
                             f"{BUDGET_P95_MS[name] * slack:g} ms")
         old = (baseline or {}).get("writers", {}).get(name)
-        if old and report["runner"] == baseline["runner"] and row["p95_ms"] > old["p95_ms"] * (1 + WORSENING):
-            problems.append(f"{name} writer(s): p95 regressed {old['p95_ms']} -> {row['p95_ms']} ms")
+        if old and report["runner"] == baseline["runner"] and row["p50_ms"] > old["p50_ms"] * (1 + WORSENING):
+            problems.append(f"{name} writer(s): p50 regressed {old['p50_ms']} -> {row['p50_ms']} ms")
     eight = report["writers"].get("8", {})
     if eight.get("edits_per_commit", MIN_EDITS_PER_COMMIT) < MIN_EDITS_PER_COMMIT:
         problems.append(f"8 writers: only {eight['edits_per_commit']} edits per group commit")
@@ -148,7 +148,7 @@ def evaluate(report: dict, baseline: dict | None = None, *, slack: float = 1.0) 
 
 
 def gate(runner: str, baseline: dict, *, slack: float = 1.0, measure=run) -> tuple[dict, list[str]]:
-    """The last report and why it fails. Only a regression is measured again, at most twice:
+    """The last report and why it fails. Only a relative p50 regression is measured again, at most twice:
     a shared runner's disk can be slow for one run, slower code is slow in all of them.
     A missed budget or too few edits per commit fails at once."""
     for _ in range(ROUNDS):
