@@ -53,15 +53,22 @@ def local_encoder(cluster) -> str:
     return ""
 
 
+def selectable(now: dict) -> list[dict]:
+    """The subtitles somebody could pick in the room now."""
+    return [row for row in now.get("subtitle_tracks") or [] if row["available"] and "off" not in row["label"].lower()]
+
+
 def test_the_subtitles_can_be_chosen_once_the_copy_is_here(film):
     with mesh_cluster.Cluster(2, seed=SEED) as cluster:
         play.start(cluster, film)
         play.playing(cluster, play.cast(cluster))
         assert "subtitles=" not in encoder(cluster)
-        assert not play.state(cluster).get("subtitle_tracks"), "offered before it could be drawn"
+        now = play.state(cluster)
+        assert not selectable(now), "offered before it could be drawn"
+        assert "once the whole film has been copied" in now.get("subtitle_note", ""), "the page does not say when they come"
 
         cluster.proxy.release((0, 1))
-        tracks = mesh_cluster.wait_for(lambda: play.state(cluster).get("subtitle_tracks"),
+        tracks = mesh_cluster.wait_for(lambda: selectable(now := play.state(cluster)) and now["subtitle_tracks"],
                                        f"the film's own subtitles were never offered: {play.why(cluster)}", 30)
         assert play.loads(cluster) == 1, "the film must go on by itself until somebody chooses"
         chosen = next(row for row in tracks if "off" not in row["label"].lower())
@@ -72,6 +79,42 @@ def test_the_subtitles_can_be_chosen_once_the_copy_is_here(film):
                               and now["selected_subtitle_track"] != "" and now["position"] > 0,
                               "it did not go on playing", 30)
         assert play.state(cluster)["last_error"] == ""
+
+
+def test_a_subtitle_file_beside_the_film_there_can_be_chosen_here(film_without, tmp_path):
+    """One that is not UTF-8. It keeps its delay after a skip, and the film does not need the other computer any more."""
+    words = tmp_path / f"{play.TITLE}.fr.srt"
+    words.write_bytes("".join(f"{n + 1}\n00:{n // 60:02}:{n % 60:02},000 --> 00:{n // 60:02}:{n % 60:02},900\nLa forêt {n}\n\n"
+                              for n in range(play.SECONDS - 1)).encode("cp1252"))
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        cluster.add_file(1, words)
+        play.start(cluster, film_without)
+        play.playing(cluster, play.cast(cluster))
+        now = mesh_cluster.wait_for(lambda: (now := play.state(cluster)).get("subtitle_tracks") and now,
+                                    f"the page never named it: {play.why(cluster)}", 20)
+        assert not selectable(now) and [row["label"] for row in now["subtitle_tracks"]][1:] == ["File: French"]
+        assert "once the whole film has been copied" in now["subtitle_note"]
+
+        cluster.proxy.release((0, 1))
+        chosen, = mesh_cluster.wait_for(lambda: selectable(play.state(cluster)),
+                                        f"it could never be chosen: {play.why(cluster)}", 30)
+        assert play.loads(cluster) == 1, "the film must go on by itself until somebody chooses"
+        room = cluster.nodes[0].client
+
+        def again(loads: int) -> None:
+            mesh_cluster.wait_for(lambda: play.loads(cluster) == loads and "subtitles=" in local_encoder(cluster)
+                                  and (now := play.state(cluster))["state"] == "PLAYING" and now["position"] > 0,
+                                  f"it did not go on with them: {play.why(cluster)}", 30)
+        room.action("subtitle_track", track_id=chosen["id"])
+        again(2)
+        cluster.kill(1)
+        room.action("subtitle_delay", value=1)
+        again(3)
+        room.action("seek", value=60)
+        again(4)
+        now = play.state(cluster)
+        assert now["subtitle_info"]["showing"] == "File: French" and now["last_error"] == ""
+        assert words.name not in cluster.nodes[0].log()
 
 
 @pytest.fixture(scope="module")

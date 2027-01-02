@@ -16,10 +16,13 @@ SIDECAR = 4096  # picker index of the sidecar file; embedded tracks keep their o
 OFF = 8191      # picker index of "Subtitles off"
 GENERATED = 8190  # picker index of speech-recognised captions, offered only on request (#8530)
 OPENED = subtitle_opened_files.PICKER_INDEX  # picker index of a file opened from the room page (#8528)
+PEER = 5000           # and up: files beside the film on another computer (mesh_subtitles), in the order they came
 HIDDEN = 7000         # and up: closed captions inside the picture, by service
 KEPT = "kept"         # the film goes on as it is, for now or for good
 PICTURE_FILE = "a file of subtitle pictures can be shown in the browser, not on this TV"
 NEEDS_COPY = "these can be shown once the whole film is on this computer"
+WAITING = "The subtitles can be chosen once the whole film has been copied to this computer."
+PEER_MISSING = "Subtitle files on the other computer could not be fetched. The film plays without them."
 UNREADABLE = "SmoothCast cannot read this kind of captions"
 TAKING_OUT = "Getting the captions out of the film. {} It goes on without them until then."
 NOT_TAKEN_OUT = "The captions could not be taken out of this film. It goes on without them."
@@ -46,7 +49,7 @@ class CastSubtitleViewMixin:
         loaded = self._subtitle_loaded
         elsewhere = loaded.get("awaits_copy") if loaded is not None and loaded["media"] == media else None
         if loaded is not None and elsewhere is not None and elsewhere is getattr(self, "_loaded_media", None):
-            return any(t.is_bitmap for t in loaded["tracks"]) or not self._awaits_copy(loaded)
+            return True
         return self.preview_media(media) is not None
 
     def _awaits_copy(self, loaded: dict) -> bool:
@@ -71,7 +74,9 @@ class CastSubtitleViewMixin:
         rows += [{"index": index, "label": file_label(media, path),
                   **({} if path.suffix.lower() in streamer.SUBTITLE_EXTS else {"reason": PICTURE_FILE})}
                  for index, path in loaded.get("files", {}).items()]
-        later = self._awaits_copy(loaded)
+        later, peer = self._awaits_copy(loaded), loaded.get("peer")
+        rows += [{"index": PEER + number, "label": file.label, "forced": file.forced, **({"reason": NEEDS_COPY} if later else {})}
+                 for number, file in enumerate(peer.files if peer is not None else ())]
         rows += [{"index": t.index, "label": t.label, "codec": t.codec, "forced": t.forced,
                   **({"reason": NEEDS_COPY} if later and not t.is_bitmap else {})} for t in loaded["tracks"][:32]]
         hidden = loaded.get("hidden")
@@ -80,9 +85,16 @@ class CastSubtitleViewMixin:
                          **({} if service else {"reason": UNREADABLE})})
         if loaded.get("generated") is not None:
             rows.append({"index": GENERATED, "label": GENERATED_LABEL})
-        if len(rows) == 1:
+        missing = peer is not None and peer.missing and not peer.looking
+        if len(rows) == 1 and not missing:
             return None
         view = {"rows": rows, "selected": loaded["selected"], "delay_ms": loaded["delay"]}
+        if missing:
+            view["note"] = PEER_MISSING
+        elif later and all(row.get("reason") for row in rows[1:]):
+            view["note"] = WAITING
+        if len(rows) > 1 and all(row.get("reason") for row in rows[1:]):
+            view["changes_live"] = False    # there is nothing to turn on
         if hidden is not None and hidden.wanted:
             view.update(selected=HIDDEN + hidden.wanted, note=TAKING_OUT.format(_wait_words(hidden.wait)))
         elif hidden is not None and hidden.failed:
@@ -98,7 +110,9 @@ class CastSubtitleViewMixin:
         rows = [row for row in found if not row.get("reason")]
         unsupported = loaded["unsupported"] + sum(bool(row.get("reason")) and row["reason"] != NEEDS_COPY for row in found)
         hidden = loaded.get("hidden")
-        if not rows and hidden is not None and hidden.looking:
+        peer = loaded.get("peer")
+        if not rows and ((hidden is not None and hidden.looking) or (peer is not None and (peer.looking or peer.missing))
+                         or any(row["reason"] == NEEDS_COPY for row in found)):
             return None
         if not rows:
             return {"state": "none", "count": 0, "unsupported": unsupported}

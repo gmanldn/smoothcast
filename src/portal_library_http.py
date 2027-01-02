@@ -47,6 +47,15 @@ def mesh_file(handler, path: str, *, head: bool) -> None:
     handler.close_connection = True
 
 
+def mesh_subtitles(handler, path: str) -> None:
+    """The subtitle files beside a shared film, for the mesh's own computers (#10756)."""
+    shared = getattr(handler.server, "mesh_subtitles", None)
+    status, body = (404, b"") if shared is None else shared.answer(path, handler.client_address[0])
+    if status != 200:
+        return handler._error(status, "Those subtitles are not available right now.", code="subtitle.unavailable")
+    return handler._send(200, body, **({"content_type": "application/octet-stream"} if isinstance(body, bytes) else {}))
+
+
 def libraries(handler) -> None:
     """Libraries on the network: nodes and their shared folders, browsable by path (#413)."""
     if not handler._authorized(handler.path, "GET"):

@@ -21,7 +21,7 @@ _GROUPS = {
     "upload": ("upload_target", "upload_announce", "upload_probe", "upload", "upload_complete",
                "upload_chunk", "upload_cancel"),
     "mesh": ("mesh", "mesh_events", "mesh_heartbeat", "mesh_profiles", "mesh_diagram",
-             "mesh_library", "mesh_file"),
+             "mesh_library", "mesh_file", "mesh_subtitles"),
     "action": ("action", "mix_projects", "room_rename", "room_access", "host_receivers", "transcript", "subtitle_open", "link_jobs",
                "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_watch",
                "link_jobs_playback", "link_jobs_inspect", "pool", "pool_action", "network",

@@ -784,6 +784,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             self._loaded_media = None
             self._youtube_item = self._youtube_session = None
             self.clock.clear()
+        self.close_peer_subtitles()
         self._finish_metrics(metrics, "completed")
         try:
             if session is not None:
@@ -811,6 +812,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             metrics, self._metrics = self._metrics, None
             self._loaded_media = None
             self.clock.clear()
+        self.close_peer_subtitles()
         self._finish_metrics(metrics, "stopped")
         try:
             if session is not None:

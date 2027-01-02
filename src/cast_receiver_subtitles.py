@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import pathlib
 from collections.abc import Callable
+from typing import Any
 
 from cast_closed_captions import HiddenCaptions
 from cast_subtitle_beside import find_sidecar, other_files, stageable
 from cast_subtitle_view import FAILED_LABEL as FAILED_LABEL, GENERATED_LABEL as GENERATED_LABEL, NOT_TAKEN_OUT as NOT_TAKEN_OUT
-from cast_subtitle_view import GENERATED, HIDDEN, KEPT, OFF, OPENED as OPENED, SIDECAR, CastSubtitleViewMixin
+from cast_subtitle_view import GENERATED, HIDDEN, KEPT, OFF, OPENED as OPENED, PEER, SIDECAR, CastSubtitleViewMixin
 import error_log
 from settings import SubtitleSettings, TrackSettings
 import streamer
@@ -48,6 +49,8 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
     _generated: tuple[str, pathlib.Path] | None = None  # media, file written from the transcript
     on_subtitles_ready: Callable[[str, int], None] | None = None  # what took time is there: start the film with it
     _hidden: HiddenCaptions | None = None
+    find_peer_subtitles: Callable[[str], Any] | None = None  # mesh_subtitles.PeerSubtitles of a film from another computer
+    _peer: Any = None
     _opened: tuple[str, pathlib.Path, str] | None = None  # media, private copy, its name
     captions_failed = False  # this cast lost its generated captions to a failed LOAD
     _captions_blamed = ""  # media whose captions stay off because they would not burn in
@@ -90,7 +93,7 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         self._generated, self.captions_failed = None, False
         self._forget_opened()
         media, index, delay = self._subtitle_choice
-        if index in (GENERATED, OPENED):
+        if index in (GENERATED, OPENED) or (index is not None and PEER <= index < HIDDEN):
             self._subtitle_choice = (media, None, delay)
 
     def _generated_for(self, media: str) -> pathlib.Path | None:
@@ -121,6 +124,7 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
             sidecar = find_sidecar(info.path, cfg)
             hidden = self._hidden_in(info)
             files = other_files(info.path, sidecar)
+            peer = self._peer_files(media)
             every = list(getattr(info, "subtitle_tracks", ()))
             tracks = [t for t in every if t.is_supported]
             if index is None and not self.ONLY_WHEN_ASKED:  # no request from the room: the saved subtitle setting
@@ -141,12 +145,14 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
                 index = None
             elif index is not None and HIDDEN <= index < HIDDEN + 5:
                 index = index if hidden is not None and hidden.file(index - HIDDEN) else None
+            elif index is not None and PEER <= index < HIDDEN:
+                index = index if self._peer_file(peer, index) is not None else None
             elif index not in (None, SIDECAR, GENERATED, OPENED, OFF) and index not in files and index not in [t.index for t in tracks]:
                 index = None
             selected = OFF if index is None else index
             self._subtitle_loaded = {"media": media, "selected": selected, "delay": delay,
                                      "sidecar": sidecar, "tracks": tracks,
-                                     "generated": generated, "opened": opened, "files": files, "hidden": hidden,
+                                     "generated": generated, "opened": opened, "files": files, "hidden": hidden, "peer": peer,
                                      "unsupported": len(every) - len(tracks)}
             if selected == OFF:
                 return plain
@@ -159,6 +165,8 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
                 args["subs_file"] = generated
             elif hidden is not None and HIDDEN <= selected < HIDDEN + 5:
                 args["subs_file"] = hidden.file(selected - HIDDEN)
+            elif PEER <= selected < HIDDEN:
+                args["subs_file"] = self._peer_file(peer, selected)
             elif selected in files:
                 args["subs_file"] = files[selected]
             elif selected == OPENED:
@@ -172,10 +180,12 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
 
     def _args_from_elsewhere(self, media: str, info, cfg: dict, plain: dict) -> dict:
         """For a film read from another computer (#10756). Its picture subtitles come with the stream being
-        read. Drawing text needs all of the film first, so that waits for this computer's own copy."""
+        read. Drawing text needs all of the film first, so that waits for this computer's own copy, and so do
+        the files that lie beside the film there."""
+        peer = self._peer_files(media)
         every = list(getattr(info, "subtitle_tracks", ()))
         tracks = [t for t in every if t.is_supported]
-        if not tracks:
+        if not tracks and peer is None:
             return plain
         key, index, delay = self._subtitle_choice
         if key != media:
@@ -189,7 +199,7 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
             delay = subtitle_delay.get(cfg, media)
         selected = index if index in [t.index for t in tracks if t.is_bitmap] else OFF
         self._subtitle_loaded = {"media": media, "selected": selected, "delay": delay, "sidecar": None,
-                                 "tracks": tracks, "unsupported": len(every) - len(tracks), "awaits_copy": info}
+                                 "tracks": tracks, "unsupported": len(every) - len(tracks), "awaits_copy": info, "peer": peer}
         if selected == OFF:
             return plain
         return {**plain, "burn_subs": True, "embedded_subtitle_index": selected, "subtitle_delay_ms": delay,
@@ -200,15 +210,42 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         if self.ONLY_WHEN_ASKED:
             return None  # they would be a file, see dlna_subtitles.NO_FILES
         if self._hidden is None or self._hidden.film != info.path:
-            self.close_subtitles()
+            self._close_hidden()
             self._hidden = HiddenCaptions(info.path, str(getattr(info, "vcodec", "") or ""), float(getattr(info, "duration", 0) or 0),
                                           getattr(self, "position", lambda: None))
         return self._hidden
 
-    def close_subtitles(self) -> None:
+    def _close_hidden(self) -> None:
         hidden, self._hidden = self._hidden, None
         if hidden is not None:
             hidden.close()
+
+    def close_subtitles(self) -> None:
+        self._close_hidden()
+        self.close_peer_subtitles()
+
+    def _peer_files(self, media: str) -> Any:
+        """The subtitle files beside this film on another computer: asked for once, and never waited for."""
+        if self._peer is not None and self._peer.media != media:
+            self.close_peer_subtitles()
+        if self._peer is None and self.find_peer_subtitles is not None and not self.ONLY_WHEN_ASKED:
+            try:
+                self._peer = self.find_peer_subtitles(media)
+            except Exception as exc:  # noqa: BLE001 - a film without them is still a film
+                error_log.log(f"Subtitles on another computer could not be asked for: {type(exc).__name__}",
+                              code="subtitle.unreadable")
+        return self._peer
+
+    @staticmethod
+    def _peer_file(peer: Any, index: int) -> pathlib.Path | None:
+        files = peer.files if peer is not None else []
+        return files[index - PEER].path if PEER <= index < PEER + len(files) else None
+
+    def close_peer_subtitles(self) -> None:
+        """The film has ended or another one starts."""
+        peer, self._peer = self._peer, None
+        if peer is not None:
+            peer.close()
 
     def _drop_failed_subtitles(self, media: str, cancel) -> bool:
         """The encoder refused a LOAD that had captions: turn them off. True when the
@@ -244,6 +281,8 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         current = view["selected"]
         available = [row["index"] for row in view["rows"] if row["index"] != OFF and not row.get("reason")]
         if toggle:
+            if current == OFF and not available:
+                return False
             index = OFF if current != OFF or not available else available[0]
         if delay_ms is not None and current in (OFF, GENERATED):
             return False
@@ -260,6 +299,10 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
             if asked and index == loaded["selected"]:
                 return KEPT
         file = loaded["sidecar"] if index == SIDECAR else loaded.get("files", {}).get(index)
+        if PEER <= index < HIDDEN:
+            file = self._peer_file(loaded.get("peer"), index)
+            if file is None:
+                return False
         if file is not None and not stageable(file):
             return False
         if index == GENERATED and self._generated_for(media) is None:

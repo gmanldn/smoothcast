@@ -2140,6 +2140,7 @@ class _Handler(BaseHTTPRequestHandler):
         "search": lambda self, path: self._search(),
         "mesh_library": lambda self, path: portal_library_http.mesh_library(self, path),
         "mesh_file": lambda self, path: portal_library_http.mesh_file(self, path, head=False),
+        "mesh_subtitles": lambda self, path: portal_library_http.mesh_subtitles(self, path),
         "session": lambda self, path: self._get_session(),
         "settings": lambda self, path: self._get_host_settings(),
         "settings_shared": lambda self, path: self._get_shared_settings(),

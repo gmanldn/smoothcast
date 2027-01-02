@@ -151,6 +151,7 @@ PROBES: dict[str, Probe] = {
     "GET /api/update": Probe("update_runner.snapshot"),
     "GET /mesh/library/": Probe("library_replication.handle"),
     "GET /mesh/file/": Probe("mesh_files.serve", path="/mesh/file/" + MEDIA_KEY),
+    "GET /mesh/subtitles/": Probe("mesh_subtitles.answer", path="/mesh/subtitles/" + MEDIA_KEY),
     "POST /api/cover": Probe("cover_bridge.current", {"cover_id": "0" * 32}),
     "POST /api/preview": Probe("preview_bridge.current", {"preview_id": "0" * 32, "position": 0}),
 }

@@ -25,6 +25,7 @@ ALLOWED = {
     ("mesh_acquisition_fetch.py", "HTTPConnection"): 1,  # trusted mesh peer
     ("mesh_http.py", "HTTPConnection"): 1,            # trusted mesh peer
     ("mesh_library.py", "HTTPConnection"): 1,         # trusted mesh peer
+    ("mesh_subtitles.py", "HTTPConnection"): 1,       # mesh peer that holds the film, home addresses only (#10756)
     ("mesh_visibility.py", "create_connection"): 1,   # peer reachability probe
     ("streamer.py", "HTTPConnection"): 1,             # the node's own stream URL
 }

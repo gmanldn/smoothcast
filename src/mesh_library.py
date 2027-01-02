@@ -23,6 +23,7 @@ import house_fetch
 import lan_budget
 import library_browse
 import mesh_files
+import mesh_subtitles
 import paths
 import pending_copies
 import replica_manager
@@ -80,6 +81,11 @@ class PeerFetcher:
         with self._lock:
             return self._urls.get(origin_id)
 
+    def has_address(self, address: str) -> bool:
+        """Whether one of the mesh's computers is at this address now."""
+        with self._lock:
+            return address.removeprefix("::ffff:") in {urlsplit(url).hostname for url in self._urls.values()}
+
     def __call__(self, origin_id: str, path: str, params: dict) -> tuple[int, dict]:
         with self._lock:
             url = self._urls.get(origin_id)
@@ -131,6 +137,7 @@ class MeshLibrary:
         self.search_service = federated_search.FederatedSearch(
             self._local_rows, self._replica_rows, self._origins, self.fetcher)
         self.files = mesh_files.MeshFiles(indexer.resolve_path, self._peers_with, self.fetcher.url_of)
+        self.subtitles = mesh_subtitles.SharedSubtitles(indexer.resolve_path, self.fetcher.has_address)
         self._poll_times: dict[str, float] = {}
         self._clock = clock
         self._cache_over = False  # said once in the log until the cache fits again
@@ -337,6 +344,10 @@ class MeshLibrary:
         """The name a person knows that computer by, or "" when it has none."""
         with self._lock:
             return (self.store.origin(origin) or {}).get("name") or ""
+
+    def computers_with(self, key: str) -> list[str]:
+        """Where the online computers are that hold this film, best first."""
+        return [url for origin in self._peers_with(key) if (url := self.fetcher.url_of(origin))]
 
     def remote_source(self, key: str) -> dict | None:
         sources = self.remote_sources(key)
