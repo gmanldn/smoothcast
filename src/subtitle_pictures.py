@@ -183,8 +183,11 @@ class Pictures(Programs):
         # difference is exactly how much of the background shows.
         graph = (f"color=black:s={wide}x{high}:r={_RATE}:d={WINDOW:.0f},format=gbrp,select='{frames}',split[black][other];"
                  f"[black]{ass},split[b1][b2];[other]negate,{ass}[white];"
-                 "[white][b1]blend=all_mode=subtract,negate,extractplanes=g[seen];"
-                 "[b2][seen]alphamerge,format=gbrap,unpremultiply=inplace=1,format=rgba[out]")
+                 "[white][b1]blend=all_mode=subtract,negate,split[seen][again];"
+                 # A table, not "unpremultiply": new FFmpeg skips that one for a picture it has labelled as
+                 # divided already, as it labels this one, and see-through parts came out dark (#10800).
+                 f"[b2][seen]lut2=c0='{_DIVIDE}':c1='{_DIVIDE}':c2='{_DIVIDE}'[colour];[again]extractplanes=g[cover];"
+                 "[colour][cover]alphamerge,format=rgba[out]")
         png, _said = self.run([media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
                                 "-filter_complex", graph, "-map", "[out]", *_PNG], folder, _DRAW_SECONDS)
         frames_made = pngs(png)
@@ -193,6 +196,7 @@ class Pictures(Programs):
         return _joined([(a, b, frame) for (a, b), frame in zip(spans_here, frames_made)], start, start + WINDOW)
 
 
+_DIVIDE = "if(y,min(255,x*255/y),x)"  # the colour itself, from the colour as far as it covers
 _PNG = ["-fps_mode", "passthrough", "-c:v", "png", "-compression_level", "3", "-fs", str(_MOST_BYTES), "-f", "image2pipe", "-"]
 
 
