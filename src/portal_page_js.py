@@ -1730,7 +1730,7 @@ function renderTorrentReadiness(state){
   line.dataset.tone=state?.magnet_search_available===false||state?.link_storage_available===false||state?.link_capabilities?.magnet===false?"bad":
     state?.magnet_search_available===true&&state?.link_capabilities?.magnet===true?"good":"idle";
 }
-window.scTorrentReadiness=renderTorrentReadiness;
+globalThis.scTorrentReadiness=renderTorrentReadiness;
 function renderHostLinkReadiness(state){
   const label=$("hostLinkLiveStatus");
   if(!label)return;
