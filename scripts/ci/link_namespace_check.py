@@ -19,7 +19,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import resource
 import shlex
 import shutil
 import signal
@@ -28,11 +27,13 @@ import subprocess
 import sys
 import tempfile
 import time
+if sys.platform != "win32":  # the tests load this file there too, but it runs on Linux only
+    import resource
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_debian_deb import LINK_HELPER_FLAGS
 from deb_lifecycle import LifecycleError, require_disposable, run_command
-from deb_link_worker import (HELPER, LIMIT, SANDBOX, STEPS, TARGET_STEPS, LinkWorker, kernel_facts, local_calls,
+from deb_link_worker import (HELPER, LIMIT, PACKAGED, SANDBOX, STEPS, TARGET_STEPS, LinkWorker, kernel_facts, local_calls,
                              write_tone)
 
 SCHEMA = "smoothcast-link-namespace-check/1"
@@ -40,6 +41,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = SANDBOX / "scripts" / "link_sandbox_peer.py"
 PYTHON, CURL, FFPROBE = "/usr/bin/python3", "/usr/bin/curl", "/usr/bin/ffprobe"
 NOT_OURS = "refused: not a call SmoothCast makes\n"
+UNKNOWN_START = {"http": "link_sandbox_bwrap: refused: cannot tell how it was started\n",
+                 "peer": "Peer isolation refused: cannot tell how it was started\n"}
 NO_RIGHTS, UNPROTECTED = "not started with the installed file's own rights", "a program file is not protected"
 TEST_ROOT = "/usr/local/lib/sc-link-test"
 TEST_BINARY = f"{TEST_ROOT}/helper"
@@ -51,13 +54,14 @@ ATTACKS = ("installed_as_reviewed", "limit_is_on", "test_build", "unlisted_calls
            "callers_own_modules_not_used", "start_up_files_not_used", "inherited_files_closed",
            "changed_files_refused", "traced_start_refused", "no_new_privs_refused", "root_and_nested_callers_refused",
            "odd_start_folders", "namespace_cannot_be_joined_or_traced", "start_up_cannot_be_joined_or_traced",
-           "tool_has_no_capabilities", "low_limits_never_loosen_it", "killed_start_up_never_runs_unfiltered",
+           "tool_has_no_capabilities", "low_limits_never_loosen_it", "unknown_start_refused", "killed_start_up_never_runs_unfiltered",
            "killed_launcher_leaves_nothing", "simultaneous_runs_are_capped", "failed_drop_never_starts_launcher",
            "limit_is_still_on")
 FAULTS = ("mkdir", "slot", "flock", "chdir", "close_range", "sigprocmask", "pipe2", "fork", "unshare", "unshare-lie",
           "setgroups", "uid_map", "gid_map", "waitpid", "setresgid", "setresuid", "setresuid-lie", "getresuid",
           "execve")
 MAX_RUNS = 32
+YTDLP = PACKAGED["yt-dlp"]
 CAPABILITIES = """import ctypes, json, os, socket
 libc = ctypes.CDLL(None, use_errno=True)
 caps = {l.split(":")[0]: int(l.split()[1], 16) for l in open("/proc/self/status") if l.startswith("Cap")}
@@ -115,8 +119,9 @@ raise ImportError("a caller's own module was used")
 """
 MODULES = ("json", "socket", "subprocess", "ctypes", "resource", "signal", "re", "threading", "sitecustomize",
            "usercustomize")
-libc = ctypes.CDLL(None, use_errno=True)
-libc.ptrace.argtypes = (ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)
+if sys.platform != "win32":
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.ptrace.argtypes = (ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)
 
 
 def need(condition: object, message: str) -> None:
@@ -126,7 +131,7 @@ def need(condition: object, message: str) -> None:
 
 def real_calls(folder: Path) -> list[list[str]]:
     """What the app runs through the helper, on this machine alone; the one address is a refused one."""
-    return [["/usr/bin/aria2c", "--version"], [CURL, "--version"], [FFPROBE, "-version"], *local_calls(folder),
+    return [["/usr/bin/aria2c", "--version"], [CURL, "--version"], [FFPROBE, "-version"], [YTDLP, "--version"], *local_calls(folder),
             [CURL, "--disable", "--silent", "--show-error", "--fail", "--location", "--max-redirs", "2",
              "--proto", "=https", "--proto-redir", "=https", "--max-time", "6", "--max-filesize", "65536",
              "--", "https://127.0.0.1/"]]
@@ -281,7 +286,7 @@ class Attacks:
             source = SANDBOX / name
             if name in replaced:
                 source = self.work / "replaced.py"
-                source.write_text(replaced[name], encoding="ascii")
+                source.write_text(replaced[name], encoding="utf-8")
             self.sudo("install", "-m", "0644", str(source), f"{folder}/{name}")
         self.sudo("install", "-m", "4755", str(built), binary)
         return binary
@@ -320,7 +325,7 @@ class Attacks:
             self.refused(self.helper(*args), reason, repr(args))
 
     def only_the_apps_own_calls(self) -> None:
-        """Each of these makes aria2c or curl do more when called alone, and is refused through the helper."""
+        """Each of these makes aria2c, curl or yt-dlp do more when called alone, and is refused through the helper."""
         folder = Path("/tmp/.aria2")  # the confined tool's home is /tmp, so it would look for its settings here
         need(not folder.exists(), f"{folder} is in use")
         folder.mkdir(mode=0o700)
@@ -352,8 +357,35 @@ class Attacks:
             for mode in ("http", "peer"):
                 self.not_ours(mode, attack, folder, "curl's settings file")
                 self.not_ours(mode, [CURL, "--versio"], folder, "a shortened option")
+            self.only_the_apps_own_youtube_calls(folder, hook, ran)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+    def only_the_apps_own_youtube_calls(self, folder: Path, hook: Path, ran: Path) -> None:
+        """yt-dlp starts the JavaScript program it is given, even without a link, so nothing is contacted."""
+        orders = f"--js-runtimes quickjs:{hook}\n--verbose\n"
+        named, own = folder / "yt-dlp.conf", folder / ".config" / "yt-dlp" / "config"
+        own.parent.mkdir(parents=True)
+        for path in (named, own):
+            path.write_text(orders, encoding="ascii")
+        attacks = {"yt-dlp's other program": [YTDLP, "--ignore-config", *orders.split()],
+                   "yt-dlp's named settings file": [YTDLP, "--config-locations", str(named)]}
+        env = {"HOME": str(folder), "PATH": "/usr/bin:/bin"}
+
+        def alone(*call: str) -> bool:
+            ran.unlink(missing_ok=True)
+            subprocess.run(call, cwd=folder, env=env, timeout=60, stdin=subprocess.DEVNULL, capture_output=True, check=False)
+            return ran.exists()
+        for label, attack in attacks.items():
+            need(alone(*attack), f"{label}: does nothing with yt-dlp alone, so this check proves nothing")
+            ran.unlink()
+            for mode in ("http", "peer"):
+                self.not_ours(mode, attack, folder, label)
+                need(not ran.exists(), f"{label}: the hook ran")
+        need(not alone(YTDLP, "--verbose"), "the packaged yt-dlp read a settings file of the caller's")
+        for mode in ("http", "peer"):
+            for words in (["--exec", str(hook)], ["--netrc-cmd", str(hook)], ["--plugin-dirs", str(folder)], ["--update"]):
+                self.not_ours(mode, [YTDLP, *words], folder, f"yt-dlp {words[0]}")
 
     def not_ours(self, mode: str, call: list[str], folder: Path, label: str) -> None:
         done = subprocess.run([HELPER, mode, *call], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True,
@@ -492,6 +524,10 @@ class Attacks:
             ("replaced file", [("mv", str(SCRIPT), saved), ("cp", str(mine), str(SCRIPT)), ("chown", user, str(SCRIPT))],
              [("rm", str(SCRIPT)), ("mv", saved, str(SCRIPT))]),
             ("writable tool", [("chmod", "0775", CURL)], [("chmod", "0755", CURL)]),
+            ("writable yt-dlp", [("chmod", "0775", YTDLP)], [("chmod", "0755", YTDLP)]),
+            ("caller's yt-dlp", [("chown", user, YTDLP)], [("chown", "0", YTDLP)]),
+            ("linked yt-dlp", [("mv", YTDLP, YTDLP + ".saved"), ("ln", "-s", CURL, YTDLP)],
+             [("rm", YTDLP), ("mv", YTDLP + ".saved", YTDLP)]),
         )
         programs = [os.path.realpath(path) for name in ("bwrap", "unshare", "slirp4netns", "nft", "ip")
                     if (path := shutil.which(name, path="/usr/bin:/usr/sbin"))]
@@ -503,7 +539,8 @@ class Attacks:
             try:
                 for command in change:
                     self.sudo(*command)
-                tool = ("isolation-test", "{}") if label.endswith("link_isolation_test.py") else (CURL, "--version")
+                tool = ("isolation-test", "{}") if label.endswith("link_isolation_test.py") else (
+                    YTDLP if label.endswith(" yt-dlp") else CURL, "--version")
                 self.refused(self.helper("peer", *tool), UNPROTECTED, label)
             finally:
                 for command in restore:
@@ -633,6 +670,42 @@ class Attacks:
                         need(not any(seen["caps"].values()) and not seen["userns"], f"{mode} limit {which}: {seen}")
         self.facts["low_limit_runs"] = {"tool_ran": ran, "stopped": 2 * len(cases) - ran}
 
+    def unknown_start_refused(self) -> None:
+        """A launcher that cannot tell how it was started refuses every call, the app's own included."""
+        folder, end = "/usr/local/lib/sc-link-unknown", 'if __name__ == "__main__":'
+        sources = {name: (SANDBOX / name).read_text(encoding="utf-8") for name in SANDBOX_FILES[:2]}
+        need(all(text.count(end) == 1 for text in sources.values()), "the launchers end in another way")
+        calls = ([CURL, "--version"], [CURL, "--config", "/etc/hostname"], [YTDLP, "--exec", "id"])
+        answers: dict[str, int] = {}
+        try:
+            for limit in (64, 3):  # the same change with room to work, then without
+                binary = self.install_test_build(folder, {name: text.replace(
+                    end, f"import resource\nresource.setrlimit(resource.RLIMIT_NOFILE, ({limit}, {limit}))\n{end}")
+                    for name, text in sources.items()})
+                for mode in ("http", "peer"):
+                    for call in calls:
+                        done = self.helper(mode, *call, binary=binary)
+                        if limit == 3:
+                            need((done.returncode, done.stdout, done.stderr) == (2, "", UNKNOWN_START[mode]), f"{mode} {call}: {done}")
+                        elif call is calls[0]:
+                            need(done.returncode == 0 and done.stdout, f"{mode}: the test build does not work: {done}")
+                        else:
+                            need(done.returncode == 2 and not done.stdout and done.stderr.endswith(NOT_OURS), f"{mode} {call}: {done}")
+        finally:
+            self.sudo("rm", "-rf", folder)
+        for mode in ("http", "peer"):  # the shipped files, whole start-up included
+            for limit in range(3, 33):
+                try:
+                    done = self.helper(mode, *calls[1], preexec_fn=lambda n=limit: resource.setrlimit(resource.RLIMIT_NOFILE, (n, n)))
+                except (OSError, subprocess.SubprocessError) as exc:
+                    need(not isinstance(exc, subprocess.TimeoutExpired), f"{mode}, {limit} files: hung")
+                    continue  # not even the helper could start
+                need(done.returncode and not done.stdout, f"{mode}, {limit} files: {done}")
+                answer = (done.stderr.strip().splitlines() or ["no answer"])[-1][:120]
+                answers[answer] = answers.get(answer, 0) + 1
+        self.facts["answers_with_few_files"] = answers
+        need(any(answer.endswith(NOT_OURS.strip()) for answer in answers), f"never reached the list: {answers}")
+
     def killed_start_up_never_runs_unfiltered(self) -> None:
         """Each part of a peer start-up killed as soon as it appears."""
         hits: dict[str, int] = {}
@@ -746,9 +819,8 @@ class Attacks:
 class Qualification(LinkWorker):
     """The full steps, and which launcher each mode really used."""
 
-    def __init__(self, package: Path, work: Path, target: str):
+    def __init__(self, package: Path, work: Path):
         super().__init__(package, work, target="debian-13")  # full qualification, as Debian must pass
-        self.target = target  # but the helper does not start yt-dlp
         self.used: dict[str, str] = {}
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
@@ -783,7 +855,7 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="sc-link-ns-", dir="/var/tmp") as name:
         os.chmod(name, 0o755)
         work = Path(name)
-        worker, attacks = Qualification(args.package.resolve(), work, args.target), Attacks(work)
+        worker, attacks = Qualification(args.package.resolve(), work), Attacks(work)
         kernel = kernel_facts()
         worker.steps = tuple(step for step in STEPS if step != "without_recommends") + ("authorised_swarm_acquisition",)
         result = worker.execute()
