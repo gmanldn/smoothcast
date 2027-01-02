@@ -533,3 +533,54 @@ def test_a_red_hosted_check_is_explained_once_and_not_retried_at_once(monkeypatc
 
     assert [c[:2] for c in comments] == [("pr", "comment")]
     assert "agent.py start 7" in comments[0][-1]
+
+
+def test_required_failure_persists_hold_and_waits_for_proven_recovery(monkeypatch, lane, tmp_path):
+    path = tmp_path / q.hold_ledger.HOLDS_NAME
+    monkeypatch.setattr(q, "_holds_path", lambda: path)
+    verdicts(monkeypatch, "pass")
+    calls = []
+
+    def gh(*args):
+        calls.append(args)
+        if args[:2] == ("pr", "merge"):
+            raise q.Refused("merge denied")
+
+    monkeypatch.setattr(q, "gh", gh)
+    monkeypatch.setattr(q, "refresh", lambda: BASE)
+    monkeypatch.setattr(q, "required_check_failures", lambda *args: ["mandatory lint"])
+    with pytest.raises(q.Refused, match="mandatory lint"):
+        q.integrate(7, True, "holder")
+    entry = q.hold_ledger.load(path)["7"]
+    assert entry["head"] == CANDIDATE
+    assert entry["hosted"]["required"] is True
+    assert entry["hosted"]["tests"] == ["mandatory lint"]
+
+    for observed in (None, ["mandatory lint"]):
+        monkeypatch.setattr(q, "required_check_result", lambda *args, observed=observed: observed)
+        with pytest.raises(q.Unchanged, match="backing off"):
+            q.integrate(7, True, "holder")
+    assert [a[:2] for a in calls] == [("pr", "merge"), ("pr", "comment")]
+    monkeypatch.setattr(q, "required_check_result", lambda *args: [])
+    assert q.hold_lifted(entry, CANDIDATE, number=7)
+
+
+def test_unknown_identity_observation_does_not_lift_hosted_hold(monkeypatch):
+    for state in ("pending", "fail", "pass"):
+        monkeypatch.setattr(q, "hosted_identity_state", lambda _, state=state: state)
+        assert q.hold_lifted({"hosted": {}}, CANDIDATE) == (state == "pass")
+
+
+@pytest.mark.parametrize("bucket,changed,expected", [
+    ("pending", False, None), ("pass", True, None),
+    ("pass", False, []), ("fail", False, ["lint"]),
+])
+def test_required_check_result_distinguishes_pending_from_green_and_fences_head(monkeypatch, bucket, changed, expected):
+    import json
+    import subprocess
+
+    heads = iter((CANDIDATE, BASE if changed else CANDIDATE))
+    monkeypatch.setattr(q, "inspect", lambda _: {"headRefOid": next(heads)})
+    monkeypatch.setattr(q.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(
+        a, 0, json.dumps([{"name": "lint", "bucket": bucket}]), ""))
+    assert q.required_check_result(7, CANDIDATE) == expected
