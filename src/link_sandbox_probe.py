@@ -155,6 +155,7 @@ def _tagged(tag: str) -> list[int]:
         return found
     if sys.platform == "darwin":
         import psutil
+        me = psutil.Process().uids().real
         for process in psutil.process_iter():
             try:
                 if process.pid != os.getpid() and process.status() != psutil.STATUS_ZOMBIE and tag in " ".join(process.cmdline()):
@@ -162,7 +163,7 @@ def _tagged(tag: str) -> list[int]:
             except (psutil.Error, OSError):
                 # Another user's program, or one that says nothing: ours are this user's own and always readable.
                 try:
-                    if process.name() == "link-sandbox" and process.uids().real == os.getuid():
+                    if process.name() == "link-sandbox" and process.uids().real == me:
                         found.append(process.pid)
                 except (psutil.Error, OSError):
                     continue

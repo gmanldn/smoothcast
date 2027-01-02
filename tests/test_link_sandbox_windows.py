@@ -174,11 +174,8 @@ def test_a_tool_that_fills_the_disk_is_stopped(monkeypatch, tmp_path):
 
 def test_windows_keeps_more_free_than_a_fast_tool_wrote_between_two_looks():
     measured = 1_056_964_608  # the largest on hosted Windows, with 0.25 s between two looks
-    stop, start, seconds = links.WINDOWS_SPACE
-    assert stop >= 1.5 * measured and seconds <= 0.05
-    assert start - stop == links.SPACE[1] - links.SPACE[0]  # as much room as elsewhere to finish in
-    assert links.SPACE == (512 * 1024**2, 2 * 1024**3, 0.25)
-    assert (links.FREE_RESERVE, links.START_RESERVE, links.LOOK_SECONDS) == (links.WINDOWS_SPACE if sys.platform in ("win32", "darwin") else links.SPACE)
+    assert links.FREE_RESERVE >= 1.5 * measured and links.LOOK_SECONDS <= 0.05
+    assert links.START_RESERVE - links.FREE_RESERVE == 1536 * 1024**2  # room to finish in
 
 
 def test_only_this_sign_in_may_read_the_apps_folder():

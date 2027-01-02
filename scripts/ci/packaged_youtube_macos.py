@@ -379,7 +379,7 @@ Promise.all([import('std'), import('os')]).then(([std, os]) => {{
             time.sleep(0.5)
             self.facts["ends"][how] = {"seconds": seconds, "left": len(left)}
             need(not left and beat.read_text() == last, f"{how}: still running: {left}")
-            need(wait(lambda: not way.parent.exists() and not (staging / launcher.TEMPORARY).exists(), 5), f"{how}: files were left")
+            need(wait(lambda gone=(way.parent, staging / launcher.TEMPORARY): not any(path.exists() for path in gone), 5), f"{how}: files were left")
 
     def fastest_write(self) -> None:
         """How far free space falls between two of the app's looks while the tool fills the disk."""

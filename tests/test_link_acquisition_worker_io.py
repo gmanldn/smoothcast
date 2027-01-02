@@ -34,7 +34,7 @@ def _provider():
 
 @pytest.mark.skipif(os.name != "posix", reason="process group semantics")
 def test_run_keeps_draining_when_progress_callback_raises(tmp_path, monkeypatch):
-    # _run refuses to start unless more than START_RESERVE (2 GiB) is free; that check is
+    # _run refuses to start unless more than START_RESERVE (3 GiB) is free; that check is
     # product behaviour with its own tests. Fake the probe so this drain test never depends
     # on how full the host's temp filesystem is (#3492).
     roomy = SimpleNamespace(total=64 * 1024**3, used=0, free=64 * 1024**3)
@@ -71,17 +71,29 @@ def _worker(tmp_path, monkeypatch, free, body="pass"):
 
 def test_a_download_of_any_size_starts_when_it_fits_the_free_space(tmp_path, monkeypatch):
     gib = 1024**3
-    run = _worker(tmp_path, monkeypatch, lambda: 42 * gib)
-    run(needed=40 * gib)   # far over the old 2 GiB limit, and exactly 2 GiB is left
+    run = _worker(tmp_path, monkeypatch, lambda: 43 * gib)
+    run(needed=40 * gib)   # far over the old 2 GiB limit, and exactly 3 GiB is left
     with pytest.raises(la.LinkError, match=r"not enough space .*\(42\.9 GB\)") as refused:
         run(needed=40 * gib + 1)
+    assert str(refused.value).endswith("Free some space: it needs 46.2 GB free to start.")   # 46.17, never rounded down
     assert refused.value.status == 507
 
 
 def test_no_download_starts_on_a_nearly_full_disk(tmp_path, monkeypatch):
     run = _worker(tmp_path, monkeypatch, lambda: la.START_RESERVE)
-    with pytest.raises(la.LinkError, match="not enough space"):
+    with pytest.raises(la.LinkError, match=r"not enough space .* it needs 3\.3 GB free to start"):   # of an unknown size
         run()
+
+
+@pytest.mark.parametrize("free,status,words", [
+    (13, 507, r"\(20\.0 GB\)\. Free some space: it needs 23\.3 GB free to start\."), (64, 413, "larger than its allowance")])
+def test_a_video_that_yt_dlp_leaves_out_for_its_size_says_why(tmp_path, monkeypatch, free, status, words):
+    """yt-dlp names the size only then, and ends as if nothing were wrong."""
+    said = "[download] File is larger than max-filesize (20000000000 bytes > 10737418240 bytes). Aborting."
+    run = _worker(tmp_path, monkeypatch, lambda: free * 1024**3, f"print({said!r})")
+    with pytest.raises(la.LinkError, match=words) as refused:
+        run()
+    assert refused.value.status == status
 
 
 def test_a_running_download_stops_when_the_disk_fills(tmp_path, monkeypatch):

@@ -11,7 +11,9 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -192,12 +194,34 @@ def test_every_helper_call_of_the_pinned_ytdlp_is_allowed(tmp_path, monkeypatch)
         assert seen == set(range(len(launcher.HELPER_CALLS[name])))
 
 
-def test_quickjs_gets_only_ytdlps_own_script():
-    import inspect
+def test_quickjs_gets_only_ytdlps_own_script(tmp_path, monkeypatch):
     pytest.importorskip("yt_dlp")
     from yt_dlp.extractor.youtube.jsc._builtin import quickjs
-    source = inspect.getsource(quickjs)
-    assert "'--script', temp_file.name" in source, "yt-dlp starts QuickJS in another way now"
+    (tmp_path / launcher.TEMPORARY).mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / launcher.TEMPORARY))
+    asked = []
+
+    class Popen:
+        returncode = 0
+
+        def __init__(self, command, **_kwargs):
+            asked.append([command, Path(command[-1]).read_text(encoding="utf-8")])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_why):
+            return None
+
+        def communicate_or_kill(self):
+            return "solved", ""
+    monkeypatch.setattr(quickjs, "Popen", Popen)
+    provider = SimpleNamespace(
+        _QJS_MIN_RECOMMENDED=quickjs.QuickJSJCP._QJS_MIN_RECOMMENDED, logger=SimpleNamespace(debug=lambda _text: None),
+        runtime_info=SimpleNamespace(name="quickjs", path="/x/qjs", version_tuple=(2026, 6, 4)))
+    assert quickjs.QuickJSJCP._run_js_runtime(provider, "the challenge") == "solved"
+    [[command, text]] = asked
+    assert text == "the challenge" and launcher.helper_call(command, tmp_path) == ("qjs", command[1:])
     script = f"{STAGE}/{launcher.TEMPORARY}/tmpab_1.js"
     assert launcher.helper_call(["/x/qjs", "--script", script], STAGE) == ("qjs", ["--script", script])
     assert launcher.helper_call(["/x/qjs", "--help"], STAGE)
@@ -214,6 +238,40 @@ def test_quickjs_gets_only_ytdlps_own_script():
 ])
 def test_any_other_helper_call_is_refused(words):
     assert launcher.helper_call(words, STAGE) is None
+
+
+# --------------------------------------------------------------------------- a start after another
+@pytest.fixture
+def supervisor(monkeypatch, tmp_path):
+    for name in ("program_folder", "app_folder"):
+        monkeypatch.setattr(launcher, name, lambda: tmp_path)
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda **_where: str(tmp_path / "private"))
+
+    def ended(code: int) -> None:
+        raise SystemExit(code)
+    monkeypatch.setattr(os, "_exit", ended)
+    return lambda: launcher.Supervisor(1, 1, tmp_path, ["yt-dlp"])
+
+
+def test_a_restarted_download_keeps_its_temporary_folder(supervisor, tmp_path):
+    first, second, third = supervisor(), supervisor(), supervisor()
+    first.take_temporary()
+    (tmp_path / launcher.TEMPORARY / "old").touch()
+    ending = threading.Timer(0.3, lambda: pytest.raises(SystemExit, first.finish, 0))
+    ending.start()
+    second.take_temporary(patience=20)
+    ending.join()
+    assert list((tmp_path / launcher.TEMPORARY).iterdir()) == []
+    with pytest.raises(SystemExit):
+        third.finish(0)  # refused before it had a folder: it leaves the other's alone
+    assert (tmp_path / launcher.TEMPORARY).is_dir()
+
+
+def test_a_temporary_folder_that_nobody_will_remove_does_not_block_the_next_start(supervisor, tmp_path):
+    supervisor().take_temporary()
+    (tmp_path / launcher.TEMPORARY / "old").touch()
+    supervisor().take_temporary(patience=0)
+    assert list((tmp_path / launcher.TEMPORARY).iterdir()) == []
 
 
 # ---------------------------------------------------------------------------- yt-dlp's side of it
@@ -287,7 +345,7 @@ def test_what_a_launcher_left_behind_is_found_on_a_mac(monkeypatch):
         def uids(self):
             return type("Ids", (), {"real": 501})
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)
+    monkeypatch.setattr(psutil, "Process", lambda: Process(-1, ["pytest"]))
     monkeypatch.setattr(psutil, "process_iter", lambda: iter([
         Process(-2, ["link-sandbox", "--confined-test", "tag-1"]), Process(-3, ["link-sandbox", "tag-1"], psutil.STATUS_ZOMBIE),
         Process(-4, ["other"], silent=True), Process(-5, ["link-sandbox"], silent=True), Process(-6, ["other", "tag-2"])]))

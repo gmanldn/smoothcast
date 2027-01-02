@@ -94,6 +94,8 @@ def record(path: Path | None, number: int, head: str, reason: str, now: float, *
     if hosted is not None:
         entry["hosted"] = {"tests": list(hosted.get("tests") or [])[:20],
                            "url": str(hosted.get("url") or "")}
+        if hosted.get("required") is True:
+            entry["hosted"]["required"] = True
     if approvals is not None:  # the owner's approval configuration this verdict saw (#9014)
         entry["approvals"] = approvals
     if retirements is not None:  # likewise the approved test retirements (#8387)

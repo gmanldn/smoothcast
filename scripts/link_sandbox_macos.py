@@ -203,15 +203,30 @@ class Supervisor:
         self.lock = threading.Lock()
         self.private = Path(tempfile.mkdtemp(prefix="sc-link-", dir="/private/tmp"))  # short: a socket's path is limited
         self.egress, self.worker = self.private / "e", 0
+        self.temporary: Path | None = None
 
     def finish(self, code: int) -> None:
         with self.lock:  # our own children, not yet waited for, so these numbers are still theirs
             for child in self.children:
                 if child.returncode is None:
                     child.kill()
-            shutil.rmtree(self.staging / TEMPORARY, ignore_errors=True)
+            if self.temporary:
+                shutil.rmtree(self.temporary, ignore_errors=True)
             shutil.rmtree(self.private, ignore_errors=True)
             os._exit(code)
+
+    def take_temporary(self, patience: float = 5.0) -> None:
+        """Make the tools' temporary folder, once an earlier start in this job's folder has ended.
+
+        The app restarts a download to change its speed by killing the launcher. That one's supervisor ends
+        its tools first and removes this folder last, a moment later."""
+        folder, until = self.staging / TEMPORARY, time.monotonic() + patience
+        while folder.exists() and time.monotonic() < until:
+            time.sleep(0.02)
+        if folder.exists():
+            shutil.rmtree(folder)  # its supervisor was killed as well
+        folder.mkdir(mode=0o700)
+        self.temporary = folder
 
     def start(self, command: list[str], egress: Path | None, **more) -> subprocess.Popen:
         rules = profile(Path(command[0]), self.staging, self.app, egress)
@@ -286,7 +301,7 @@ class Supervisor:
         resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         os.umask(0o077)
-        (self.staging / TEMPORARY).mkdir(mode=0o700, exist_ok=True)
+        self.take_temporary()
         testing = self.command[1:2] == ["--confined-test"]
         network = testing or Path(self.command[0]).name == "yt-dlp"  # FFprobe needs none
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
