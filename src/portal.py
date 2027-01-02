@@ -72,6 +72,7 @@ import portal_page_js
 import portal_mix_project_ui
 import portal_update_reload
 import portal_room_access
+import portal_sign_ins
 import portal_reduce_motion
 import room_presence
 from mdns_names import FRIENDLY_NAME_MAX as FRIENDLY_NAME_MAX, friendly_name, valid_friendly_name
@@ -282,6 +283,10 @@ class _Session:
     expiry: float
     participant_id: str
     is_host: bool = False
+    name: str = ""
+    entered: float = 0.0    # wall clock, kept over a restart
+    limited: bool = False   # back after a restart (#10860): may read and search, nothing else
+    was_host: bool = False  # a limited session has no host rights until it is exchanged
 
 
 def new_pin(*, choice=secrets.choice) -> str:
@@ -456,6 +461,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self._queue_command_lock = threading.Lock()
         self._queue_command_cache: OrderedDict[tuple[str, str], tuple] = OrderedDict()
         self._sessions: OrderedDict[str, _Session] = OrderedDict()
+        self.sign_ins: portal_sign_ins.SignIns | None = None  # set by portal_sign_ins.attach
         # Keys of cookies the host ended, so a tab can tell revocation from idle expiry (#7029).
         self._revoked_keys: OrderedDict[str, None] = OrderedDict()
         self.queue_ids: set[str] = set()
@@ -728,6 +734,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.room.expire_inactive(self.clock())
         if self.uploads is not None:
             self.uploads.sweep_stale_soon()  # hourly, and with every page closed too
+        if self.sign_ins is not None:
+            self.sign_ins.save_soon(self)
 
     def host_allowed(self, host: str) -> bool:
         import superquiz_name  # first use: keep it off the start-up import path
@@ -776,7 +784,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             token, csrf, participant = (self.create_session(name, is_host=True) if is_host
                                          else self.create_session(name))
             self._sessions[self._session_key(token)].is_host = is_host
-            return token, csrf, participant
+        if self.sign_ins is not None:
+            self.sign_ins.save(self)
+        return token, csrf, participant
 
     def is_host_client(self, client: str) -> bool:
         """Use the accepted TCP peer and current local OS interface ownership."""
@@ -837,9 +847,11 @@ class _PortalHTTPServer(ThreadingHTTPServer):
 
     def revoke_participant(self, participant_id: str) -> int:
         """Host-only: drop every session for one room identity, not playback."""
-        with self._queue_command_lock, self._lock:
+        with portal_sign_ins.ordered(self), self._queue_command_lock, self._lock:
             keys = [key for key, value in self._sessions.items()
                     if value.participant_id == participant_id]
+            if keys and self.sign_ins is not None:
+                self.sign_ins.save(self, without=frozenset(keys))
             for key in keys:
                 self._sessions.pop(key, None)
             self._note_revoked(keys)
@@ -864,11 +876,21 @@ class _PortalHTTPServer(ThreadingHTTPServer):
 
     def revoke_all(self) -> str:
         """Host-only: sign out everyone and rotate the room PIN atomically."""
-        with self._queue_command_lock, self._lock:
+        with portal_sign_ins.ordered(self), self._queue_command_lock, self._lock:
             with self.external_candidates_lock:
                 self.external_matches.reset()
                 self.external_candidates.clear()
+            old_pin = self.pin
+            new_pin_value = new_pin()
+            while new_pin_value == old_pin:
+                new_pin_value = new_pin()
             owner_keys = set(self._sessions)
+            if self.sign_ins is not None:
+                waiting = frozenset(self.sign_ins.waiting)
+                self.sign_ins.save(self, without=owner_keys | waiting, pin=new_pin_value)
+                self.sign_ins.pin = new_pin_value
+                self.sign_ins.waiting.clear()
+                self._note_revoked(waiting)
             participants = {session.participant_id for session in self._sessions.values()}
             self._sessions.clear()
             self._note_revoked(owner_keys)
@@ -879,10 +901,6 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             # must never appear in a new guest's activity feed.
             self.room.reset_history()
             self._queue_command_cache.clear()
-            old_pin = self.pin
-            new_pin_value = new_pin()
-            while new_pin_value == old_pin:
-                new_pin_value = new_pin()
             self.pin = new_pin_value
             self._attempts.clear()
             self._lockouts.clear()
@@ -912,7 +930,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             self.room.expire_inactive(now)
             participant = self.room.join(name, now=now)
             self._sessions[self._session_key(token)] = _Session(
-                csrf, now + SESSION_SECONDS, participant.id, is_host=is_host,
+                csrf, now + SESSION_SECONDS, participant.id, is_host=is_host, name=participant.name,
+                entered=self.sign_ins.now() if self.sign_ins is not None else 0.0,
             )
             return participant
 
@@ -932,6 +951,44 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 except participant_panel.GuestRefused as exc:
                     raise PortalRequestError(exc.status, exc.message, code=exc.code) from exc
         return token, csrf, participant
+
+    def return_sign_in(self, key: str, one: portal_sign_ins.SignIn, seconds_left: float) -> bool:
+        """Give a saved sign-in a limited session, under the rules for anyone who joins now."""
+        now = self.clock()
+
+        def register(_role: str) -> portal_room.Participant:
+            self.room.expire_inactive(now)
+            return self.room.join(one.name, now=now, returning=True)
+
+        with self._lock:
+            self._expire_sessions(now)
+            if len(self._sessions) >= MAX_SESSIONS:
+                return False
+            try:
+                participant = (register("host") if one.is_host else participant_panel.admit_guest(
+                    participant_panel.Policy(self.guest_policy_path), register))
+            except (participant_panel.GuestRefused, portal_room.RoomError):
+                return False        # locked or full: the sign-in keeps waiting
+            self._sessions[key] = _Session(
+                secrets.token_urlsafe(24), now + seconds_left, participant.id, name=participant.name,
+                entered=one.entered, limited=True, was_host=one.is_host)
+            return True
+
+    def session_is_limited(self, token: str | None) -> bool:
+        """Whether this live session came back after a restart and was not exchanged yet."""
+        with self._lock:
+            session = self._sessions.get(self._session_key(token)) if token else None
+            return bool(session and session.limited)
+
+    def session_was_host(self, token: str | None) -> bool:
+        with self._lock:
+            session = self._sessions.get(self._session_key(token)) if token else None
+            return bool(session and session.was_host)
+
+    def session_seconds_left(self, token: str) -> int:
+        with self._lock:
+            session = self._sessions.get(self._session_key(token))
+            return 0 if session is None else max(0, math.ceil(session.expiry - self.clock()))
 
     def session_key_active(self, key: object) -> bool:
         """Verify an internal opaque hashed cookie at the execution boundary."""
@@ -1958,8 +2015,35 @@ class _Handler(BaseHTTPRequestHandler):
         browser_fetch = bool(self.headers.get("Sec-Fetch-Mode"))
         if schema is None and build is None and not browser_fetch:
             return True
-        if schema == str(CLIENT_SCHEMA) and _same_page_build(build, page_build()):
+        if schema == str(CLIENT_SCHEMA) and (
+                _same_page_build(build, page_build()) or (build and self._limited_may_search())):
             return True
+        return self._reload_required()
+
+    def _limited_may_search(self) -> bool:
+        """An older page that came back after an update may search, and sign in no one (#10860)."""
+        path = self._path()
+        return (path != "/api/login" and path in portal_sign_ins.LIMITED_ROUTES
+                and self.server.session_is_limited(self._cookie_token()))
+
+    def _limited_refused(self) -> bool:
+        """The one check before every changing route: a limited session may only search or sign in."""
+        if self._path() in portal_sign_ins.LIMITED_ROUTES or not self.server.session_is_limited(self._cookie_token()):
+            return False
+        self._discard_denied_body()
+        self._reload_required()
+        return True
+
+    def _page_is_current(self) -> bool:
+        """Whether the page that asks says it is the one this host serves."""
+        return (self.headers.get("X-SmoothCast-Client-Schema") == str(CLIENT_SCHEMA)
+                and _same_page_build(self.headers.get("X-SmoothCast-Client-Build"), page_build()))
+
+    def _session_cookie(self, token: str, seconds: int = SESSION_SECONDS) -> str:
+        return (f"{self._cookie_name()}={token}; Path=/; HttpOnly; SameSite=Strict; "
+                f"Max-Age={seconds}" + ("; Secure" if self._secure() else ""))
+
+    def _reload_required(self) -> bool:
         self._error(
             409, "SmoothCast was updated. Reload this page to continue.",
             code="client_reload_required",
@@ -1998,26 +2082,35 @@ class _Handler(BaseHTTPRequestHandler):
     }
 
     def _get_session(self) -> None:
-        resumed = self.server.resume_session(self._cookie_token())
+        token, cookie, client = self._cookie_token(), None, self.client_address[0]
+        portal_sign_ins.wake(self.server, token, client)
+        resumed = self.server.resume_session(token)
         if resumed is None:
             # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
             return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
                                pane_builds=portal_pane_builds.pane_builds(),  # first answer after a restart (#8352)
                                stream_epoch=self.server.room_events.epoch,
-                               revoked=self.server.was_revoked(self._cookie_token()))
+                               revoked=self.server.was_revoked(token),
+                               renewed=portal_sign_ins.was_replaced(self.server, token))
         if self._throttle("read"):
             return
+        if self.server.session_is_limited(token) and self._page_is_current():
+            token = portal_sign_ins.exchange(self.server, token, client)
+            resumed = self.server.resume_session(token)
+            if token is None or resumed is None:
+                return self._session_rejected(False)
+            cookie = self._session_cookie(token, self.server.session_seconds_left(token))
         csrf, participant = resumed
         return self._send(200, {
-            "ok": True, "csrf": csrf,
+            "ok": True, "csrf": csrf, "limited": self.server.session_is_limited(token),
             "participant": participant.public(self.server.clock()),
             "room": {"name": self.server.room.name,
-                     "can_rename": self.server.session_is_host(self._cookie_token())},
-            "local_host": self.server.is_host_client(self.client_address[0]),
+                     "can_rename": self.server.session_is_host(token)},
+            "local_host": self.server.is_host_client(client),
             "build": page_build(), "client_schema": CLIENT_SCHEMA,
             "pane_builds": portal_pane_builds.pane_builds(),
             "stream_epoch": self.server.room_events.epoch,
-        })
+        }, cookie=cookie)
 
     def _get_status(self) -> None:
         if not self._authorized("/api/status", "GET"):
@@ -2336,7 +2429,7 @@ class _Handler(BaseHTTPRequestHandler):
         import upload_probe
         import find_lookup
         import torrent_intake
-        if portal_sender_http.route(self, "POST", self._path()):
+        if self._limited_refused() or portal_sender_http.route(self, "POST", self._path()):
             return
         if not self._safe_origin(required=True):
             return self._error(403, guest_messages.WRONG_ORIGIN)
@@ -2631,8 +2724,12 @@ class _Handler(BaseHTTPRequestHandler):
             name = body.get("name", "Guest")
             if not isinstance(name, str):
                 return self._error(400, "Your name must be text")
-            token = self._cookie_token()
-            previous_token = token
+            token = previous_token = self._cookie_token()
+            portal_sign_ins.wake(self.server, token, client)
+            # A guest's cookie on the host computer is left alone: signing in below may still fail.
+            if self.server.session_is_limited(token) and (
+                    self.server.session_was_host(token) or not self.server.is_host_client(client)):
+                token = portal_sign_ins.exchange(self.server, token, client) or token
             resumed = self.server.resume_session(token)
             try:
                 # Explicit login on the recognised host may replace a guest
@@ -2651,8 +2748,7 @@ class _Handler(BaseHTTPRequestHandler):
                         self.server.uploads.rebind_recovered_owner(previous_token, token)
             except (portal_room.RoomError, PortalRequestError) as exc:
                 return self._exception_error(exc)
-            cookie = (f"{self._cookie_name()}={token}; Path=/; HttpOnly; SameSite=Strict; "
-                      f"Max-Age={SESSION_SECONDS}" + ("; Secure" if self._secure() else ""))
+            cookie = self._session_cookie(token)
             return self._send(200, {
                 "ok": True, "csrf": csrf,
                 "participant": participant.public(self.server.clock()),
@@ -2921,6 +3017,8 @@ class _Handler(BaseHTTPRequestHandler):
                 participant = self.server.room.rename(participant_id, name)
             except portal_room.RoomError as exc:
                 return self._exception_error(exc)
+            if self.server.sign_ins is not None:
+                self.server.sign_ins.save(self.server)
             return self._send(200, {"ok": True,
                                     "participant": participant.public(self.server.clock())})
         if handler_name == "action":
@@ -3079,7 +3177,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_PUT(self) -> None:  # noqa: N802
         import portal_browser_ranges
         path = self._path()
-        if portal_browser_ranges.route(self, "PUT", path):
+        if self._limited_refused() or portal_browser_ranges.route(self, "PUT", path):
             return
         route = portal_routing.match("PUT", path)
         if route is None:
@@ -3138,6 +3236,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(REQUEST_TIMEOUT)
 
     def do_DELETE(self) -> None:  # noqa: N802
+        if self._limited_refused():
+            return
         path = self._path()
         route = portal_routing.match("DELETE", path)
         if route is None:

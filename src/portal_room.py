@@ -102,7 +102,13 @@ class PortalRoom:
             self.seq += 1
             return True
 
-    def join(self, name: object, now: float | None = None) -> Participant:
+    def label(self, participant_id: str) -> str | None:
+        """The name someone goes by now, without counting as activity."""
+        with self._lock:
+            person = self.participants.get(participant_id) or self._dormant.get(participant_id)
+            return None if person is None else person.name
+
+    def join(self, name: object, now: float | None = None, *, returning: bool = False) -> Participant:
         now = self.clock() if now is None else now
         with self._lock:
             if len(self.participants) >= MAX_PARTICIPANTS:
@@ -113,7 +119,8 @@ class PortalRoom:
                 joined_at=self.wall_clock(), last_seen=now, joined_order=now,
             )
             self.participants[participant.id] = participant
-            self._event("joined", participant.id, {"name": participant.name}, now)
+            self._event("joined", participant.id,
+                        {"name": participant.name, **({"reconnected": True} if returning else {})}, now)
             return participant
 
     def leave(self, participant_id: str, now: float | None = None) -> None:

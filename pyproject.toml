@@ -675,6 +675,7 @@ py-modules = [
     "portal_screens",
     "portal_screens_http",
     "portal_sender_http",
+    "portal_sign_ins",
     "portal_server_films",
     "portal_service",
     "portal_share_files",
