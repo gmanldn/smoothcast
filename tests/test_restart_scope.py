@@ -10,6 +10,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
+import install_location
 import managed_generations as mg
 import restart_scope as rs
 
@@ -248,6 +249,26 @@ def test_bytecode_cache_differences_alone_are_ignored():
     verdict = classify(old, new)
     assert verdict.scope == rs.SCOPE_NONE
     assert verdict.reason == "identical"
+
+
+def test_a_new_installation_against_the_whole_repository_is_a_proven_restart():
+    """An installation holds only the parts it runs; the update holds every test as well (#10851)."""
+    parts = {name for name, _path in install_location._source_items(ROOT)}
+    names = [path.relative_to(ROOT) for path in ROOT.rglob("*")
+             if path.is_file() and not install_location.IGNORED & set(path.relative_to(ROOT).parts)]
+    new = {name.as_posix(): entry(DIG_A) for name in names}
+    old = {name.as_posix(): entry(DIG_A) for name in names if name.parts[0] in parts}
+    old["src/portal.py"] = entry(DIG_B)
+    verdict = classify(old, new)
+    assert (verdict.scope, verdict.reason) == (rs.SCOPE_CORE, "loaded_path_changed")
+    assert "src/portal.py" in verdict.core_paths
+
+
+def test_many_files_the_app_never_loads_need_no_restart():
+    new = {"src/app.py": entry(DIG_A), **{f"tests/test_{i:04d}.py": entry(DIG_A) for i in range(rs.MAX_CHANGED_PATHS + 1)}}
+    verdict = classify({"src/app.py": entry(DIG_A)}, new)
+    assert (verdict.scope, verdict.reason) == (rs.SCOPE_NONE, "non_loaded_only")
+    assert len(verdict.changed_paths) == rs.MAX_CHANGED_PATHS_REPORTED
 
 
 def test_oversized_change_set_is_bounded_core():

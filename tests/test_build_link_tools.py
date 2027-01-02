@@ -115,15 +115,20 @@ def test_newer_versions_are_named_and_an_unreadable_page_is_an_error():
     have = {source["newest"]["url"]: source["version"] for source in wanted["sources"]}
     alpine = wanted["image"].split("@")[0].split(":")[1]
 
-    def page(url, _limit, newer=""):
+    msys2 = link_tools.setup_msys2()
+
+    def page(url, _limit, newer="", setup=msys2):
         if "alpinelinux" in url:
             return f"  version: {alpine}\n".encode()
+        if "msys2" in url:
+            return f'"tag_name":"nightly-x86_64" "tag_name":"{setup}" "tag_name":"2020-01-01"'.encode()
         version = newer if newer and "aria2" in url else have[url]
         return "\n".join((f'"tag_name":"release-{version}"', f'"tag_name":"openssl-{version}"',
                           f'"tag_name":"pcre2-{version}"', f'"tag_name":"v{version}"', f'"name":"v{version}"',
                           f"glib-{version}.tar.xz", f"libcap-{version}.tar.xz")).encode()
     assert link_tools.outdated(page) == []
     assert link_tools.outdated(lambda url, limit: page(url, limit, "1.100.0")) == ["aria2 1.37.0 -> 1.100.0"]
+    assert link_tools.outdated(lambda url, limit: page(url, limit, setup="2099-01-02")) == [f"MSYS2 {msys2} -> 2099-01-02"]
     with pytest.raises(link_tools.ToolError, match="cannot tell"):
         link_tools.outdated(lambda _url, _limit: b"maintenance")
 

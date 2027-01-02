@@ -68,7 +68,7 @@ def connect(address, key=KEY, **extra):
     return ix.change({"action": "save", "kind": "prowlarr", "address": address, "key": key, **extra})
 
 
-def test_one_site_saved_on_its_own_is_not_asked_a_second_time(app):
+def test_one_site_saved_on_its_own_is_not_asked_a_second_time(app, registry):   # noqa: F811
     """The same site, as "another app" and through its Prowlarr, known by the key, port and path."""
     connect(app.url)
     [whole] = ix.Registry().read()
