@@ -152,14 +152,15 @@ def _run_bounded(args: list[str], cancel: threading.Event, timeout: float, max_s
     kwargs: dict[str, Any] = {}
     if os.name == "posix":
         kwargs["start_new_session"] = True
+    memory = media_tools.probe_memory(os.path.join(cwd or "", args[-1]))
     try:
         proc = subprocess.Popen(
-            media_tools.limited_probe(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
+            media_tools.start_limited(media_tools.limited_probe(args), memory), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
             env=process_identity.tagged_environment("probe"), **kwargs,
         )
     except OSError as exc:
         raise StreamError(f"ffprobe could not be started: {exc}") from exc
-    media_tools.limit_memory(proc, media_tools.probe_memory(os.path.join(cwd or "", args[-1])))
+    media_tools.limit_memory(proc, memory)
     setattr(proc, "_sc_group", bool(kwargs))
     out, err, over = bytearray(), bytearray(), threading.Event()
     runtime = task_runtime.shared()

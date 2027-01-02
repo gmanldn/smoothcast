@@ -15,12 +15,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import link_acquisition
 import media_probe_runner as mpr
 import media_tools
+import pid_probe
 import portal_local_probe
+import process_memory
 import sparse_file
 
 needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")),
                                   reason="FFmpeg required")
 needs_linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="prlimit is Linux only")
+needs_windows = pytest.mark.skipif(sys.platform != "win32", reason="job objects are Windows only")
 BLOCK = str(media_tools.PROBE_BLOCK_BYTES)
 
 
@@ -68,6 +71,96 @@ def test_a_finished_or_unknown_child_is_not_an_error():
     assert media_tools.limit_memory(object(), 1 << 30) is False
 
 
+# Takes memory in 4 KB pieces, which no limit on one allocation notices, and writes down each megabyte.
+# It gives up at 1 GB, so that a missing limit fails a test and not the computer.
+GROW = """
+import sys
+log = open(sys.argv[1], "a", buffering=1)
+log.write("start\\n")
+kept = []
+for megabyte in range(1, 1025):
+    kept.append([bytes(bytearray([1]) * 4096) for _ in range(256)])
+    log.write(f"{megabyte}\\n")
+"""
+LIMIT_MB = 128
+
+
+@pytest.fixture
+def growing(tmp_path, monkeypatch):
+    """The command of a program that grows without end, with the limits every probe of it gets."""
+    for name in ("PROBE_MEMORY_BASE", "PROBE_MEMORY_MOST"):
+        monkeypatch.setattr(media_tools, name, LIMIT_MB * 1024 * 1024)
+    return [sys.executable, "-c", GROW, str(tmp_path / "grown.txt")]
+
+
+def _stopped(command) -> None:
+    lines = Path(command[-1]).read_text().split()
+    assert lines.count("start") == 1, "it is not tried again"
+    assert 1 < len(lines), "it did run"
+    # Linux and Windows refuse at the limit. macOS stops the program soon after: room for a busy test computer.
+    most = 512 if sys.platform == "darwin" else LIMIT_MB
+    assert int(lines[-1]) <= most, f"used {lines[-1]} MB with a limit of {LIMIT_MB} MB"
+
+
+def test_many_small_allocations_are_stopped(growing):
+    """#10331: only Linux had a limit on the whole process; each piece here is far below ``-max_alloc``."""
+    done = mpr._ffprobe_cancellable(growing, threading.Event())
+    _stopped(growing)
+    assert done.returncode != 0
+
+
+def test_a_program_that_the_probe_starts_is_stopped_too(growing):
+    starter = "import subprocess,sys,time;time.sleep(.3);sys.exit(subprocess.run([sys.executable,*sys.argv[1:]]).returncode)"
+    done = mpr._ffprobe_cancellable([sys.executable, "-c", starter, *growing[1:]], threading.Event())
+    _stopped(growing)
+    assert done.returncode != 0
+
+
+def test_the_browser_route_stops_it_too(tmp_path, monkeypatch, growing):
+    source = tmp_path / "film.mp4"
+    source.write_bytes(b"x")
+    monkeypatch.setattr(media_tools, "find_media_tool", lambda _name: sys.executable)
+    monkeypatch.setattr(portal_local_probe, "command", lambda *_: growing)
+    assert portal_local_probe.probe(source, portal_local_probe.worker._generation(source)) == {}
+    _stopped(growing)
+
+
+def test_a_program_stopped_for_its_memory_gives_the_same_words_everywhere(tmp_path, monkeypatch, growing):
+    monkeypatch.setattr(media_tools, "limited_probe", lambda _args: growing)
+    with pytest.raises(mpr.StreamPreparationError) as caught:
+        mpr._run_ffprobe_json(str(tmp_path / "film.mp4"), cancel=None)
+    assert (str(caught.value), caught.value.code) == ("ffprobe could not read this file", "media.probe_failed")
+    _stopped(growing)
+
+
+@needs_windows
+def test_windows_limits_a_program_that_is_in_a_job_already_but_leaves_the_launcher_alone():
+    wait = [sys.executable, "-c", "import time;time.sleep(60)"]
+    plain, launched = subprocess.Popen(wait), subprocess.Popen([*wait, "ffprobe.exe", "film.mkv"])
+    try:
+        assert media_tools.limit_memory(plain, 1 << 30) and media_tools.limit_memory(plain, 1 << 29)
+        assert media_tools.limit_memory(launched, 1 << 30) is False, "it has a job of its own"
+    finally:
+        for proc in (plain, launched):
+            proc.kill()
+            proc.wait()
+
+
+@needs_windows
+def test_windows_ends_the_probe_with_smoothcast():
+    """Nothing is left behind when SmoothCast is ended before it can stop the probe itself."""
+    owner = ("import os,subprocess,sys;sys.path.insert(0,sys.argv[1]);import media_tools;"
+             "child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'],stdout=subprocess.DEVNULL);"
+             "media_tools.limit_memory(child,1<<30);print(child.pid,flush=True);os._exit(0)")
+    source = str(Path(media_tools.__file__).parent)
+    child = int(subprocess.run([sys.executable, "-c", owner, source], capture_output=True, text=True,
+                               check=True, timeout=30).stdout)
+    until = time.monotonic() + 10
+    while pid_probe.alive(child) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert not pid_probe.alive(child)
+
+
 @pytest.mark.parametrize("name", ["ffprobe", "/usr/bin/ffprobe", r"C:\tools\ffprobe.exe", r"C:\tools\ffprobe.EXE"])
 def test_every_name_for_ffprobe_gets_the_limit(name):
     """Windows finds the program on PATH as ``ffprobe.EXE``."""
@@ -112,6 +205,22 @@ def test_long_honest_files_are_not_refused():
 def test_a_five_hour_film_with_truehd_sound_fits_one_allocation():
     """TrueHD has 1,200 frames a second; from 2 h 35 min such a good MP4 was refused as damaged (#8238)."""
     assert 5 * 3600 * 1200 * mpr._INDEX_ENTRY_BYTES <= media_tools.PROBE_BLOCK_BYTES
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="Linux counts less for the same film")
+def test_the_same_film_has_room_where_it_needs_more_memory():
+    """macOS counted 1,043 MB for five hours of TrueHD in an MP4, over the 1 GB that is enough on Linux."""
+    assert media_tools.PROBE_MEMORY_MOST >= 1.4 * 1043 * 1024 ** 2
+
+
+def test_macos_ends_a_program_at_its_limit_where_the_system_can(monkeypatch):
+    film = [sys.executable, "film.mkv"]
+    monkeypatch.setattr(process_memory, "_taskpolicy_limits", lambda: True)
+    assert process_memory.mac_command(film, 256 * 1024 ** 2) == ["/usr/sbin/taskpolicy", "-m", "256", *film]
+    missing = ["no-such-ffprobe", "film.mkv"]
+    assert process_memory.mac_command(missing, 1 << 28) == missing, "a missing program is still named as missing"
+    monkeypatch.setattr(process_memory, "_taskpolicy_limits", lambda: False)
+    assert process_memory.mac_command(film, 1 << 28) == film
 
 
 def test_a_part_read_index_is_refused_below_the_allocation_limit():
