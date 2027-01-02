@@ -141,11 +141,14 @@ YTDLP_CALLS = [(*_START, *js, *call) for js in ((), *_QUICKJS) for call in (
     ("--no-cache-dir", *_PRIVATE, "--no-playlist", *_LOOK, _VIDEO),
     *((*limit, "--no-cache-dir", "--no-playlist", *_PRIVATE, "--match-filter", "!is_live",
        "--max-filesize", re.compile("[0-9]{1,15}"), "--socket-timeout", "20", "--retries", "2", "--format",
-       "best[ext=mp4]/best/bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]"
-       "/bestvideo[height<=1080]+bestaudio",
+       format_choice,
        "--restrict-filenames", "--output", "%(title).100B.%(ext)s", "--newline", "--progress", "--progress-template",
        "download:SC_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s", "--", _VIDEO)
-      for limit in ((), _LIMIT)))]
+      for format_choice in (
+          "bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/"
+          "best[height<=1080][ext=mp4]/best[height<=1080]/bestvideo[height<=1080]+bestaudio",
+          "best[height<=1080][ext=mp4]/best[height<=1080]",
+      ) for limit in ((), _LIMIT)))]
 
 
 def _ytdlp_call(words: list[str]) -> bool:
