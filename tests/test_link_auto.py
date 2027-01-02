@@ -191,6 +191,35 @@ def test_a_start_keeps_search_and_youtube_when_downloads_cannot_work_yet(compute
     assert link_auto.status()["state"] == "failed"
 
 
+def test_no_message_shows_where_the_host_keeps_files(computer, monkeypatch):
+    """Whatever the launcher, the attack test or the system answers, the account's name stays out of Settings."""
+    home, data = "/home/some.body", "/home/some.body/.local/share/cast-control"
+    logged = []
+    monkeypatch.setattr(link_auto.error_log, "log", lambda text, **_kw: logged.append(text))
+    answers = [f"could not write launcher: [Errno 13] Permission denied: '{data}/link sandbox'",
+               f"launcher failed to start: [Errno 2] No such file or directory: \"{data}/x\"",
+               f"launcher did not run the probe (exit 1); {home}/.config/link-sandbox: not found",
+               f"probe ({data}/link-tools/aria2c) failed"]
+    computer.online = True
+    shown = []
+    for number, answer in enumerate(answers):
+        computer.files = str(number)  # something changed, so it tries again at once
+        monkeypatch.setattr(computer.keeper, "_prepare", lambda _provider, answer=answer: (False, answer))
+        computer.step()
+        shown.append(link_auto.status()["message"])
+    monkeypatch.setattr(hm, "_link", {"state": "idle", "message": ""})
+    monkeypatch.setattr(link_setup, "start_setup", lambda done, **_kw: done(False, answers[0]))
+    monkeypatch.setattr(link_setup.link_provision, "unsupported_reason", lambda **_kw: "")
+    assert hm.start_link_setup(peer=True)["ok"]
+    shown.append(hm._link["message"])
+    for state in ("preparing", "ready", "failed"):
+        link_auto.say(state, f"{state}: {data}")
+        shown.append(link_auto.status()["message"])
+    assert all(shown) and not [text for text in shown if "some.body" in text or "/home" in text or "cast-control" in text]
+    assert "Permission denied" in shown[0] and any(data in text for text in logged)
+    assert link_auto.without_paths("Settings and/or https://example.test/a 1/2") == "Settings and/or https://example.test/a 1/2"
+
+
 @pytest.mark.parametrize("peer", [True, None])
 def test_check_again_on_a_slow_connection_does_not_hold_up_search_and_youtube(monkeypatch, peer):
     free = []

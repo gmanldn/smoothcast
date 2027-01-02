@@ -113,6 +113,7 @@ def _peer_room_message(room) -> str:
 
 def start_link_setup(on_ready=None, *, peer=False, room=None) -> dict:
     """Install and attack-test the link-isolation launcher off the request thread."""
+    import link_auto
     import link_setup
     if peer:
         reason = link_setup.link_provision.unsupported_reason(peer=True)
@@ -144,7 +145,7 @@ def start_link_setup(on_ready=None, *, peer=False, room=None) -> dict:
             except Exception:  # noqa: BLE001 - report failure without exposing paths
                 ok, text = False, "Isolation qualified but room worker refresh failed. Retry setup."
         with _link_lock:
-            _link.update(state="ok" if ok else "failed", message=text)
+            _link.update(state="ok" if ok else "failed", message=link_auto.without_paths(text))
 
     if peer:
         link_setup.start_setup(done, peer=True)
