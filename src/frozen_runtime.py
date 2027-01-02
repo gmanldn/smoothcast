@@ -86,8 +86,58 @@ def install_root() -> Path:
 
 def bundled_program(name: str) -> str | None:
     """A program of the package's own beside the app: yt-dlp (#10696), and qjs where the system's is too old."""
-    program = install_root() / name
+    program = install_root() / (name + ".exe" if sys.platform == "win32" else name)
     return str(program) if program.is_file() and os.access(program, os.X_OK) else None
+
+
+def packaged_launcher() -> str:
+    """The Windows package's own launcher program, which needs no Python; else empty (#10727)."""
+    if sys.platform != "win32" or not is_frozen():
+        return ""
+    program = install_root() / "link-sandbox.exe"
+    return str(program) if program.is_file() else ""
+
+
+def magnets_unsupported() -> str:
+    """Name of a system whose bundled launcher, if any, cannot do BitTorrent, or empty on Linux."""
+    return unsupported_platform() or ("Windows" if packaged_launcher() else "")
+
+
+def unsupported_platform() -> str:
+    """Name of a system with no bundled launcher at all, or empty on Linux."""
+    if sys.platform.startswith("linux") or packaged_launcher():
+        return ""
+    if sys.platform.startswith(("win", "cygwin")):
+        return "Windows"
+    return "macOS" if sys.platform == "darwin" else "this system"
+
+
+def prepare_launcher(program: str) -> tuple[bool, str]:
+    """The program's own one-time setup: (True, its path), or (False, why not)."""
+    import subprocess
+    try:
+        done = subprocess.run([program, "--prepare"], stdin=subprocess.DEVNULL, capture_output=True, timeout=150, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"could not prepare the launcher: {type(exc).__name__}"
+    if done.returncode:
+        return False, "could not prepare the launcher: " + done.stderr.decode("utf-8", "replace").strip()[-300:]
+    return True, program
+
+
+def keep_inherited_access(path: Path) -> bool:
+    """Give one file that the Windows worker made the permissions of its folder, and no others.
+
+    Call it when the worker has ended and the file is known to be an ordinary one with a single name.
+    """
+    if not packaged_launcher():
+        return True
+    import subprocess
+    program = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "icacls.exe"
+    try:
+        return subprocess.run([str(program), str(path), "/reset", "/L", "/Q"], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=60, check=False, creationflags=0x08000000).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def companion_executable() -> Path:
