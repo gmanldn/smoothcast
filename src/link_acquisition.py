@@ -60,12 +60,11 @@ MAX_LINK = 1500
 # Free disk space is the only size limit (owner, 26 December 2026). MAX_BYTES just rejects absurd
 # numbers; the Linux sandbox launchers hold the same per-file bound.
 MAX_BYTES = 1 << 40
-# In order: a running download stops when less than this is free; left over on top of the file before
-# a download may start; seconds between two looks at the disk. On hosted Windows a tool wrote up to
-# 1,056,964,608 bytes between two looks 0.25 s apart, so Windows keeps more and looks more often (#10727).
-SPACE = (512 * 1024**2, 2 * 1024**3, 0.25)
-WINDOWS_SPACE = (1536 * 1024**2, 3 * 1024**3, 0.05)
-FREE_RESERVE, START_RESERVE, LOOK_SECONDS = WINDOWS_SPACE if os.name == "nt" else SPACE
+# With looks 0.25 s apart, a tool that only wrote got up to 1,056,964,608 bytes too far on hosted Windows
+# (#10727) and 919,601,152 in the Linux packages (#10858). So keep more than that free, and look more often.
+FREE_RESERVE = 1536 * 1024**2    # a running download stops here
+START_RESERVE = 3 * 1024**3      # left over on top of the file before a download may start
+LOOK_SECONDS = 0.05              # between two looks at the disk
 MAX_FILES = 128
 MAX_PENDING = 4
 MAX_RECORDS = 24
@@ -602,6 +601,14 @@ class _Relaunch(Exception):
 def _spare_bytes(directory: Path) -> int:
     """Bytes a new download may use while leaving the computer room to work."""
     return max(0, shutil.disk_usage(directory).free - START_RESERVE)
+
+
+def _no_space(needed: int) -> LinkError:
+    """Say how much free space a download needs. Rounded up, so that this much is enough."""
+    size = f" ({needed / 1e9:.1f} GB)" if needed >= 1e8 else ""
+    free = math.ceil((needed + START_RESERVE) / 1e8) / 10
+    return LinkError(507, f"There is not enough space on the SmoothCast computer for that download{size}. "
+                          f"Free some space: it needs {free:.1f} GB free to start.")
 
 
 def _reserve_cache_capacity(root: Path) -> None:
@@ -1755,8 +1762,7 @@ class CommandProvider:
             raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
         spare = _spare_bytes(directory)
         if not spare or spare < needed:
-            raise LinkError(507, "There is not enough space on the SmoothCast computer for that download"
-                            + (f" ({needed / 1e9:.1f} GB)." if needed >= 1e8 else "."))
+            raise _no_space(needed)
         started = time.monotonic() if started is None else started
         # The worker reports the real size as it goes, and a larger file earns more time.
         until = [deadline]
@@ -1768,10 +1774,14 @@ class CommandProvider:
         except OSError:
             raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE) from None
 
+        refused: list[int] = []
+
         def read_progress():
             assert process.stdout is not None
             try:
                 while line := process.stdout.readline(4096):
+                    if big := re.search(rb"File is larger than max-filesize \(([0-9]+) bytes", line):
+                        refused.append(int(big[1]))   # yt-dlp leaves out a file over the limit it was given
                     yt = re.search(rb"SC_PROGRESS ([0-9]+) ([0-9]+|NA)", line)
                     bt = re.search(rb"\[#\w+ ([0-9]+)B/([0-9]+)B", line)
                     match = yt or bt
@@ -1821,6 +1831,10 @@ class CommandProvider:
                     if due:
                         raise _Relaunch(until[0])
                 time.sleep(LOOK_SECONDS)
+            reader.join(timeout=1)
+            if refused:
+                raise (_no_space(sum(refused)) if sum(refused) > spare
+                       else LinkError(413, "The download is larger than its allowance."))
             if process.returncode:
                 raise LinkError(502, "The download failed, or the source is unavailable.")
             if _tree_bytes(directory) > MAX_BYTES:

@@ -295,7 +295,7 @@ with open("fill.bin", "wb", 0) as out:
 """
 
 
-def fill(work: Path, start: list[str], looks: float | None = None) -> dict:
+def fill(work: Path, start: list[str]) -> dict:
     """How far a tool that only writes gets past a limit before the app's own code has stopped it (#10858)."""
     sys.path.insert(0, str(ROOT / "src"))
     import link_acquisition as links
@@ -305,7 +305,7 @@ def fill(work: Path, start: list[str], looks: float | None = None) -> dict:
     subprocess.run(["sudo", "install", "-o", "root", "-g", "root", "-m", "0755", str(source), str(YTDLP)], check=True, timeout=60)
     launcher.write_text(f'#!/bin/sh\nexec {shlex.join(start)} "$@"\n', encoding="utf-8")
     launcher.chmod(0o700)
-    links.MAX_BYTES, links.LOOK_SECONDS = 200 << 20, looks or links.LOOK_SECONDS
+    links.MAX_BYTES = 200 << 20
     past = []
     for _ in range(4):
         stage.mkdir(mode=0o700)
@@ -321,6 +321,7 @@ def fill(work: Path, start: list[str], looks: float | None = None) -> dict:
         need((stage / "fill.bin").stat().st_size == size, "the filling tool went on")
         past.append(size - links.MAX_BYTES)
         shutil.rmtree(stage)
+    need(max(past) * 1.5 < links.FREE_RESERVE, f"a tool can get too close to filling the disk: {past}")
     return {"looks": links.LOOK_SECONDS, "kept free": links.FREE_RESERVE, "past the limit": past}
 
 
@@ -339,7 +340,7 @@ def check() -> dict:
                     places = len(turn.places)
                 finally:
                     turn.close()
-        filled = {f"{mode} {looks}": fill(work, start, looks) for mode, start in launchers().items() for looks in (0.25, 0.05)}
+        filled = {mode: fill(work, start) for mode, start in launchers().items()}
     finally:
         subprocess.run(["sudo", "mv", "-f", str(saved), str(YTDLP)], check=True, timeout=60)
         shutil.rmtree(work, ignore_errors=True)
