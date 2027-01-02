@@ -790,7 +790,7 @@ def test_the_list_of_quiz_routes_is_complete_and_none_reads_the_room_cookie():
 @pytest.mark.parametrize("method, path", [
     *(("POST", path) for path in (
         QUIZ, QUIZ + "/", QUIZ + "/api/action", QUIZ + "/../api/action", QUIZ + "/%2e%2e/api/action",
-        QUIZ + "/api/rooms/../../../api/action", QUIZ + "//api/rooms", "//superquiz/api/rooms", QUIZ + "/api/rooms/",
+        QUIZ + "/api/rooms/../../../api/action", QUIZ + "//api/rooms", "//api/action", QUIZ + "/api/rooms/",
         QUIZ + "/api/rooms/ABCD", QUIZ + "/api/rooms/ABCD/other", QUIZ + "/api/rooms/ABCD/start/",
         QUIZ + "/api/rooms/AB%2fCD/start", QUIZ + "%2fapi/rooms", QUIZ + "/api/rooms;x", "/SuperQuiz/api/rooms",
         "/api/action?" + QUIZ + "/api/rooms", "/api/action#" + QUIZ + "/api/rooms", QUIZ + "/api/rooms%00")),
@@ -799,6 +799,14 @@ def test_no_other_path_passes_as_a_quiz_route(pin_house, method, path):
     cookie, csrf = _older_page(pin_house)
     assert _refused(pin_house.ask(method, path, {}, cookie=cookie, csrf=csrf, build=OLD_BUILD))
     assert pin_house.rig.calls == []
+
+
+def test_two_slashes_at_the_start_reach_the_quiz_route_or_nothing(pin_house, quiz):
+    """Python's own server reads two slashes at the start as one, before SmoothCast sees the path."""
+    cookie, csrf = _older_page(pin_house)
+    answer = pin_house.ask("POST", "//superquiz/api/rooms", {}, cookie=cookie, csrf=csrf, build=OLD_BUILD)
+    assert _refused(answer) or (answer[0] == 201 and "host_token" in answer[1])
+    assert pin_house.rig.calls == [] and "session" not in answer[2]
 
 
 @pytest.mark.parametrize("path", SEARCHES)
