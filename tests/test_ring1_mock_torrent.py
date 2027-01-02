@@ -86,7 +86,7 @@ def mock_torrent(monkeypatch, tmp_path):
                                         "behaviorHints": {"videoSize": len(PAYLOAD)}}]}).encode()
 
     def run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-            retune=None, started=None):
+            retune=None, started=None, peers=None):
         assert tool == provider.tools["magnet"]
         assert not cancelled()
         assert "--enable-rpc=false" in args and "--seed-time=0" in args
@@ -108,6 +108,9 @@ def mock_torrent(monkeypatch, tmp_path):
             payload = PAYLOAD[:-1] if fixture.failure == "size" else PAYLOAD
             (directory / "payload" / NAME).write_bytes(payload)
             progress(len(payload), len(PAYLOAD))
+            peers(5, 2)
+            row = fixture.jobs.snapshot(OWNER)[0]
+            fixture.counted = (row["stage"], row["connections"], row["live_seeds"])
 
     def media_probe(command, cancel, **kwargs):
         fixture.probes.append(command)
@@ -187,6 +190,15 @@ def test_mock_torrent_reaches_queue_once(mock_torrent, entry):
     assert fixture.digest not in json.dumps(row)
     assert jobs.submit(OWNER, url, "fixture-request") == receipt
     assert len(fixture.delivered) == 1 and len(fixture.scheduled) == 1
+
+
+def test_mock_torrent_row_counts_its_peers_only_while_it_runs(mock_torrent):
+    fixture = mock_torrent
+    fixture.jobs.submit(OWNER, "magnet:?xt=urn:btih:" + fixture.digest, "fixture-request")
+    _drain(fixture)
+    assert fixture.counted == ("downloading", 5, 2)
+    row = fixture.jobs.snapshot(OWNER)[0]
+    assert row["stage"] == "ready" and row["connections"] is row["live_seeds"] is None
 
 
 @pytest.mark.parametrize("failure,commands,probes,terminal", [

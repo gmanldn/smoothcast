@@ -60,7 +60,7 @@ def download(monkeypatch, folder, outcomes, cancelled=lambda: False, **options):
     monkeypatch.setattr(provider, "_verify_media", lambda *args: None)
 
     def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-                 retune=None, started=None):
+                 retune=None, started=None, peers=None):
         asked.append((args[args.index("--format") + 1], int(args[args.index("--max-filesize") + 1]),
                       sorted(path.name for path in directory.iterdir())))
         outcome = outcomes[len(asked) - 1]

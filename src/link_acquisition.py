@@ -1759,7 +1759,7 @@ class CommandProvider:
                 + ("Enabled on next room restart." if row["enabled_by_owner"] else "Owner permission is off."))
 
     def _run(self, executable, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-             retune=None, started=None):
+             retune=None, started=None, peers=None):
         if cancelled():
             raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
         spare = _spare_bytes(directory)
@@ -1784,6 +1784,8 @@ class CommandProvider:
                 while line := process.stdout.readline(4096):
                     if big := re.search(rb"File is larger than max-filesize \(([0-9]+) bytes", line):
                         refused.append(int(big[1]))   # yt-dlp leaves out a file over the limit it was given
+                    if peers is not None and (found := re.search(rb" CN:([0-9]+) SD:([0-9]+)", line)):
+                        peers(int(found[1]), int(found[2]))
                     yt = re.search(rb"SC_PROGRESS ([0-9]+) ([0-9]+|NA)", line)
                     bt = re.search(rb"\[#\w+ ([0-9]+)B/([0-9]+)B", line)
                     match = yt or bt
@@ -1922,10 +1924,11 @@ class CommandProvider:
 
     supports_frontier = True
     supports_early_metadata = True
+    supports_peers = True
     supports_arrival = True  # hands up the download's layout for a verified reader (#8196)
 
     def acquire(self, source: Source, directory: Path, stage, progress, cancelled, frontier=None,
-                metadata=None, byte_cap=None, arrival=None) -> Path:
+                metadata=None, byte_cap=None, arrival=None, peers=None) -> Path:
         limit = MAX_BYTES if byte_cap is None else min(MAX_BYTES, byte_cap)  # speculative ceiling (#8193)
         if not self.capabilities().get(source.kind):
             raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
@@ -1999,7 +2002,7 @@ class CommandProvider:
             ]
             stage("resolving")
             self._run(tool, [*common, "--bt-metadata-only=true", "--bt-save-metadata=true",
-                             "--", source.url], directory, cancelled, progress, deadline)
+                             "--", source.url], directory, cancelled, progress, deadline, peers=peers)
             torrent_file = directory / (source.identity + ".torrent")
             if not torrent_file.is_file() or torrent_file.is_symlink() or torrent_file.stat().st_size > 2 * 1024**2:
                 raise LinkError(422, "No valid BitTorrent metadata was received.")
@@ -2044,7 +2047,7 @@ class CommandProvider:
             self._download_at_live_limit(
                 tool, bt_download_args(common, payload, selected.index, str(clean)), live,
                 payload / (selected.relative.parts[0] + ".aria2"), directory, cancelled, progress,
-                deadline, needed=selected.size, **({"watch": watch} if watch else {}))
+                deadline, needed=selected.size, peers=peers, **({"watch": watch} if watch else {}))
             path = _safe_media(payload, payload / selected.relative)
             if path.stat().st_size != selected.size:
                 raise LinkError(422, "Torrent media size does not match verified metadata.")
@@ -2089,6 +2092,8 @@ class _Job:
     tail_ready: bool = False
     container_duration: float | None = None  # declared movie timeline; not decoder admission
     catalogue_size: int | None = None  # advisory search metadata, not transfer total
+    connections: int | None = None  # open or still being tried, as aria2 counts them
+    live_seeds: int | None = None  # connected now, with the whole torrent
     search_seeds: int | None = None
     search_seeds_at: float | None = None
     error: str = ""
@@ -2856,6 +2861,11 @@ class LinkJobs:
                     and not job.cancel.is_set() and job.container_duration != seconds):
                 self._change(job, container_duration=float(seconds))
 
+    def _peers(self, job, connections, seeds):
+        with self._lock:
+            if (job.connections, job.live_seeds) != (connections, seeds):
+                self._change(job, connections=connections, live_seeds=seeds)
+
     def _progress(self, job, received, total):
         if type(received) is not int or not 0 <= received <= MAX_BYTES:
             return
@@ -2903,7 +2913,8 @@ class LinkJobs:
                     raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
                 if value != "downloading":
                     self._end_arrival(job)  # before the file is checked, delivered or removed
-                self._change(job, stage=value, received=None, total=None, rate=None, measured_at=0.0)
+                self._change(job, stage=value, received=None, total=None, rate=None, measured_at=0.0,
+                             connections=None, live_seeds=None)
 
             try:
                 if cancelled():
@@ -2926,6 +2937,8 @@ class LinkJobs:
                         extra["metadata"] = lambda seconds, job=job: self._early_duration(job, seconds)
                     if getattr(self.provider, "supports_arrival", False) is True:
                         extra["arrival"] = lambda payload, media, job=job: self._arrive(job, payload, media)
+                    if getattr(self.provider, "supports_peers", False) is True:
+                        extra["peers"] = lambda connections, seeds, job=job: self._peers(job, connections, seeds)
                     path = self.provider.acquire(job.source, directory, stage,
                                                  lambda n, total, job=job: self._progress(job, n, total), cancelled, **extra)
                     path = _safe_media(directory, Path(path))
@@ -3065,6 +3078,7 @@ class LinkJobs:
                                  else round((j.ended_at or time.monotonic()) - j.started_at, 1)),
                      "playable": j.playable, "tail_ready": j.tail_ready,
                      "container_duration": j.container_duration,
+                     "connections": j.connections, "live_seeds": j.live_seeds,
                      "catalogue_size": j.catalogue_size, "search_seeds": j.search_seeds,
                      "search_seeds_at": j.search_seeds_at,
                      "speculative": j.speculative, "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
