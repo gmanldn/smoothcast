@@ -525,7 +525,7 @@ async function resumeFromBoard(){
   const name=safe(()=>sessionStorage.getItem("sc_board_resume"));
   if(!name)return;
   const done=()=>safe(()=>sessionStorage.removeItem("sc_board_resume"));
-  try{const d=await requestJSON("/api/session",{credentials:"same-origin",cache:"no-store"});
+  try{const d=await requestJSON("/api/session",{credentials:"same-origin",cache:"no-store",headers:{"X-SmoothCast-Client-Schema":"__SC_SCREEN_SCHEMA__","X-SmoothCast-Client-Build":"__SC_SCREEN_BUILD__"}});
     if(!d.csrf||joining||started)return;csrf=d.csrf;done();await enter(name);await begin()}
   catch(err){if(err.status===401)done()}
 }

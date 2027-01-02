@@ -329,12 +329,19 @@ $("loginForm").addEventListener("submit",async e=>{
 // Only an authoritative 401 can resolve to Join Room. Offline, malformed
 // and transient HTTP responses keep the readiness barrier and retry.
 const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
-let lastRestoreEpoch="",lastRestoreExpired=false,restoreInFlight=false,restoreTimer=null,restoreLoginRetries=0;
+let lastRestoreEpoch="",lastRestoreExpired=false,lastRestoreRevoked=false,restoreInFlight=false,restoreTimer=null,restoreLoginRetries=0;
 async function fetchSession(){
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),5000);
   try{
-    const response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-    return {response,data:await response.json()};
+    // The build tells the host that this page may have its full session back after a restart (#10860).
+    const ask=()=>fetch("/api/session",{credentials:"same-origin",cache:"no-store",headers:{...clientHeaders},signal:controller.signal});
+    let response=await ask(),data=await response.json();
+    // Another tab of this browser was given the new cookie a moment ago: ask again with it.
+    for(let again=0;again<2&&response.status===401&&data?.renewed===true;again++){
+      await new Promise(resolve=>setTimeout(resolve,300));
+      response=await ask();data=await response.json();
+    }
+    return {response,data};
   }finally{clearTimeout(deadline)}
 }
 (()=>{
@@ -346,7 +353,7 @@ async function fetchSession(){
         if(data&&reloadForChangedBuild(data))return true;
         if(response.status===401&&data){
           lastRestoreEpoch=typeof data.stream_epoch==="string"?data.stream_epoch:"";
-          lastRestoreExpired=data.revoked===false;
+          lastRestoreExpired=data.revoked===false;lastRestoreRevoked=data.revoked===true;
           return false;
         }
         if(response.ok&&data?.ok&&data.csrf&&data.participant){
@@ -388,7 +395,8 @@ async function fetchSession(){
       if(!PIN_REQUIRED&&saved&&epoch&&!lastRestoreEpoch){
         restoreTimer=setTimeout(restore,4000);return;
       }
-      if(!PIN_REQUIRED&&saved&&(!epoch||lastRestoreExpired||(lastRestoreEpoch&&epoch!==lastRestoreEpoch))){
+      // Someone the host removed stays out after a restart too, until they join again themselves.
+      if(!PIN_REQUIRED&&saved&&!lastRestoreRevoked&&(!epoch||lastRestoreExpired||(lastRestoreEpoch&&epoch!==lastRestoreEpoch))){
         try{
           const d=await post("/api/login",{pin:"",name:saved});
           if(matchingBuild(d))enterRoom(d);
@@ -434,7 +442,7 @@ async function rejoinAfterRestart(saved){
     // A new login, however, is only allowed by the existing open-room rule.
     // A same-run 401 is an idle or lifetime expiry unless the host revoked this cookie; only
     // revocation (or a PIN) may keep the visitor out of an open room (#7029).
-    if(PIN_REQUIRED||!saved||!roomSnapshotEpoch||(info.stream_epoch===roomSnapshotEpoch&&info.revoked!==false)){csrf=held;return false}
+    if(PIN_REQUIRED||!saved||info.revoked===true||!roomSnapshotEpoch||(info.stream_epoch===roomSnapshotEpoch&&info.revoked!==false)){csrf=held;return false}
     const d=await post("/api/login",{pin:"",name:saved});
     if(!matchingBuild(d))return true;
     enterRoom(d);
