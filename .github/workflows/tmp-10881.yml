@@ -1,0 +1,31 @@
+name: tmp-10881
+on:
+  push:
+    branches: ['sc/issue-10881-*']
+permissions:
+  contents: read
+env:
+  SMOOTHCAST_TEST_CONTEXT: '1'
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-cov>=5' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
+      - name: With the change
+        run: python -m pytest -q -n 4 --tb=short tests/test_link_tools.py tests/test_link_auto.py tests/test_egress.py tests/test_outbound_connection_ratchet.py tests/test_catalogue_https*.py tests/test_setup_bootstrap.py tests/test_core_layering.py tests/test_import_cycles.py tests/test_module_import_graph.py
+      - name: Without it
+        run: |
+          git checkout origin/develop -- src/link_tools.py
+          python -m pytest -q --tb=line tests/test_outbound_connection_ratchet.py tests/test_link_tools.py -k 'inventory or outside or redirect or public_address' | tee old.txt || true
+          grep -E '[1-9][0-9]* failed' old.txt
