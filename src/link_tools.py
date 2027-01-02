@@ -7,9 +7,11 @@ the installation, so updates and rollbacks share it. Starts no program.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+import contextlib
 import errno
 import hashlib
+import http.client
 import json
 import lzma
 import os
@@ -20,7 +22,7 @@ import stat
 import sys
 import threading
 import time
-import urllib.request
+from urllib.parse import urlsplit
 
 import error_log
 import frozen_runtime
@@ -151,9 +153,22 @@ def own_words(*names: str) -> list[str]:
     return words
 
 
-def _open(url: str, timeout: float):
-    request = urllib.request.Request(url, headers={"User-Agent": "SmoothCast"})
-    return urllib.request.urlopen(request, timeout=timeout)
+@contextlib.contextmanager
+def _open(url: str, timeout: float) -> Iterator[http.client.HTTPResponse]:
+    """Over the catalogue's connection: public addresses only, checked and pinned, no proxy, no redirect."""
+    from catalogue_https import _PinnedHTTPS
+    parts = urlsplit(url)
+    connection = _PinnedHTTPS(parts.hostname, time.monotonic() + FETCH_SECONDS, lambda: False)
+    try:
+        connection.connect()
+        connection.sock.settimeout(timeout)
+        connection.request("GET", parts.path, headers={"User-Agent": "SmoothCast", "Connection": "close"})
+        reply = connection.getresponse()
+        if reply.status != 200:
+            raise OSError(f"the server answered {reply.status}")
+        yield reply
+    finally:
+        connection.close()
 
 
 def _download(url: str, size: int, cancelled: Callable[[], bool], opener) -> bytes:
@@ -198,7 +213,7 @@ def _keep(name: str, place: Path, content: bytes) -> None:
         raise _unwritable(exc) from exc
 
 
-def fetch(name: str, *, cancelled: Callable[[], bool] = lambda: False, opener=_open) -> str:
+def fetch(name: str, *, cancelled: Callable[[], bool] = lambda: False, opener=None) -> str:
     """Download, check and keep our copy of *name*. Half a file or a wrong one is never visible."""
     with _fetching:
         row = _row(name)
@@ -210,14 +225,14 @@ def fetch(name: str, *, cancelled: Callable[[], bool] = lambda: False, opener=_o
         _make_room(place, row["size"])
         try:
             packed = _download(SOURCE.format(commit=_list()["commit"], machine=row["machine"], name=name),
-                               row["packed_size"], cancelled, opener)
+                               row["packed_size"], cancelled, opener or _open)
             if len(packed) != row["packed_size"] or hashlib.sha256(packed).hexdigest() != row["packed_sha256"]:
                 raise FetchError(f"The download of {name} was not the expected file.")
             content = lzma.LZMADecompressor().decompress(packed, max_length=row["size"] + 1)
             if len(content) != row["size"] or hashlib.sha256(content).hexdigest() != row["sha256"]:
                 raise FetchError(f"The download of {name} was not the expected file.")
             _keep(name, place, content)
-        except (OSError, lzma.LZMAError, KeyError) as exc:
+        except (OSError, http.client.HTTPException, lzma.LZMAError, KeyError) as exc:
             raise FetchError(f"SmoothCast could not download {name}. Check the internet connection.") from exc
         found = own(name)
         if not found:

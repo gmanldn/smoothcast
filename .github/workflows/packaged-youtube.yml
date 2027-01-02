@@ -13,15 +13,18 @@ on:
       - 'scripts/ci/build_quickjs.py'
       - 'scripts/ci/build_debian_deb.py'
       - 'scripts/ci/deb_link_worker.py'
+      - 'scripts/ci/fetch_link_tools.py'
       - 'scripts/ci/fixture_youtube.py'
       - 'scripts/ci/hostile_link_tools.py'
       - 'scripts/ci/packaged_youtube.py'
       - 'scripts/link_sandbox_bwrap.py'
       - 'scripts/link_sandbox_peer.py'
+      - 'scripts/link_tools.json'
       - 'src/link_egress.py'
       - 'src/link_provision.py'
       - 'src/link_setup.py'
       - 'src/link_acquisition.py'
+      - 'src/link_tools.py'
       - 'tests/test_link_acquisition.py'
 permissions:
   contents: read
@@ -60,6 +63,9 @@ jobs:
           } | sort -u > related-tests.txt
           wc -l < related-tests.txt
           xargs python -m pytest -q -n 4 --tb=short < related-tests.txt
+      - name: The Linux download tools come from GitHub as pinned
+        if: ${{ !cancelled() }}
+        run: python scripts/ci/fetch_link_tools.py
   # The launcher as a source install runs it. Ubuntu 26.04 allows that with its restriction on. No test may be skipped.
   source:
     name: Launcher from source, ${{ matrix.install }}

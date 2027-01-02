@@ -9,6 +9,7 @@ tests/test_module_import_graph.py
 tests/test_complexity_budget.py
 tests/test_no_raw_replace.py
 tests/test_request_path_file_openers_ratchet.py
+tests/test_outbound_connection_ratchet.py
 tests/test_store.py
 tests/test_sqlite_inventory.py
 tests/test_sqlite_connect_inventory.py
