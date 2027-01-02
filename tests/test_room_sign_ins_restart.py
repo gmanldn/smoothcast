@@ -13,8 +13,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import headless_e2e as e2e  # noqa: E402
-from daemon_isolation import guarded  # noqa: E402
+import headless_e2e as e2e
+from daemon_isolation import guarded
 
 pytestmark = [pytest.mark.integration,
               pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux loopback aliases")]
