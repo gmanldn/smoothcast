@@ -513,3 +513,68 @@ def test_processor_retry_only_clears_loss_when_the_holder_answers(rig, monkeypat
     finish_loads(rig)
     assert rig.host.now_playing is None
     assert "Study PC stopped answering" in rig.owner.last_error
+
+
+def act_while_the_decoder_starts(rig, monkeypatch, act):
+    session_type = rig.port._session_factory
+    start = session_type.start_transcode
+
+    def started(session, info, at, **kwargs):
+        act(info.browser_source)
+        start(session, info, at, **kwargs)
+
+    monkeypatch.setattr(session_type, "start_transcode", started)
+
+
+def holder_answers(monkeypatch, source):
+    monkeypatch.setattr(source, "_get", lambda *a, **kw: b"x" * source.total)
+    assert source._fetch(0, source.total, 5.0) == b"x" * source.total
+
+
+@pytest.mark.parametrize("events,plays", [
+    ("lost", False), ("lost lost", False), ("lost back", True), ("lost lost back", True), ("lost back lost", False),
+])
+def test_only_a_loss_that_still_stands_after_the_start_ends_the_film(rig, monkeypatch, events, plays):
+    def act(source):
+        for event in events.split():
+            source._report_lost() if event == "lost" else holder_answers(monkeypatch, source)
+
+    act_while_the_decoder_starts(rig, monkeypatch, act)
+    source = play_with_a_next_item(rig)
+    finish_loads(rig)
+    if plays:
+        assert rig.host.now_playing == rig.path and rig.owner.last_error == ""
+        source._report_lost()  # a later loss of the same film still counts
+        source._report_lost()
+        finish_loads(rig)
+    assert rig.host.now_playing is None
+    assert "Study PC stopped answering" in rig.owner.last_error
+    assert [call[0] for call in rig.calls].count("LOAD") == 1, "the next item or the film itself was started"
+
+
+def test_losing_the_old_films_computer_while_a_new_film_starts_ends_only_the_old_one(rig, monkeypatch):
+    old = play_with_a_next_item(rig)
+    act_while_the_decoder_starts(rig, monkeypatch, lambda new: old._report_lost())
+    assert rig.owner.handle("play", {"media": rig.path})["accepted"]
+    finish_loads(rig)
+    new = rig.port._mesh_source
+    assert new is not old and not new._closed
+    assert rig.host.now_playing == rig.path and rig.owner.last_error == ""
+    new._report_lost()
+    finish_loads(rig)
+    assert rig.host.now_playing is None and "Study PC stopped answering" in rig.owner.last_error
+
+
+def test_a_lost_film_that_then_looks_finished_during_its_start_is_still_lost(rig):
+    import receiver_watch
+
+    rig.mesh.computer_name = {"peer": "Study PC"}.get
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.host._portal_enqueue_contributed("/films/next.mp4", None, "library")
+    load = rig.owner._load_generation
+    for kind, detail in ((receiver_watch.FAILED, "Study PC stopped answering."), (receiver_watch.FINISHED, "")):
+        rig.owner._apply_status(receiver_watch.WatchEvent(kind, rig.path, detail, load), load)
+    finish_loads(rig)
+    assert rig.owner.last_error == "Study PC stopped answering."
+    assert rig.host.now_playing is None
+    assert [call[0] for call in rig.calls].count("LOAD") == 1, "the next item was started"
