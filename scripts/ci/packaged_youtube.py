@@ -50,7 +50,7 @@ OWN_QUICKJS = "/usr/lib/smoothcast/qjs"  # where the system's is too old (#10703
 CERTIFICATES = Path("/usr/lib/smoothcast/_internal/certifi/cacert.pem")
 READY_WAIT, DOWNLOAD_WAIT = 120.0, 180.0
 STEPS = ("plain_install_brings_everything", "ready_without_setup", "search_finds_the_film",
-         "pasted_link_reaches_up_next", "works_after_bittorrent_setup", "hostile_tools_stay_confined")
+         "pasted_link_reaches_up_next", "the_last_check_knows_films", "works_after_bittorrent_setup", "hostile_tools_stay_confined")
 
 
 def need(value, problem: str):
@@ -270,12 +270,49 @@ class Check:
         need(sorted(kinds) == ["aac", "h264"], f"the film has {kinds}")
         self.facts["film_streams"] = sorted(kinds)
 
+    def worker(self) -> tuple[Path, Path]:
+        """The start file that the app made for itself, and the FFprobe it uses."""
+        return next(path for path in self.room.sandbox.root.rglob("link-sandbox") if path.is_file()), Path("/usr/bin/ffprobe")
+
+    def the_last_check_knows_films(self) -> None:
+        """The app's own check of a finished download, through the installed worker: what YouTube may
+        give passes, and a text that names such a file does not."""
+        import link_acquisition
+        provider = link_acquisition.CommandProvider(launcher=str(self.worker()[0]))
+        provider.probe = str(self.worker()[1])
+        film = next(path for path in self.room.sandbox.root.rglob("*.mp4") if path.is_file())
+        with tempfile.TemporaryDirectory(dir=self.room.sandbox.root) as name:
+            folder = Path(name)
+            shutil.copyfile(film, folder / "film.mp4")
+            make = ("ffmpeg", "-loglevel", "error", "-nostdin", "-i", str(folder / "film.mp4"))
+            for end, options in {"film.mkv": "-c copy", "part.ts": "-c copy", "sound.m4a": "-vn -c copy",
+                                 "film.webm": "-t 2 -c:v libvpx -deadline realtime -c:a libopus"}.items():
+                command(*make, *options.split(), str(folder / end))
+            (folder / "list.mp4").write_text("ffconcat version 1.0\nfile film.mp4\n", encoding="ascii")
+            (folder / "playlist.mp4").write_text("#EXTM3U\n#EXT-X-TARGETDURATION:60\n#EXTINF:60,\npart.ts\n#EXT-X-ENDLIST\n",
+                                                 encoding="ascii")
+            (folder / "text.mp4").write_text("Only words.\n" * 200, encoding="ascii")
+            found = {}
+            for path in sorted(folder.iterdir()):
+                began = time.monotonic()
+                try:
+                    provider._verify_media(path, folder, lambda: False)
+                    answer = "accepted"
+                except link_acquisition.LinkError as refused:
+                    answer = str(refused)
+                found[path.name] = [answer, round(time.monotonic() - began, 2)]
+        self.facts["last_check"] = found
+        for name, (answer, _seconds) in found.items():
+            wanted = "accepted" if Path(name).stem in ("film", "part", "sound") else "The acquired file has no readable audio or video stream."
+            need(answer == wanted, f"{name}: {answer}")
+
     def works_after_bittorrent_setup(self) -> None:
         self.room.__exit__()
         with Room(torrents=True) as self.room:
             self.ready_without_setup()
             self.search_finds_the_film()
             self.pasted_link_reaches_up_next()
+            self.the_last_check_knows_films()
 
     def hostile_tools_stay_confined(self) -> None:
         self.facts["hostile"] = hostile_link_tools.check()

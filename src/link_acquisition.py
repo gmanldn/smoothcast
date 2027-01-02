@@ -77,6 +77,8 @@ MEDIA_SUFFIXES = frozenset({
     ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts",
     ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav",
 })
+# FFmpeg's names for those kinds of file. scripts/link_sandbox_bwrap.py accepts this list and no other.
+MEDIA_FORMATS = "mov,matroska,webm,avi,mpegts,mp3,aac,flac,ogg,wav"
 RATE_WINDOW_SECONDS = 1.0  # throughput sample window
 RATE_SMOOTHING = 0.5      # weight of the newest window in the smoothed MB/s
 TERMINAL = frozenset({"ready", "failed", "cancelled", "delivery_uncertain"})
@@ -1865,7 +1867,7 @@ class CommandProvider:
                 process.stdout.close()
 
     def _verify_media(self, path: Path, directory: Path, cancelled: Callable[[], bool]) -> None:
-        """Refuse a finished download that ffprobe cannot read as audio or video."""
+        """Refuse a finished download that ffprobe cannot read as one of ``MEDIA_FORMATS`` with audio or video."""
         # ffprobe receives a local file, with network protocols disabled. A busy host never costs the
         # finished download: it waits for a slot until one is free or the job is cancelled.
         stop = _CancelledBy(cancelled)
@@ -1873,6 +1875,7 @@ class CommandProvider:
             result = media_probe_runner.in_background(
                 media_probe_runner._ffprobe_cancellable,
                 [str(self.launcher), str(self.probe), "-v", "error", "-protocol_whitelist", "file,pipe",
+                 "-format_whitelist", MEDIA_FORMATS,
                  "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", str(path)],
                 stop, timeout=30, max_stdout=_VERIFY_OUTPUT, cwd=directory, wait=math.inf, stop=stop)
             found = json.loads(result.stdout or "{}") if not result.returncode else {}
