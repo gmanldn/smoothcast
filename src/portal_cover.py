@@ -17,7 +17,6 @@ from threading import Lock
 import time
 from typing import NamedTuple
 
-import lookup_reason
 from media_probe_slots import ProbeBusy
 from portal_cover_external import MAX_ART_BYTES as MAX_ART_BYTES, Art as Art, ExternalCover, _sniff
 
@@ -156,6 +155,7 @@ class CoverBridge:
     def _lookup(self, token: str, cover: Cover | ExternalCover, resolve=None) -> None:
         if not self.current(token):
             return
+        import lookup_reason  # with the first lookup, not at startup
         try:
             with lookup_reason.watching() as seen:
                 art = (resolve(cover, lambda: not self.current(token))

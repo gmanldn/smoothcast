@@ -11,7 +11,6 @@ import cast_first_paint
 import error_log
 import headless_discovery
 from headless_portal_metadata import HeadlessMetadataMixin
-import lookup_reason
 import portal_cover
 import server_films
 import task_runtime
@@ -133,6 +132,7 @@ class HeadlessPreviewMixin(HeadlessMetadataMixin):
             art = portal_cover.fetch_external(cover, provider, cancelled)
             if art is not None or cancelled():
                 return art
+            import lookup_reason
             lookup_reason.note(lookup_reason.IMAGE_FAILED)
         if cover.query and not cancelled():
             from portal_catalogue_art import resolve_with_knowledge

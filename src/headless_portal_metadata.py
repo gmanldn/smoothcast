@@ -1,7 +1,6 @@
 """Owned-media catalogue enrichment and artwork policy for the headless portal."""
 from __future__ import annotations
 
-import lookup_reason
 import portal_cover
 
 
@@ -60,6 +59,7 @@ class HeadlessMetadataMixin:
 
     def _publish_lookup_reasons(self, doc, item, cover, external, art):
         """Say why details or artwork are absent, for a title the catalogues could have answered."""
+        import lookup_reason
         from external_identity import external_title_query
         from settings import ExternalLookupSettings
 
