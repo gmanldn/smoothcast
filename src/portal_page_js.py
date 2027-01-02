@@ -6149,6 +6149,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const title=$("title"),state=$("state"),dash=$("dashboard");
   if(!home||!top||!pill||!pillTitle||!title||!state||!dash||!home.addEventListener)return;
   let lastNavigatedHash=null;
+  let focusDuringNavigation=null;
   function syncRoomBlade(navigate=false,focusHeading=navigate){
     const target=$(location.hash.slice(1));
     const owner=target&&dash.contains(target)&&target.closest("#homePanel,#projectsPanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
@@ -6169,7 +6170,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(!blade||target===blade)window.scrollTo({top:0,behavior:"auto"});
       else if(target.getClientRects().length)target.scrollIntoView({block:"start",behavior:"auto"});
     }
-    if(newNavigation&&focusHeading&&blade&&target){
+    const alreadyFocused=focusDuringNavigation&&focusDuringNavigation===document.activeElement;
+    if(newNavigation)focusDuringNavigation=null;
+    if(newNavigation&&focusHeading&&blade&&target&&!alreadyFocused){
       if((blade===target||["uploadCard","queuePanel","playback","screensPanel"].includes(target.id))&&!target.contains(document.activeElement)){
         const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="projectsPanel"?"projectsHeading":selected==="findPanel"?"findHeading":selected==="mediaPanel"?"mediaHeading":selected==="peoplePanel"?"peopleHeading":target.id==="screensPanel"?"screensPanelHeading":selected==="audioPanel"?"audioHeading":selected==="videoPanel"?"videoHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
         if(heading&&heading.focus)heading.focus({preventScroll:true});
@@ -6182,6 +6185,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     window.scRestoreScroll?.();
   };
   window.addEventListener("hashchange",()=>syncRoomBlade(true));
+  // A keyboard user can reach the next control before hashchange runs.
+  window.addEventListener("focusin",event=>{
+    if(location.hash!==lastNavigatedHash)focusDuringNavigation=event.target;
+  });
   $("openFindEntry")?.addEventListener("click",event=>{
     // The input is hidden until the blade switches. Preserve modified-link navigation.
     if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
