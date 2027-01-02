@@ -270,7 +270,7 @@ html[data-sc-reduce-motion] #scBoot>strong{animation:none;background:none;-webki
 #dashboard #homePanel #playback #liveLinkForm{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--sc-space-sm);min-width:0;margin:0}
 #dashboard #homePanel #playback #liveLinkInput{min-width:0;width:100%;min-height:44px;margin:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input);color:var(--text);font-size:.9rem}
 #dashboard #homePanel #playback #liveLinkInput[aria-invalid="true"]{border-color:var(--danger)}
-#dashboard #homePanel #playback #liveLinkForm #liveLinkGo{width:auto;min-width:88px;min-height:56px;margin:0}
+#dashboard #homePanel #playback #liveLinkForm #liveLinkGo{width:auto;min-width:64px;min-height:44px;margin:0;padding-block:var(--sc-space-xs)}
 #dashboard #homePanel #playback #subtitlesOpen.secondary[data-entry-action]{min-width:max-content;overflow-wrap:normal}
 #dashboard #homePanel #playback #liveLinkFeedback{grid-column:1/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:0 var(--sc-space-sm);min-width:0;margin:var(--sc-space-xs) 0 0;font-size:.8rem}
 #dashboard #homePanel #playback #liveLinkFeedback[hidden],#dashboard #homePanel #playback #liveLinkDetails[hidden],#dashboard #homePanel #playback #liveLinkStatus[hidden]{display:none}
@@ -282,14 +282,13 @@ html[data-sc-reduce-motion] #scBoot>strong{animation:none;background:none;-webki
 #dashboard #homePanel #playback #liveLinkDetails>p{margin:var(--sc-space-xs) 0 0;overflow-wrap:anywhere}
 #dashboard #homePanel #playback #quickCastCard>#liveLinkForm{grid-column:1/-1}
 #dashboard #homePanel #playback #quickCastCard>#quickCastStatus{margin:0}
-#dashboard #homePanel #playback #liveLinkForm #liveLinkInput{min-height:56px;border:2px solid var(--info);background:var(--card);font-size:1.1rem}
+#dashboard #homePanel #playback #liveLinkForm #liveLinkInput{min-height:44px;border:2px solid var(--info);background:var(--card);font-size:1rem;padding-block:var(--sc-space-xs)}
 #dashboard #homePanel #playback #liveLinkForm #liveLinkInput[aria-invalid="true"]{border-color:var(--danger)}
 /* Phones: a short room name keeps its snapped width and shares its line with "Joined as"; a long one takes the whole line. The paste box is slightly lower, so Play stays on the first screen. */
-@media(max-width:760px){#dashboard #homePanel #playback #liveLinkForm :is(#liveLinkInput,#liveLinkGo){min-height:48px}
+@media(max-width:760px){
 #dashboard #homePanel>.room-heading>.home-lead{flex:1 1 5rem;min-width:0;margin:0;font-size:.75rem;line-height:1.3;text-align:end}#dashboard #homePanel>.room-heading>.home-lead a{display:inline-block;min-height:0;padding:15px 0;margin:-15px 0}}
-@media(max-width:360px){#dashboard #homePanel #playback #liveLinkForm :is(#liveLinkInput,#liveLinkGo){min-height:44px}#dashboard #homePanel>.room-heading>.home-lead{line-height:1.2}}
-#dashboard #homePanel #playback #quickCastCard#quickCastCard>.actions>:is(button,a)[data-entry-action]:not(:disabled,[aria-disabled="true"]){background:var(--card);color:var(--text);border:2px solid var(--border);box-shadow:none;text-shadow:none}
-#dashboard #homePanel #playback #quickCastCard#quickCastCard>.actions>:is(button,a)[data-entry-action]:not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible){border-color:var(--info)}
+@media(max-width:360px){#dashboard #homePanel>.room-heading>.home-lead{line-height:1.2}}
+/* Entry actions keep the shared primary palette and state rules in the finish layer. */
 
 #playback .np-control-deck .np-move{display:grid;gap:6px;min-width:0}#playback .np-control-deck .np-skip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sc-space-sm);margin:0}
 #dashboard #homePanel #playback .np-skip button{min-width:0;min-height:44px;margin:0}

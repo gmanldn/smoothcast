@@ -53,7 +53,9 @@ def test_enter_and_go_each_add_one_link_through_the_existing_route(room_page, wi
       return {input: box('liveLinkInput'), go: box('liveLinkGo'), open: box('openLocalNow'),
               sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth};
     }""")
-    assert layout["input"]["height"] >= 44 and layout["go"]["height"] >= 44 and layout["go"]["width"] >= 44, layout
+    assert 44 <= layout["input"]["height"] <= 48 and 44 <= layout["go"]["height"] <= 48, layout
+    assert layout["go"]["width"] >= 44, layout
+    assert abs(layout["input"]["height"] - layout["go"]["height"]) <= 4, layout
     # Owner, 1 January 2027 (#10652): the paste box leads, above the other ways to start something.
     assert layout["input"]["bottom"] <= layout["open"]["top"], layout
     assert layout["sideways"] == 0, layout
@@ -147,18 +149,35 @@ def test_ten_second_skips_stay_disabled_until_seeking_is_available():
 
 
 @WIDTHS
-def test_add_is_the_bright_button_and_the_other_choices_are_quiet(room_page, width):  # noqa: F811
-    """Owner, 1 January 2027 (#10652) replaced the quiet Go of #9362."""
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_live_primary_entry_category_retains_shared_paint(room_page, width, scheme):  # noqa: F811
+    """Owner correction, 2 January 2027: paste-first does not demote the primary actions."""
     page, _ = room_page
+    page.emulate_media(color_scheme=scheme)
     _open_live(page, width)
-    image = "id => getComputedStyle(document.getElementById(id)).backgroundImage"
     expect(page.locator("#liveLinkGo")).to_have_text("Add")
-    assert "gradient" in page.evaluate(image, "liveLinkGo")
-    for ident in ("uploadCastNow", "openLocalNow", "homeAddToggle", "homeChooseScreen", "identifyExternal"):
-        assert page.evaluate(image, ident) == "none", ident
-    page.locator("#uploadCastNow").hover()    # and they stay quiet under the pointer
-    assert page.evaluate(image, "uploadCastNow") == "none"
-    expect(page.locator("#uploadCastNow")).to_have_css("box-shadow", "none")
+    seen = page.evaluate("""() => {
+      const paint = e => { const s = getComputedStyle(e);
+        return [s.backgroundImage, s.color, s.borderTopColor]; };
+      const add = document.getElementById('liveLinkGo');
+      const entries = [...document.querySelectorAll('#quickCastCard .actions > [data-entry-action]')];
+      return {primary: paint(add), entries: entries.map(e => {
+        const disabled = e.matches(':disabled,[aria-disabled="true"]');
+        return {id: e.id, disabled, paint: paint(e)};
+      })};
+    }""")
+    assert "gradient" in seen["primary"][0], seen
+    assert {"uploadCastNow", "openLocalNow", "homeAddToggle", "homeChooseScreen", "identifyExternal"} <= {
+        entry["id"] for entry in seen["entries"]}
+    for entry in seen["entries"]:
+        if entry["disabled"]:
+            assert entry["paint"][0] == "none", entry
+        else:
+            assert entry["paint"] == seen["primary"], entry
+    page.locator("#uploadCastNow").hover()
+    assert "gradient" in page.locator("#uploadCastNow").evaluate("e => getComputedStyle(e).backgroundImage")
+    page.locator("#uploadCastNow").focus()
+    assert "gradient" in page.locator("#uploadCastNow").evaluate("e => getComputedStyle(e).backgroundImage")
 
 
 def test_smart_subtitles_does_not_break_mid_word_on_the_narrowest_phone(room_page):  # noqa: F811
