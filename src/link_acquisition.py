@@ -1173,7 +1173,7 @@ class CommandProvider:
                          and Path(raw).is_file() and os.access(raw, os.X_OK) else "")
         # The service starts an installed interpreter directly, not via venv
         # activation. Its PATH need not contain the installed console scripts.
-        if frozen_runtime.is_frozen() and sys.platform.startswith(("linux", "win32")):
+        if frozen_runtime.is_frozen() and sys.platform.startswith(("linux", "win32", "darwin")):
             youtube = frozen_runtime.bundled_program("yt-dlp")  # never another copy from PATH (#10696)
         else:
             youtube = None
