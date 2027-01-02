@@ -124,11 +124,16 @@ class Check(packaged_youtube.Check):
         file is placed in each of its usual folders as well, made the way the app makes them.
         """
         import paths
+        import link_sandbox_windows as launcher
         import portal_uploads
         from windows_other_account import account, reads
         used = [path for path in self.room.sandbox.root.rglob("*") if path.is_file()]
         for name in ("config.json", ".mp4", "link-qualification.json"):
             need(any(path.name.endswith(name) for path in used), f"the app made no {name}, so this proves nothing")
+        film = next(path for path in used if path.suffix == ".mp4")
+        for path in (film, film.parent):
+            rows = launcher.access_list(path)
+            need(launcher.CONTAINER not in rows and launcher.SESSION not in rows, f"{path} is still open to the worker: {rows}")
         uploads = portal_uploads.default_upload_root()
         usual = {"settings": paths.config_dir(), "state": paths.state_dir(), "data": paths.data_dir(), "cache": paths.cache_dir(),
                  "runtime": paths.runtime_dir(), "streams": paths.hls_cache_dir(), "uploads": uploads,

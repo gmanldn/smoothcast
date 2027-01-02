@@ -5,7 +5,8 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'only on a hosted worker' }
 $public = $env:PUBLIC_ADDRESS
 $name = 'Zoë Ünï'  # like the MSI check: a space and letters outside ASCII in every path
-$password = ConvertTo-SecureString ([guid]::NewGuid().ToString() + 'aA1!') -AsPlainText -Force
+$plain = [guid]::NewGuid().ToString() + 'aA1!'
+$password = ConvertTo-SecureString $plain -AsPlainText -Force
 New-LocalUser $name -Password $password | Out-Null
 Add-LocalGroupMember -SID S-1-5-32-545 -Member $name
 $other = 'sc-other'  # a second ordinary account, which must not see what the first one has
@@ -71,10 +72,9 @@ $run = Start-Process pwsh -ArgumentList '-NoProfile', '-File', 'C:\sc-src\run.ps
 for ($i = 0; $i -lt 1500 -and -not $run.HasExited; $i++) {
   Start-Sleep 1
   if ($Msi -and (Test-Path C:\sc-fixture\look.json) -and -not (Test-Path C:\sc-fixture\looked.json)) {
-    $second = New-Object System.Management.Automation.PSCredential(".\$other", $password)
-    Start-Process $python -ArgumentList 'C:\sc-src\scripts\ci\windows_other_account.py', 'C:\sc-fixture\look.json' -Credential $second -LoadUserProfile -WorkingDirectory C:\sc-src -RedirectStandardOutput C:\sc-out\looked.txt -RedirectStandardError C:\sc-out\looked-errors.txt -Wait
-    Get-Content C:\sc-out\looked-errors.txt
-    Copy-Item C:\sc-out\looked.txt C:\sc-fixture\looked.tmp
+    $env:SC_OTHER_PASSWORD = $plain
+    & $python scripts/ci/windows_other_account.py $other C:\sc-fixture\look.json | Set-Content C:\sc-fixture\looked.tmp
+    Remove-Item env:SC_OTHER_PASSWORD
     Move-Item C:\sc-fixture\looked.tmp C:\sc-fixture\looked.json
   }
   # The attack check needs the stand-in's address for itself.

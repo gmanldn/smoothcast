@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """What a second ordinary account of the same computer can read of the first one's SmoothCast (#10727).
 
-    windows_other_account.py LIST.json       # prints one JSON object
+    SC_OTHER_PASSWORD=... windows_other_account.py ACCOUNT LIST.json       # prints one JSON object
 
-Run on a disposable hosted Windows worker by ``windows_link_check.ps1``, signed in as that account.
-``packaged_youtube_windows.py`` writes the list while the app runs, and judges the answer.
+Run on a disposable hosted Windows worker by ``windows_link_check.ps1``. It signs ACCOUNT in and reads
+as that account. A program started as another account would not do: Windows counts it as part of the
+sign-in it was started from. ``packaged_youtube_windows.py`` writes the list and judges the answer.
 """
 import ctypes
 import json
@@ -31,10 +32,16 @@ def reads(path: str) -> bool:
 
 
 def main() -> int:
-    with open(sys.argv[1], encoding="ascii") as file:
+    with open(sys.argv[2], encoding="ascii") as file:
         paths = json.load(file)
-    print(json.dumps({"user": account(), "administrator": bool(ctypes.windll.shell32.IsUserAnAdmin()),
-                      "asked": len(paths), "read": [path for path in paths if reads(path)]}))
+    security, token = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.c_void_p()
+    if not (security.LogonUserW(sys.argv[1], ".", os.environ["SC_OTHER_PASSWORD"], 2, 0, ctypes.byref(token))
+            and security.ImpersonateLoggedOnUser(token)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    found = {"user": account(), "administrator": bool(ctypes.windll.shell32.IsUserAnAdmin()),
+             "asked": len(paths), "read": [path for path in paths if reads(path)]}
+    security.RevertToSelf()
+    print(json.dumps(found))
     return 0
 
 

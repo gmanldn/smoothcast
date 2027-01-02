@@ -193,6 +193,19 @@ def test_only_this_sign_in_may_read_the_apps_folder():
     assert launcher.access_change(f"{user}(A;OICIID;0x1200a9;;;{before})", worker, now) == grant
 
 
+def test_a_finished_download_is_left_to_the_user_alone():
+    mine, other, ended, sign_in = "S-1-15-2-1", "S-1-15-2-2", "S-1-15-2-3", "S-1-5-5-0-22"
+
+    def rows(*names):
+        return "D:AI(A;OICIID;FA;;;S-1-5-21-1-2-3-1001)" + "".join(f"(A;OICI;0x1301bf;;;{name})" for name in names)
+    assert launcher.finished_names(rows(mine, sign_in), mine, {mine}) == [mine, sign_in]
+    # Another run still works in the same folder, so the sign-in keeps its access until that one ends.
+    assert launcher.finished_names(rows(mine, other, sign_in), mine, {mine, other}) == [mine]
+    # One that was cancelled could not tidy up after itself.
+    assert launcher.finished_names(rows(mine, ended, sign_in), mine, {mine}) == [mine, ended, sign_in]
+    assert launcher.finished_names(rows(), mine, {mine}) == []
+
+
 def test_the_windows_qualification_uses_the_launchers_own_test(package):
     program = str(package / "link-sandbox.exe")
     assert probe._test_command(program, program, {"test": "isolation"}) == [program, "isolation-test", json.dumps({"test": "isolation"})]

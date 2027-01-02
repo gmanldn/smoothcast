@@ -39,7 +39,7 @@ import link_isolation_test
 PREFIX = "SmoothCast.Link."
 CAPABILITY = "smoothcast.linkWorker"  # gives nothing by itself; only this app's folder names it
 TEMPORARY = ".smoothcast-tmp"
-SESSION = "S-1-5-5-"  # every sign-in has an account of its own; its numbers start again when Windows does
+CONTAINER, SESSION = "S-1-15-2-", "S-1-5-5-"  # every sign-in has an account of its own; its numbers start again when Windows does
 TOOLS = ("yt-dlp.exe", "ffmpeg/ffprobe.exe")
 CONTAINERS = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings"
 MAX_PROCESSES, MAX_MEMORY, CPU_SECONDS = 32, 2 << 30, 43200
@@ -281,13 +281,26 @@ def access_list(folder: Path) -> str:
         api.LocalFree(found)
 
 
+def own_names(rows: str) -> set[str]:
+    """The accounts that an access list names itself, without what it inherits from the folder above."""
+    return {row.split(";")[5] for row in re.findall(r"\(([^()]*)\)", rows) if "ID" not in row.split(";")[1]}
+
+
+def finished_names(rows: str, mine: str, running: set[str]) -> list[str]:
+    """Whom a staging folder no longer has to let in: ended workers, and with the last one the sign-in."""
+    named = own_names(rows)
+    workers = {sid for sid in named if sid.startswith(CONTAINER)}
+    ended = {sid for sid in workers if sid == mine or sid not in running}
+    return sorted(ended | {sid for sid in named if sid.startswith(SESSION) and workers == ended})
+
+
 def access_change(rows: str, capability: str, session: str) -> list[str]:
     """What icacls has to change so that only this sign-in's worker can read the app's folder; or nothing.
 
     The worker's token has the user's own identity for refusals only, so the folder names the sign-in.
     An earlier sign-in's permission is taken away again.
     """
-    named = {row.split(";")[5] for row in re.findall(r"\(([^()]*)\)", rows) if "ID" not in row.split(";")[1]}
+    named = own_names(rows)
     old = sorted(sid for sid in named if sid.startswith(SESSION) and sid != session)
     if {capability, session} <= named and not old:
         return []
@@ -327,9 +340,10 @@ def alive(pid: int) -> bool:
     return bool(process)
 
 
-def remove_left_profiles() -> None:
-    """A cancel ends this program outright, so the next start removes that one's container."""
+def remove_left_profiles() -> set[str]:
+    """A cancel ends this program outright, so the next start removes that one's container. Returns the running ones."""
     import winreg
+    running = set()
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CONTAINERS) as mappings:
         names = [winreg.EnumKey(mappings, index) for index in range(winreg.QueryInfoKey(mappings)[0])]
         for name in names:
@@ -339,8 +353,21 @@ def remove_left_profiles() -> None:
             except OSError:
                 continue
             pid = moniker[len(PREFIX):].split(".")[0]
-            if moniker.casefold().startswith(PREFIX.casefold()) and pid.isdigit() and not alive(int(pid)):
+            if not moniker.casefold().startswith(PREFIX.casefold()) or not pid.isdigit():
+                continue
+            if alive(int(pid)):
+                running.add(name)
+            else:
                 windows().DeleteAppContainerProfile(moniker)
+    return running
+
+
+def close_staging(staging: Path, mine: str) -> None:
+    """The finished file stays in this folder, so only the user keeps access to it."""
+    with one_at_a_time():
+        names = finished_names(access_list(staging), mine, remove_left_profiles())
+        if names:
+            icacls(staging, "/remove:g", *(f"*{name}" for name in names))
 
 
 class Profile:
@@ -517,7 +544,8 @@ def launch(argv: list[str]) -> int:
     prepare()  # the user may have signed in again since the app did this
     with Profile() as profile:
         token, session = restricted_token(profile.text)
-        icacls(staging, "/grant", f"*{profile.text}:(OI)(CI)M", f"*{session}:(OI)(CI)M")
+        with one_at_a_time():
+            icacls(staging, "/grant", f"*{profile.text}:(OI)(CI)M", f"*{session}:(OI)(CI)M")
         temporary = staging / TEMPORARY
         temporary.mkdir(exist_ok=True)
         job, stopped, ready = new_job(), threading.Event(), threading.Event()
@@ -542,6 +570,7 @@ def launch(argv: list[str]) -> int:
             api.TerminateJobObject(job, 1)
             stopped.set()
             shutil.rmtree(temporary, ignore_errors=True)
+            close_staging(staging, profile.text)
 
 
 # ------------------------------------------------------------------------------- in the container
