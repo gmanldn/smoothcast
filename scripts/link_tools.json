@@ -1,6 +1,6 @@
 {
-  "commit": "4a055866321a0e21f1a0334d3ab337cc7f64e0dd",
-  "recipe": "9996f2ca5c1d1fe50381a50a31183f11feac20517adc7994b9cf5cccf658a845",
+  "commit": "325a2d540b467c0b2f20d0ad07ead25e8878c710",
+  "recipe": "ae2c80dcda1d8826aa1b1d08d73a6b09a335c188ab996ce5a6ceb918838068d2",
   "programs": {
     "x86_64": {
       "aria2c": {
@@ -13,9 +13,9 @@
       "slirp4netns": {
         "version": "1.3.8",
         "size": 1515624,
-        "sha256": "87f82d11f99a66771aff3fbc944018cf4ac066ad5fe6c1aa6db2ff8b28aae139",
-        "packed_size": 575600,
-        "packed_sha256": "47c63ac9790c16e3f2defd2cabd675605cc2299f65bbc1893a43f105f4fff092"
+        "sha256": "6effc84f57ad6baefa3f802c87ab9c7d5cb139c8988d539c47cf851a89fe4ebf",
+        "packed_size": 575576,
+        "packed_sha256": "64648b3cd311166e1e28e25fdfed0c97d32414be75925909482dc4129667a8d0"
       },
       "bwrap": {
         "version": "0.13.1",
@@ -36,9 +36,9 @@
       "slirp4netns": {
         "version": "1.3.8",
         "size": 1511512,
-        "sha256": "b57a6bea98901cecd1963e961f829b2e42e653ba377fc6924a23c4947ab9d30f",
-        "packed_size": 541496,
-        "packed_sha256": "300ead000e5055a38793a5ad5492f6c361f3d36cf6f44b7f200544356b304e1d"
+        "sha256": "0b1914c9fa7e491158acf3e179ff60874c91a28ba716a6925641ce9a7517de66",
+        "packed_size": 542192,
+        "packed_sha256": "c62fdbba5cdc8274fee705183a1a4f9588c898f1ee5d3a5044031e18a47697e8"
       },
       "bwrap": {
         "version": "0.13.1",
