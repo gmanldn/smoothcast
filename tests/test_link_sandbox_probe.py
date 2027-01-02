@@ -399,4 +399,5 @@ def test_earlier_receipts_stay_valid(tmp_path, monkeypatch):
     probe.cache_path().write_text(json.dumps({
         "schema": 3, "launcher": written_before(launcher), "engines": {"yt-dlp": written_before(tool)},
         "verified": True, "checks": {name: "pass" for name in probe.CHECKS}, "detail": ""}))
-    assert probe.is_verified(launcher, {"yt-dlp": tool})
+    # On a Mac the result is also for one system build, which an earlier receipt does not name (#10800).
+    assert probe.is_verified(launcher, {"yt-dlp": tool}) is (sys.platform != "darwin")

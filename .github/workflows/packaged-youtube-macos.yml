@@ -1,0 +1,103 @@
+name: Packaged YouTube (macOS)
+# The packaged Mac app finds, downloads and casts on a Mac without Homebrew's FFmpeg, and its link
+# launcher is attacked from inside (#10800). YouTube is a stand-in on the same machine.
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - .github/workflows/packaged-youtube-macos.yml
+      - packaging/SmoothCast.spec
+      - packaging/macos-ffmpeg.lock.json
+      - packaging/quickjs.lock.json
+      - packaging/ytdlp_*.py
+      - scripts/packaging/build_macos_ffmpeg.py
+      - scripts/ci/build_quickjs.py
+      - scripts/ci/hostile_macos_tool.c
+      - scripts/ci/packaged_cast.py
+      - scripts/ci/packaged_youtube_macos.py
+      - scripts/link_isolation_test.py
+      - scripts/link_sandbox_macos.py
+      - src/frozen_runtime.py
+      - src/link_*.py
+      - src/media_tools.py
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: packaged-youtube-macos-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+jobs:
+  package:
+    name: Build the macOS package
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ffmpeg
+        with:
+          path: build/macos-ffmpeg
+          key: macos-ffmpeg-${{ runner.arch }}-${{ hashFiles('packaging/macos-ffmpeg.lock.json', 'scripts/packaging/build_macos_ffmpeg.py') }}
+      - name: Build FFmpeg from pinned sources
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          brew install nasm meson ninja pkgconf autoconf automake libtool
+          python3 scripts/packaging/build_macos_ffmpeg.py --out build/macos-ffmpeg
+      - name: Build the app
+        run: |
+          brew install python
+          "$(brew --prefix)/bin/python3" -m venv .packaging-venv
+          .packaging-venv/bin/python -m pip install -e '.[packaging,dev]'
+          .packaging-venv/bin/python scripts/ci/build_quickjs.py build/quickjs
+          .packaging-venv/bin/python -m pytest -q -rs tests/test_link_sandbox_macos.py tests/test_link_job_folder.py tests/test_macos_ffmpeg.py
+          PATH="$PWD/build/macos-ffmpeg:$PATH" SMOOTHCAST_REAL_FFMPEG=1 .packaging-venv/bin/python -m pytest -q -rs \
+            tests/test_subtitle_pictures.py tests/test_hdr_tonemap.py tests/test_video_policy_ffmpeg.py
+          .packaging-venv/bin/python scripts/build_release.py
+          .packaging-venv/bin/python scripts/ci/archive_frozen_artifact.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: youtube-package-macos
+          path: dist/smoothcast-darwin.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+  use:
+    name: Use on ${{ matrix.os }}
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: youtube-package-macos
+          path: dist
+      - name: Search, download, and attack
+        run: |
+          ! command -v ffmpeg
+          python -m pip install -e . pytest
+          mkdir app && tar -xzf dist/smoothcast-darwin.tar.gz -C app
+          codesign --verify --deep app/SmoothCast.app
+          python scripts/ci/packaged_youtube_macos.py --app app/SmoothCast.app --report youtube-macos.json
+      - name: Cast a film, and one with subtitles
+        if: always()
+        run: python scripts/ci/packaged_cast.py --cast-only --subtitles dist/smoothcast-darwin.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: youtube-macos-${{ matrix.os }}
+          path: youtube-macos.json
+          retention-days: 14

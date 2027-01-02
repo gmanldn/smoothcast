@@ -36,7 +36,9 @@ def isolation(spec, hold=None):
         out["home"] = None
     if not re.fullmatch(r"smoothcast-qualify-[0-9a-f]{12}", spec["tag"]):
         raise ValueError("unknown tag")
-    if hold:  # a packaged launcher is no Python, and a Windows container has no null device
+    if callable(hold):  # macOS: a confined program may start no other, so it stays itself
+        hold()
+    elif hold:  # a packaged launcher is no Python, and a Windows container has no null device
         pipes = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.PIPE)
         try:  # first out of the job, without a console
             subprocess.Popen([*hold, spec["tag"]], creationflags=0x01000000 | 0x8, **pipes)

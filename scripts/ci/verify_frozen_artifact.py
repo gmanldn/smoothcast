@@ -119,12 +119,15 @@ def verify(dist: Path) -> None:
     check(executable, ["--_smoothcast-catt", "--help"], "Usage:")
     expected = hashlib.sha256(ICON.read_bytes()).hexdigest()
     check(executable, ["--_smoothcast-package-check"], expected)
-    # The MSI job checks Windows after FFmpeg is added; Homebrew's FFmpeg may lack captions.
-    if check_media_probe(executable) and sys.platform == "linux":
+    # The MSI job checks Windows after FFmpeg is added. The macOS app must have brought its own.
+    usable = check_media_probe(executable)
+    if sys.platform == "darwin" and not usable:
+        raise RuntimeError("the macOS app's own FFmpeg does not run")
+    if usable and sys.platform in ("linux", "darwin"):
         check_media_selftest(executable)
         print("frozen media self-test: passed")
     else:
-        print("frozen media self-test: NOT RUN here (needs Linux with FFmpeg)")
+        print("frozen media self-test: NOT RUN here (needs FFmpeg)")
 
 
 if __name__ == "__main__":

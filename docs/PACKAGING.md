@@ -197,9 +197,20 @@ PyInstaller, checks its headless package contract, archives the existing
 `hdiutil`. Both archives have adjacent `.sha256` files. The build deliberately
 never starts GTK or contacts a receiver.
 
-For local macOS packaging, after a successful `scripts/build_release.py` run:
+The app brings its own `ffmpeg` and `ffprobe` and runs no others (#10800).
+`packaging/macos-ffmpeg.lock.json` pins every source by size and SHA-256, and
+`scripts/packaging/build_macos_ffmpeg.py` builds them with no library from Homebrew.
+To update one, change its version, size and SHA-256 there; the package job then
+rebuilds and runs the subtitle, HDR and video-policy tests with the result. Each
+release carries `smoothcast-macos-ffmpeg-source.tar.gz`: the sources, the lock and
+the script, as the GPL asks.
+
+For local macOS packaging:
 
 ```sh
+brew install nasm meson ninja pkgconf autoconf automake libtool
+python3 scripts/packaging/build_macos_ffmpeg.py
+python3 scripts/build_release.py
 python3 scripts/ci/build_macos_dmg.py
 shasum -a 256 -c dist/smoothcast-macos.dmg.sha256
 ```

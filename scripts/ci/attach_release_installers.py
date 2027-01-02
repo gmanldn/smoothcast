@@ -35,7 +35,9 @@ EVIDENCE_WORKFLOW = "native-installer-candidate.yml"
 # promote.py already required evidence under 7 days old. The owner may update main later than
 # that, so here the limit is how long GitHub keeps the DEB files themselves.
 MAX_AGE = timedelta(days=30)
-ARCHIVES = ("smoothcast-linux.tar.gz", "smoothcast-darwin.tar.gz", "smoothcast-macos.dmg")
+# The last one is the source code of the FFmpeg inside the macOS app, which its licence asks for.
+ARCHIVES = ("smoothcast-linux.tar.gz", "smoothcast-darwin.tar.gz", "smoothcast-macos.dmg",
+            "smoothcast-macos-ffmpeg-source.tar.gz")
 _FIELDS = ("Package", "Version", "Architecture", "Source-Sha", "Build-Target")
 
 

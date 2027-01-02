@@ -275,7 +275,7 @@ notes changed after the tag are not in it.
    `gh workflow run package-release.yml --ref develop -f tag=v2.9.0`
    It builds the Windows, Linux and macOS files. The three DEBs are the ones that
    `native-installer-candidate.yml` already tested from this commit.
-5. Check that every expected file is attached. This changes nothing, lists the 17 files
+5. Check that every expected file is attached. This changes nothing, lists the 19 files
    when all are there, and otherwise names what is missing:
    `python3 scripts/ci/attach_release_installers.py check --tag v2.9.0`
 6. Download them and check every checksum. Each line must end in `OK`:
@@ -300,6 +300,7 @@ The expected files for 2.9.0. Each one except the first three also has a `.sha25
 | `smoothcast-linux.tar.gz` | Linux archive |
 | `smoothcast-darwin.tar.gz` | macOS archive |
 | `smoothcast-macos.dmg` | macOS disk image |
+| `smoothcast-macos-ffmpeg-source.tar.gz` | Source code of the FFmpeg inside the macOS app |
 
 If develop moved before step 1 finished, `admit_release.py` refuses the PR for good. Never
 force-push it or move the tag. With the coordinator still stopped, rebuild it on the new develop:

@@ -154,6 +154,21 @@ def _tagged(tag: str) -> list[int]:
             except (psutil.Error, OSError):
                 continue
         return found
+    if sys.platform == "darwin":
+        import psutil
+        me = psutil.Process().uids().real
+        for process in psutil.process_iter():
+            try:
+                if process.pid != os.getpid() and process.status() != psutil.STATUS_ZOMBIE and tag in " ".join(process.cmdline()):
+                    found.append(process.pid)
+            except (psutil.Error, OSError):
+                # Another user's program, or one that says nothing: ours are this user's own and always readable.
+                try:
+                    if process.name() == "link-sandbox" and process.uids().real == me:
+                        found.append(process.pid)
+                except (psutil.Error, OSError):
+                    continue
+        return found
     proc = Path("/proc")
     if not proc.is_dir():
         return found
@@ -173,7 +188,7 @@ def _tagged(tag: str) -> list[int]:
 
 def _sees_processes() -> bool:
     """Whether this system lets us look for what a launcher left behind."""
-    if sys.platform != "win32":
+    if sys.platform not in ("win32", "darwin"):
         return Path("/proc").is_dir()
     import psutil
     try:
@@ -258,7 +273,7 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         return Qualification(False, {name: "not_run" for name in CHECKS}, "launcher missing or not executable")
     if not python:
         import link_provision
-        # A package's own executable is not Python; the Windows launcher brings its own test.
+        # A package's own executable is not Python; the packaged launcher brings its own test.
         python = link_provision.interpreter() or (launcher if launcher == link_provision.packaged_launcher() else "")
     if not python:
         return Qualification(False, {name: "not_run" for name in CHECKS}, "no trusted Python to run the probe")
@@ -429,6 +444,21 @@ def _identity(launcher: str) -> dict | None:
             "sha256": digest}
 
 
+def _system() -> str | None:
+    """The macOS build that a result is for: its isolation is the system's own, so an update needs a new test.
+
+    "" when it cannot be read, None on a system whose results do not depend on it."""
+    if sys.platform != "darwin":
+        return None
+    import ctypes
+    size, text = ctypes.c_size_t(64), ctypes.create_string_buffer(64)
+    try:
+        failed = ctypes.CDLL(None).sysctlbyname(b"kern.osversion", text, ctypes.byref(size), None, ctypes.c_size_t(0))
+    except (OSError, AttributeError):
+        return ""
+    return "" if failed else text.value.decode("ascii", "replace")
+
+
 def save(launcher: str, result: Qualification,
          engines: dict[str, str] | None = None,
          observed_engines: dict[str, dict] | None = None) -> bool:
@@ -443,11 +473,14 @@ def save(launcher: str, result: Qualification,
         if engine_identity is None or (observed is not None and engine_identity != observed):
             return False
         engine_identities[name] = observed or engine_identity
+    system = _system()
+    if system == "":
+        return False
     import store  # atomic temp+fsync+rename, owner-only (#701)
 
     return store.Store(cache_path(), CACHE_SCHEMA).write(
         {"schema": CACHE_SCHEMA, "launcher": identity,
-         "engines": engine_identities, **result.as_dict()})
+         "engines": engine_identities, **({} if system is None else {"system": system}), **result.as_dict()})
 
 
 def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
@@ -465,6 +498,9 @@ def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
             and isinstance(data.get("checks"), dict)
             and all(data["checks"].get(name) == "pass" for name in CHECKS)
             and isinstance(data.get("engines"), dict)):
+        return False
+    system = _system()
+    if system is not None and (not system or data.get("system") != system):
         return False
     if _peer_mode(Path(launcher)):
         import link_provision

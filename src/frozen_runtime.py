@@ -99,25 +99,27 @@ def in_flatpak() -> bool:
 
 
 def packaged_launcher() -> str:
-    """The launcher that the Windows package (#10727) or the Flatpak (#10766) brings; else empty."""
+    """The launcher that the Windows (#10727) or macOS package (#10800) or the Flatpak (#10766) brings; else empty."""
     if in_flatpak():
         program = FLATPAK_ROOT / "scripts" / "link-sandbox"
         return str(program) if program.is_file() else ""
-    if sys.platform != "win32" or not is_frozen():
+    if sys.platform not in ("win32", "darwin") or not is_frozen():
         return ""
-    program = install_root() / "link-sandbox.exe"
+    program = install_root() / ("link-sandbox.exe" if sys.platform == "win32" else "link-sandbox")
     return str(program) if program.is_file() else ""
 
 
 def magnets_unsupported() -> str:
     """Name of a system whose bundled launcher, if any, cannot do BitTorrent, or empty on Linux."""
-    return unsupported_platform() or ("" if not packaged_launcher() else "Flatpak" if in_flatpak() else "Windows")
+    return unsupported_platform() or ("" if not packaged_launcher() else "Flatpak" if in_flatpak() else _system_name())
 
 
 def unsupported_platform() -> str:
     """Name of a system with no bundled launcher at all, or empty on Linux."""
-    if sys.platform.startswith("linux") or packaged_launcher():
-        return ""
+    return "" if sys.platform.startswith("linux") or packaged_launcher() else _system_name()
+
+
+def _system_name() -> str:
     if sys.platform.startswith(("win", "cygwin")):
         return "Windows"
     return "macOS" if sys.platform == "darwin" else "this system"
