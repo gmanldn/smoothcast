@@ -73,6 +73,18 @@ def _ask(box, method, path, body=None, *, cookie="", csrf="", build="", address=
         conn.close()
 
 
+def _contents(root: Path) -> dict[Path, bytes]:
+    """Every ordinary file. One that the stopping service removes meanwhile holds nothing any more."""
+    out = {}
+    for path in root.rglob("*"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                out[path] = path.read_bytes()
+        except FileNotFoundError:
+            continue
+    return out
+
+
 @pytest.mark.parametrize("pin_required", [True, False], ids=["with-a-PIN", "without-a-PIN"])
 def test_a_guest_is_back_after_the_service_restarts_and_no_secret_is_left_lying_about(pin_required):
     box = guarded(e2e.Sandbox())
@@ -115,17 +127,17 @@ def test_a_guest_is_back_after_the_service_restarts_and_no_secret_is_left_lying_
                               env=box.env(), cwd=box.root, capture_output=True, text=True, timeout=60)
         assert bundle.exists(), made.stderr[-1500:]
         service.stop()
-        files = [path for path in box.root.rglob("*") if path.is_file() and not path.is_symlink()]
+        files = _contents(box.root)
         saved = [path for path in files if path.name == "sign-ins.json"]
         assert len(saved) == 1 and len(files) > 5
-        holding = [str(path.relative_to(box.root)) for path in files
-                   if any(secret.encode() in path.read_bytes() for secret in secrets)]
+        holding = [str(path.relative_to(box.root)) for path, content in files.items()
+                   if any(secret.encode() in content for secret in secrets)]
         assert holding == []
         if pin:
             may_hold = {"sign-ins.json", "core.json"}    # both private to this user
             word = re.compile(rb"(?<![0-9a-zA-Z.])" + pin.encode() + rb"(?![0-9a-zA-Z])")
-            assert [str(path.relative_to(box.root)) for path in files
-                    if path.name not in may_hold and word.search(path.read_bytes())] == []
+            assert [str(path.relative_to(box.root)) for path, content in files.items()
+                    if path.name not in may_hold and word.search(content)] == []
     finally:
         service.stop()
         box.close()

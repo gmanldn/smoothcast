@@ -795,19 +795,21 @@ def test_a_quiz_route_that_is_not_listed_answers_nobody(pin_house, quiz, monkeyp
 
 def test_no_quiz_route_asks_for_the_room_session(pin_house, quiz, monkeypatch):
     cookie, csrf = _older_page(pin_house)
-    route, asked, served = portal_superquiz_http.route, [], []
+    route, asked, served, finished = portal_superquiz_http.route, [], [], threading.Semaphore(0)
 
     def watched(handler, method, path):
         read = handler._cookie_token
+        served.append(path)
         handler._cookie_token = lambda: (asked.append(path), read())[1]
         try:
             return route(handler, method, path)
         finally:
-            served.append(path)
             del handler._cookie_token
+            finished.release()      # the answer reaches the browser before this
     monkeypatch.setattr(portal_superquiz_http, "route", watched)
     for path in QUIZ_ROUTES:
         pin_house.ask("POST", path, {}, cookie=cookie, csrf=csrf, build=OLD_BUILD)
+        assert finished.acquire(timeout=20)
     assert served == QUIZ_ROUTES and asked == []
 
 

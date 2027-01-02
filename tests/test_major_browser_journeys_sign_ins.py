@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
+import time
+
 import pytest
 
 import portal
@@ -24,6 +26,7 @@ class House:
     def __init__(self, monkeypatch, tmp_path, pin: bool) -> None:
         self.monkeypatch, self.path, self.pin = monkeypatch, tmp_path / "room-sign-ins" / "sign-ins.json", pin
         self.searches, self.loads, self.port, self.room = Searches(), [], 0, None
+        self.library: list[str] = []
         page_sent = portal._Handler._public_page
 
         def counted(handler) -> None:
@@ -49,8 +52,15 @@ class House:
         server.pin, server.pin_required = kept.pin, self.pin
         kept.attach(server)
         server.link_readiness_provider = self.searches
-        server.library_search_stream = lambda text, limit: iter(
-            [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+        server.library_search_stream = self.library_search
+
+    def library_search(self, text: str, _limit: int):
+        self.library.append(text)
+        until = time.monotonic() + 60
+        while text in self.searches.held and time.monotonic() < until:
+            time.sleep(0.05)
+        yield "results", {"groups": [], "pending_origins": []}
+        yield "done", {}
 
     def restart(self, *, build: str = "") -> None:
         self.room.server.sign_ins.save(self.room.server)
@@ -109,6 +119,31 @@ def test_two_tabs_go_on_after_a_restart_without_signing_in(monkeypatch, tmp_path
         for tab, name in ((page, "Anna"), (other, "Annie")):
             assert tab.evaluate(RENAME, name) == "ok"
             assert house.names() == [name]
+
+
+@PINS
+def test_a_search_that_a_restart_interrupts_is_made_once_more(monkeypatch, tmp_path, pin):
+    with _house(monkeypatch, tmp_path, pin) as (house, _context, page):
+        page.locator('nav a[href="#findPanel"]').first.click()
+        page.wait_for_function("() => linkCapabilities.magnet_search === true")
+        house.searches.held.add("Sintel")
+        page.locator("#findInput").fill("Sintel")
+        once = [("magnet", "Sintel"), ("youtube", "Sintel")]
+        wait_until(lambda: sorted(house.searches.asked) == once and house.library == ["Sintel"],
+                   "all three searches to be under way", timeout=20, pump=page)
+        before = page.evaluate("csrf")
+        house.restart()
+        page.wait_for_function("token=>!!csrf&&csrf!==token", arg=before, timeout=40000)
+        house.searches.held.clear()     # the old host's searches end now, unheard
+        page.locator("#magnetResults .queue-item").nth(2).wait_for(timeout=40000)
+        page.locator("#youtubeResults .queue-item").first.wait_for(timeout=40000)
+        page.locator("#findOnlineStatus").filter(
+            has_text="Found 3 magnet results and 1 YouTube result.").wait_for(timeout=20000)
+        wait_until(lambda: len(house.library) == 2, "the library search", timeout=20, pump=page)
+        page.evaluate("() => refresh()")    # one more answer from the room changes nothing
+        page.wait_for_function("() => !statusRequest")
+        assert sorted(house.searches.asked) == sorted(once * 2) and house.library == ["Sintel"] * 2
+        assert page.locator("#login").is_hidden() and house.names() == ["Ann"]
 
 
 @PINS
