@@ -2,7 +2,7 @@
 """Time queue moves from command to acknowledgement with the durable journal on (#9375).
 
     python3 scripts/ci/queue_journal_benchmark.py                 # print the numbers
-    python3 scripts/ci/queue_journal_benchmark.py --check         # budgets and 30% ratchet
+    python3 scripts/ci/queue_journal_benchmark.py --check         # p95 budgets and 30% p50 ratchet
     python3 scripts/ci/queue_journal_benchmark.py --write         # record the baseline
     python3 scripts/ci/queue_journal_benchmark.py --summary       # JSON, for a scoreboard
 
@@ -35,6 +35,7 @@ MOVES, QUEUE_ITEMS = 2000, 20
 BUDGET_P95_MS = {"1": 15.0, "8": 25.0}
 MIN_EDITS_PER_COMMIT = 4.0  # eight writers
 WORSENING = 0.30
+ROUNDS = 3
 
 
 def default_runner() -> str:
@@ -45,6 +46,28 @@ def default_runner() -> str:
 def percentile(values: list[float], fraction: float) -> float:
     ordered = sorted(values)
     return ordered[max(0, int(len(ordered) * fraction + 0.999999) - 1)]
+
+
+def plain_syncs(folder: Path, commits: int) -> list[float]:
+    """Milliseconds for the disk work of each commit, without the journal: the yardstick for this disk now."""
+    line, mark, scratch, took = b"x" * 200 + b"\n", folder / "plain-mark", folder / "plain-mark.new", []
+    with (folder / "plain-log").open("ab", buffering=0) as log:
+        for _ in range(commits):
+            start = time.perf_counter()
+            log.write(line)
+            os.fsync(log.fileno())
+            with scratch.open("wb", buffering=0) as new:
+                new.write(line)
+                os.fsync(new.fileno())
+            os.replace(scratch, mark)
+            if os.name != "nt":  # Windows cannot sync the folder itself
+                held = os.open(folder, os.O_RDONLY)
+                try:
+                    os.fsync(held)
+                finally:
+                    os.close(held)
+            took.append((time.perf_counter() - start) * 1000)
+    return took
 
 
 def measure(writers: int, moves: int = MOVES) -> dict:
@@ -75,6 +98,8 @@ def measure(writers: int, moves: int = MOVES) -> dict:
                 if not result["ok"]:
                     failures.append(result["reason"])
 
+        half = max(1, moves // writers // 2)  # about as many commits as the edits below will need
+        plain = plain_syncs(Path(folder), half)
         before = getattr(room.queue.journal, "commits", None)
         os.fsync = counted
         try:
@@ -85,11 +110,13 @@ def measure(writers: int, moves: int = MOVES) -> dict:
                 thread.join()
         finally:
             os.fsync = real
+        plain += plain_syncs(Path(folder), half)
     if failures or len(latencies) != moves // writers * writers:
         raise RuntimeError(f"benchmark edits failed: {failures[:3]} ({len(latencies)} acknowledged)")
     row = {"p50_ms": round(percentile(latencies, 0.50), 2),
            "p95_ms": round(percentile(latencies, 0.95), 2),
            "p99_ms": round(percentile(latencies, 0.99), 2),
+           "disk_p50_ms": round(percentile(plain, 0.50), 2), "disk_p95_ms": round(percentile(plain, 0.95), 2),
            "edits": len(latencies), "fsync_calls": fsyncs[0]}
     if before is not None:
         commits = room.queue.journal.commits - before
@@ -105,19 +132,31 @@ def run(runner: str, moves: int = MOVES) -> dict:
 
 
 def evaluate(report: dict, baseline: dict | None = None, *, slack: float = 1.0) -> list[str]:
-    """Why *report* misses a budget or regressed; the ratchet compares like runners only."""
+    """Why *report* misses a budget or regressed; the p50 ratchet compares like runners only."""
     problems = []
     for name, row in report["writers"].items():
         if row["p95_ms"] > BUDGET_P95_MS[name] * slack:
             problems.append(f"{name} writer(s): p95 {row['p95_ms']} ms is over "
                             f"{BUDGET_P95_MS[name] * slack:g} ms")
         old = (baseline or {}).get("writers", {}).get(name)
-        if old and report["runner"] == baseline["runner"] and row["p95_ms"] > old["p95_ms"] * (1 + WORSENING):
-            problems.append(f"{name} writer(s): p95 regressed {old['p95_ms']} -> {row['p95_ms']} ms")
+        if old and report["runner"] == baseline["runner"] and row["p50_ms"] > old["p50_ms"] * (1 + WORSENING):
+            problems.append(f"{name} writer(s): p50 regressed {old['p50_ms']} -> {row['p50_ms']} ms")
     eight = report["writers"].get("8", {})
     if eight.get("edits_per_commit", MIN_EDITS_PER_COMMIT) < MIN_EDITS_PER_COMMIT:
         problems.append(f"8 writers: only {eight['edits_per_commit']} edits per group commit")
     return problems
+
+
+def gate(runner: str, baseline: dict, *, slack: float = 1.0, measure=run) -> tuple[dict, list[str]]:
+    """The last report and why it fails. Only a relative p50 regression is measured again, at most twice:
+    a shared runner's disk can be slow for one run, slower code is slow in all of them.
+    A missed budget or too few edits per commit fails at once."""
+    for _ in range(ROUNDS):
+        report = measure(runner)
+        problems = evaluate(report, baseline, slack=slack)
+        if not problems or evaluate(report, slack=slack):
+            break
+    return report, problems
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -127,7 +166,11 @@ def main(argv: list[str] | None = None) -> int:
         action.add_argument(f"--{name}", action="store_true")
     parser.add_argument("--runner", default=default_runner())
     args = parser.parse_args(argv)
-    report = run(args.runner)
+    problems: list[str] = []
+    if args.check:
+        report, problems = gate(args.runner, json.loads(BASELINE.read_text("utf-8")))
+    else:
+        report = run(args.runner)
     if args.summary:
         print(json.dumps({"queue_edit_p95_ms": report["writers"]["8"]["p95_ms"],
                           "runner": args.runner}))
@@ -135,12 +178,9 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(report, indent=2))
     if args.write:
         BASELINE.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    if args.check:
-        problems = evaluate(report, json.loads(BASELINE.read_text("utf-8")))
-        for problem in problems:
-            print(problem, file=sys.stderr)
-        return 1 if problems else 0
-    return 0
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

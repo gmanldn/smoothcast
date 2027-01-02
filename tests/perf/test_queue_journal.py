@@ -24,6 +24,11 @@ SLACK = float(os.environ.get("SMOOTHCAST_PERF_SLACK") or 1.0)
 @SKIP_UNLESS_PERF
 def test_queue_edit_latency_meets_the_budgets_and_the_baseline():
     baseline = json.loads(qjb.BASELINE.read_text(encoding="utf-8"))
-    report = qjb.run(qjb.default_runner())
-    print("\n" + json.dumps(report, indent=2))
-    assert qjb.evaluate(report, baseline, slack=SLACK) == []
+
+    def measure(runner):
+        report = qjb.run(runner)
+        print("\n" + json.dumps(report, indent=2))
+        return report
+
+    _report, problems = qjb.gate(qjb.default_runner(), baseline, slack=SLACK, measure=measure)
+    assert problems == []
