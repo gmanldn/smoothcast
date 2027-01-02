@@ -177,7 +177,7 @@ def test_byte_cap_limits_youtube_download(monkeypatch, tmp_path):
     seen = []
 
     def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-                 retune=None, started=None):
+                 retune=None, started=None, peers=None):
         seen.append(args[args.index("--max-filesize") + 1])
         (directory / "e.mp4").write_bytes(b"x")
 

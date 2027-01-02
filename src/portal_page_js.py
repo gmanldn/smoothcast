@@ -1915,7 +1915,7 @@ function queueTransferFacts(row,rate,label){
     ["Type",mediaKindLabel(row.kind)||({youtube:"YouTube",magnet:"BitTorrent"}[row.kind])||"Unknown"],["Status",label],["Mesh / route",row.source||"Not reported"],
     ["Durable bytes",Number.isFinite(row.committed)?fileUnits(row.committed):"Not reported"]];
   if(row.kind==="magnet"){
-    facts.push(["Catalogue size",Number.isSafeInteger(row.catalogueSize)&&row.catalogueSize>0?fileUnits(row.catalogueSize):"Unknown"],
+    facts.push(["Live peers",row.peers?.fact||"Not reported"],["Catalogue size",Number.isSafeInteger(row.catalogueSize)&&row.catalogueSize>0?fileUnits(row.catalogueSize):"Unknown"],
       ["Seeds at search",Number.isSafeInteger(row.searchSeeds)&&row.searchSeeds>=0&&Number.isFinite(row.searchSeedsAt)&&row.searchSeedsAt>0?row.searchSeeds+" (tracker observation; not live)":"Unknown"],
       ["Verified prefix",row.stage==="downloading"&&Number.isSafeInteger(row.playable)&&row.playable>0?fileUnits(row.playable):"Not reported"],
       ["Verified tail window",row.stage==="downloading"&&row.tailReady===true?"Present":"Not established"],
@@ -1968,11 +1968,17 @@ function paintIncoming(){
     const verb=job.can_retry?"retry":job.can_cancel?"cancel":null;
     // A platform or host-setting reason replaces the setup advice, which could not help there.
     const reason=job.stage==="blocked"&&(linkPlatformGap(job.kind)||(linkOwnerEnabled?.[job.kind]===false&&linkWorkerExplanation(job.kind)))||job.error;
+    // The torrent engine counts an address it is still trying as a connection, so only seeds are called connected.
+    const open=job.connections,seeds=job.live_seeds||0,several=(n,word)=>n+" "+word+(n===1?"":"s");
+    const peers=job.kind!=="magnet"||!["resolving","downloading"].includes(job.stage)||!Number.isSafeInteger(open)?null
+      :!open?{line:"No peers connected right now. Still looking.",fact:"None"}
+      :{line:seeds?several(seeds,"seed")+" connected":"Trying "+several(open,"peer"),
+        fact:(seeds?several(seeds,"seed"):"No seed")+" connected; "+several(open,"connection")+" open or being tried"};
     rows.push({id:"j"+job.id,cls:"incoming",title:job.title||type+" download",stage:job.stage,
       status:job.interrupted?"Interrupted":job.stage==="resolving"?(job.kind==="magnet"?"Finding torrent peers":"Resolving video"):null,
       received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
-      catalogueSize:job.catalogue_size,searchSeeds:job.search_seeds,searchSeedsAt:job.search_seeds_at,
+      catalogueSize:job.catalogue_size,peers,searchSeeds:job.search_seeds,searchSeedsAt:job.search_seeds_at,
       playable:job.playable,tailReady:job.tail_ready,containerDuration:job.container_duration,
       note:reason?type+" · "+reason:type+" download"+(Number.isFinite(job.container_duration)&&job.container_duration>0?" · "+clock(job.container_duration)+" (container)":""),
       cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling,
@@ -2084,7 +2090,7 @@ function paintIncoming(){
       known&&Number.isFinite(rate)&&rate>0&&row.received<row.size?clock((row.size-row.received)/rate)+" left":""
     ].filter(Boolean).join(" · "):"";
     const durable=row.committed!==null&&row.committed!==undefined?"Durably saved "+fileUnits(row.committed):"";
-    const detail=[row.note,live,durable].filter(Boolean).join(" · ");
+    const detail=[row.note,live,row.peers?.line,durable].filter(Boolean).join(" · ");
     if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
     appendQueueFacts(inspect,upload?queueTransferFacts(row,rate,label):[["Status",label],["Position",clock(row.pos)],["Length",row.dur>0?clock(row.dur):"Unknown"],["Route",row.note||"Not reported"]]);
     if(chip.textContent!==label)chip.textContent=label;

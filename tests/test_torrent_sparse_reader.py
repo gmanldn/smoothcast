@@ -341,7 +341,7 @@ class Download:
         self.delivered.append((path.read_bytes(), list(self.jobs._arriving)))
 
     def run(self, tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-            retune=None, started=None):
+            retune=None, started=None, peers=None):
         if "--bt-metadata-only=true" in args:
             (directory / (self.digest + ".torrent")).write_bytes(self.metadata)
             return

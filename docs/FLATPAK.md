@@ -19,6 +19,11 @@ remains PyInstaller (see [PACKAGING.md](PACKAGING.md)).
 - Media: **read-only** `xdg-music` and `xdg-videos`; everything else arrives through
   WebUI uploads. Application data and transcode output are sandbox-private.
 - D-Bus: owns `org.mpris.MediaPlayer2.smoothcast` on the session bus only.
+- Temporary files: `TMPDIR` is `/var/tmp`, which is `cache/tmp` in the app's own data
+  folder, because a second sandbox cannot share `/tmp`. Each run has one folder there,
+  `smoothcast-run-*`, and the next start removes those that no running copy uses.
+- YouTube: `scripts/link_sandbox_flatpak.py` runs yt-dlp in a second sandbox with no
+  network, bus or user files. Magnets are not offered.
 - Ports: the room's preferred port 666 is privileged and cannot be bound inside the
   sandbox (no finish-arg grants it); the daemon falls back to 8080/an ephemeral port
   and publishes the actual URL. mDNS and the mesh UDP beacon use `--share=network`
