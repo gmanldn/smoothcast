@@ -1,0 +1,39 @@
+name: Temporary TV bar skip proof
+on:
+  push:
+    branches: ['throwaway/tvbar-skip-proof']
+permissions:
+  contents: read
+concurrency:
+  group: throwaway-tvbar-skip-proof
+  cancel-in-progress: true
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [faketv, lab]
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SMOOTHCAST_TEST_CONTEXT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: |
+          python -m pip install -q 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' 'playwright>=1.49,<2' -e '.[dev]'
+          python scripts/ci/ensure_ffmpeg.py
+      - if: matrix.part == 'faketv'
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+          python -m pytest -q -rfEs --timeout=300 --tb=short tests/test_tv_progress_bar_e2e.py tests/test_fakecast_media_fetch.py tests/test_hls_timeline.py
+      - if: matrix.part == 'lab'
+        run: python tmpci/lab.py
