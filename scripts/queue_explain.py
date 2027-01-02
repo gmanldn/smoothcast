@@ -11,7 +11,7 @@ those and answers ``(turn, text)`` where ``turn`` is who has to act next:
 ``ci``           checks are still running on the coordinator's allocated head
 ``coordinator``  nothing is in the way; the coordinator has to allocate or merge
 
-Read-only and bounded: at most four GitHub reads per PR. A notice counts only for the exact
+Read-only and bounded: at most four GitHub reads per queued PR, five for one that is not. A notice counts only for the exact
 source head it names, so a push always clears it. Evidence, never authority: nothing here
 admits, labels or merges.
 """
@@ -26,8 +26,10 @@ RECOVERY_SUBJECT = "chore(version): recover published PATCH high-water [sc-auto-
 MERGE_SUBJECTS = ("chore(integration): merge current develop into source",
                   "chore(integration): preserve develop high-water ancestry")
 # A source-only head is red on these by design until the coordinator allocates its PATCH.
-AWAITING_ALLOCATION = frozenset(("Auth, uploads and room control (headless)",
-                                 "Fresh develop and release identity"))
+ROOM_CHECK, HANDOFF_CHECK = "Auth, uploads and room control (headless)", "Fresh develop and release identity"
+AWAITING_ALLOCATION = frozenset((ROOM_CHECK, HANDOFF_CHECK))
+# The first step of ROOM_CHECK. Past it the suite really ran, and a red result is a real one.
+PATCH_STEP = "Reject unallocated ticket submissions before expensive checks"
 OWNER, AUTHOR, CI, COORDINATOR = "owner", "author", "ci", "coordinator"
 _SHA = re.compile(r"[0-9a-f]{40}")
 _PAUSED = re.compile(r"^Integration paused for source head `([0-9a-f]{40})`: (.+?)\.?\s*$", re.M)
@@ -103,20 +105,43 @@ def notice(comments: object, source: str, head: str) -> tuple[str, str] | None:
     return None
 
 
-def checks(payload: object, allocated: bool) -> tuple[str, str]:
-    """Whose turn the head's check runs say it is. The newest run of each name counts."""
+def _latest(payload: object) -> dict[str, dict]:
+    """The newest check run of each name."""
     rows = payload.get("check_runs") if isinstance(payload, dict) else None
     latest: dict[str, dict] = {}
     for row in rows or []:
         if isinstance(row, dict) and isinstance(row.get("name"), str) and type(row.get("id")) is int:
             if row["name"] not in latest or row["id"] > latest[row["name"]]["id"]:
                 latest[row["name"]] = row
+    return latest
+
+
+def red_by_design(fetch, payload: object, allocated: bool) -> frozenset[str]:
+    """The checks that say nothing about a PR nobody has queued (#10763).
+
+    The handoff check is red until the PR is queued. The room check is red only while it
+    stops at its own PATCH test, so its failed step is read instead of guessed.
+    """
+    room = _latest(payload).get(ROOM_CHECK)
+    if allocated or room is None or room.get("conclusion") != "failure":
+        return frozenset((HANDOFF_CHECK,))
+    job = fetch(f"repos/{REPO}/actions/jobs/{room['id']}")
+    steps = job.get("steps") if isinstance(job, dict) else None
+    failed = {step.get("name") for step in steps or [] if isinstance(step, dict) and step.get("conclusion") == "failure"}
+    return AWAITING_ALLOCATION if not failed or PATCH_STEP in failed else frozenset((HANDOFF_CHECK,))
+
+
+def checks(payload: object, allocated: bool, by_design: frozenset[str] | None = None) -> tuple[str, str]:
+    """Whose turn the head's check runs say it is. The newest run of each name counts."""
+    latest = _latest(payload)
+    if by_design is None:
+        by_design = frozenset() if allocated else AWAITING_ALLOCATION
     if not latest:
         return COORDINATOR, ("queued; no checks reported on this head yet" if allocated
                              else "queued; waiting for coordinator PATCH allocation")
     failed = sorted(name for name, row in latest.items()
                     if row.get("conclusion") in ("failure", "timed_out", "action_required")
-                    and (allocated or name not in AWAITING_ALLOCATION))
+                    and name not in by_design)
     if failed:
         return AUTHOR, "waiting on author: failing check " + ", ".join(failed)[:200]
     if not allocated:
@@ -128,15 +153,19 @@ def checks(payload: object, allocated: bool) -> tuple[str, str]:
     return COORDINATOR, "queued; checks green; waiting for coordinator merge"
 
 
-def explain(fetch, number: int, head: str) -> tuple[str, str, float | None] | None:
-    """Whose turn PR *number* at *head* is and since when; ``None`` when GitHub could not be read."""
+def explain(fetch, number: int, head: str, *, queued: bool = True) -> tuple[str, str, float | None] | None:
+    """Whose turn PR *number* at *head* is and since when; ``None`` when GitHub could not be read.
+
+    For a PR that is not *queued*, the coordinator's turn means only that nothing else is in the way.
+    """
     try:
         source, allocated, made = source_head(fetch, head)
         found = notice(fetch(f"repos/{REPO}/issues/{number}/comments?per_page=100"), source, head)
         if found:
             return (*found, made)
         runs = fetch(f"repos/{REPO}/commits/{head}/check-runs?per_page=100")
-        return (*checks(runs, allocated), last_activity(runs, made))
+        by_design = None if queued else red_by_design(fetch, runs, allocated)
+        return (*checks(runs, allocated, by_design), last_activity(runs, made))
     except Exception:  # noqa: BLE001 - an unexplained PR keeps its old line; the report never breaks
         return None
 

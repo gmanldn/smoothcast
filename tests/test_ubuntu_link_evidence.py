@@ -34,6 +34,18 @@ def test_positive_qualification_bound_to_package(target):
     assert gate.require_target(receipt(target), target, SHA, DIGEST) is None
 
 
+def test_the_packages_ytdlp_is_required_wherever_its_launcher_needs_no_helper():
+    """Retain the original policy check, now both Ubuntu launchers qualify yt-dlp."""
+    modes = ("--setup-http", "--setup-peer")
+    assert set(gate.ENGINES) == set(modes)
+    assert all("yt-dlp" in gate.ENGINES[mode] for mode in modes)
+    # The original no-helper case must still fail without positive engine evidence.
+    report = receipt("ubuntu-26.04")
+    del report["link_check"]["--setup-http"]["engines_via_launcher"]["yt-dlp"]
+    with pytest.raises(Refused, match="engine missing"):
+        gate.require_target(report, "ubuntu-26.04", SHA, DIGEST)
+
+
 @pytest.mark.parametrize("target", gate.TARGETS)
 @pytest.mark.parametrize("mode", ["--setup-http", "--setup-peer"])
 def test_the_packages_ytdlp_is_required_through_every_launcher(target, mode):

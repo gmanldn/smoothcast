@@ -157,12 +157,22 @@ def _download(url: str, size: int, cancelled: Callable[[], bool], opener) -> byt
     return b"".join(parts)
 
 
+def _make_room(place: Path, size: int) -> None:
+    try:
+        place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        free = shutil.disk_usage(place.parent).free
+    except OSError as exc:
+        raise FetchError(f"SmoothCast cannot use its folder {root()}. Check its permissions and the disk.") from exc
+    if free < SPARE_DISK + size:
+        raise FetchError("There is too little free disk space for the download tools.")
+
+
 def _keep(name: str, place: Path, content: bytes) -> None:
     """A whole file or nothing. Another SmoothCast may do the same at the same moment: both write the same bytes."""
     try:
         store.replace_bytes(place, content, mode=0o500)
     except OSError as exc:
-        raise FetchError(f"SmoothCast could not save {name}. Check the free disk space.") from exc
+        raise FetchError(f"SmoothCast could not save {name}. Check the free disk space and the permissions of {root()}.") from exc
 
 
 def fetch(name: str, *, cancelled: Callable[[], bool] = lambda: False, opener=_open) -> str:
@@ -174,10 +184,8 @@ def fetch(name: str, *, cancelled: Callable[[], bool] = lambda: False, opener=_o
         if found := own(name):
             return found
         place = _place(name, row)
+        _make_room(place, row["size"])
         try:
-            place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if shutil.disk_usage(place.parent).free < SPARE_DISK + row["size"]:
-                raise FetchError("There is too little free disk space for the download tools.")
             packed = _download(SOURCE.format(commit=_list()["commit"], machine=row["machine"], name=name),
                                row["packed_size"], cancelled, opener)
             if len(packed) != row["packed_size"] or hashlib.sha256(packed).hexdigest() != row["packed_sha256"]:

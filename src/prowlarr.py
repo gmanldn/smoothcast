@@ -16,6 +16,7 @@ from torznab import Fault
 
 MAX_LIST_BYTES = 8 * 1024 * 1024   # each site brings its whole settings form
 MAX_LISTED = 100
+MAX_PAGE_BYTES = 256 * 1024
 _PAGE = re.compile(r"/(?:add|api|history|indexers|login|search|settings|system)(?:/.*)?\Z")
 _ONE_SITE = re.compile(r"/([1-9][0-9]{0,6})(?:/(?:api|download))?\Z")
 _PASTE = "Paste the address you see at the top of the browser when Prowlarr is open, such as http://localhost:9696."
@@ -101,3 +102,26 @@ def find_sites(address: torznab.Address, key: str, cancelled, deadline: float, *
         raise Fault("all_off" if found["off"] else "usenet_only" if found["usenet"] and not found["other"]
                     else "no_use" if found["other"] else "no_sites")
     return found
+
+
+def recognise(address: torznab.Address, cancelled, deadline: float, **wire) -> torznab.Address | None:
+    """The address of the Prowlarr that answers here, with the path it uses, or None. No key is sent (#10779).
+
+    Its sign-in page is open to everyone and names it. With a "URL base" set, every other path is
+    answered with a redirect to the same path below it: that path is read, and asked once.
+    """
+    for _ in range(2):
+        try:
+            status, headers, body = torznab._get(address, address.path + "/login", MAX_PAGE_BYTES, cancelled, deadline, **wire)
+        except Fault:
+            return None
+        if status == 200:
+            return address if re.search(rb"<title>[^<]{0,40}\bProwlarr\b", body) else None
+        moved = re.fullmatch(r"((?:/[A-Za-z0-9._~-]{1,60}){1,5})/login(?:\?.*)?", headers.get("Location") or "")
+        if status != 307 or moved is None or address.path:
+            return None
+        try:
+            address = torznab.parse_address(address.origin + moved.group(1))
+        except ValueError:
+            return None
+    return None
