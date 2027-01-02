@@ -116,6 +116,10 @@ def test_a_whole_magnet_download_is_accepted(app, monkeypatch, dht, trackers):
     assert [Path(call[0]).name for call in calls] == ["aria2c"] * 3 + ["ffprobe"]
     assert "--check-integrity=false" in calls[2] and any("--bt-tracker=" in arg for arg in calls[0]) is bool(trackers)
     assert refused(calls) == []
+    # Measured in #10581: 64 about doubles a download from slow peers, and 128 let a burst past the cast's limit.
+    checked = next(call for call in deb_link_worker.local_calls(Path("/stage")) if call[0].endswith("aria2c"))
+    for call in (*calls[:3], checked):
+        assert [arg for arg in call if arg.startswith("--bt-max-peers=")] == ["--bt-max-peers=64"]
 
 
 @pytest.fixture(params=["", "/usr/bin/qjs", "/usr/lib/smoothcast/qjs"], ids=["no JavaScript", "system QuickJS", "own QuickJS"])

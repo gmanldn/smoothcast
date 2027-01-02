@@ -1993,7 +1993,7 @@ class CommandProvider:
                 *magnet_sources.tracker_options(policy, ranked),
                 "--enable-dht6=false", "--bt-enable-lpd=false",
                 "--enable-peer-exchange=false", "--file-allocation=none",
-                "--bt-max-peers=32",
+                "--bt-max-peers=64",
                 "--max-overall-download-limit=" + live.launch(),
                 "--max-overall-upload-limit=128K", "--summary-interval=1",
                 "--human-readable=false", "--bt-stop-timeout=120",

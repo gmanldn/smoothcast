@@ -98,7 +98,7 @@ def local_calls(folder: Path) -> list[list[str]]:
     """
     return [["/usr/bin/aria2c", "--no-conf=true", "--enable-rpc=false", "--seed-time=0", "--enable-dht=false",
              "--enable-dht6=false", "--bt-enable-lpd=false", "--enable-peer-exchange=false", "--file-allocation=none",
-             "--bt-max-peers=32", "--max-overall-download-limit=8M", "--max-overall-upload-limit=128K",
+             "--bt-max-peers=64", "--max-overall-download-limit=8M", "--max-overall-upload-limit=128K",
              "--summary-interval=1", "--human-readable=false", "--bt-stop-timeout=20",
              f"--dht-file-path={folder}/dht.dat", "--allow-overwrite=false", "--auto-file-renaming=false",
              f"--dir={folder}", "--select-file=1", "--check-integrity=true", "--", f"{folder}/tone.torrent"],
