@@ -32,7 +32,7 @@ class Box{constructor(){this.textContent="";this.value="";this.hidden=false;this
   addEventListener(n,f){(this.on[n]??=[]).push(f)}
   dispatchEvent(e){for(const f of this.on[e.type]||[])f(e)}}
 const nodes={},$=id=>nodes[id]??=new Box(),input=$("findInput"),line=$("findOnlineStatus"),library=$("findStatus");
-const document={activeElement:input},window=globalThis,off=new Set();
+const document={activeElement:input,hidden:false},window=globalThis,off=new Set(),location={hash:"#findPanel"};
 window.addEventListener=()=>{};window.findSourceOff=name=>off.has(name);
 const sent=[],states=["magnet","youtube"];
 """
@@ -44,6 +44,8 @@ for(const name of states){
   input.addEventListener("sc-find-external",event=>{if(off.has(name)||scFindKeep(name,event))return;
     sent.push(name+":"+input.value.trim());scFindSource(name,"searching")});
 }
+for(const name of states)input.addEventListener("sc-find-resume-"+name,()=>{
+  sent.push(name+":"+input.value.trim());scFindSource(name,"searching")});
 const type=(text,extra={})=>{input.value=text;input.dispatchEvent({type:"input",...extra})};
 const smartFind=()=>{input.dispatchEvent(new Event("sc-find-submit"));input.dispatchEvent(new Event("sc-find-external"))};
 """
@@ -278,3 +280,36 @@ def test_the_room_is_told_about_the_automatic_search_switch(room):
     assert told() is False
     assert find_extras.Features().save({"auto_search": True})
     assert told() is True
+
+
+@NODE
+def test_interrupted_online_search_retries_once_after_authenticated_reconnect():
+    offline, before, resumed, after, library = _node("""
+type("open film");smartFind();scFindSource("youtube","done",2);
+let restored=0;window.scFindLibraryRecovered=()=>restored++;
+scFindConnection(false);scFindSource("magnet","failed");see(line.textContent);
+pass(60000);see(sent);
+scFindConnection(true);pass(1);see(sent);
+scFindSource("magnet","failed");scFindConnection(true);pass(60000);see(sent);
+see(restored);
+""")
+    assert "reconnecting" in offline
+    assert before == _both("open film")
+    assert resumed == before + ["magnet:open film"]
+    assert after == resumed
+    assert library == 1
+
+
+@NODE
+def test_reconnect_does_not_replay_changed_query_or_session_or_disabled_source():
+    changed, session, disabled = _node("""
+type("open film");smartFind();scFindConnection(false);scFindSource("magnet","failed");
+type("new words");document.activeElement=null;scFindConnection(true);pass(2000);see(sent);
+type("new words");smartFind();scFindConnection(false);scFindSource("magnet","failed");
+csrf="next-room";scFindConnection(true);pass(2000);see(sent);
+smartFind();scFindConnection(false);scFindSource("magnet","failed");off.add("magnet");
+scFindConnection(true);pass(2000);see(sent);
+""")
+    assert changed == _both("open film")
+    assert session == changed + _both("new words")
+    assert disabled == session + _both("new words")

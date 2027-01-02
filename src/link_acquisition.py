@@ -762,6 +762,10 @@ YOUTUBE_FORMAT = f"{YOUTUBE_SHARP}/{YOUTUBE_READY}/bestvideo[height<=1080]+besta
 _QUICKJS = Path("/usr/bin/qjs")
 
 
+def _packaged() -> bool:
+    return frozen_runtime.is_frozen() or frozen_runtime.in_flatpak()
+
+
 def _js_runtime(tool: object) -> list[str]:
     """YouTube's own script needs a JavaScript runtime; yt-dlp looks only for Deno by itself (#10696).
 
@@ -769,7 +773,7 @@ def _js_runtime(tool: object) -> list[str]:
     QuickJS runs as yt-dlp's child, so inside the same sandbox.
     """
     ours = Path(str(tool)).parent == Path(sys.executable).parent
-    bundled = frozen_runtime.bundled_program("qjs") if frozen_runtime.is_frozen() else None
+    bundled = frozen_runtime.bundled_program("qjs") if _packaged() else None
     program = bundled or (_QUICKJS if _QUICKJS.is_file() else None)
     return ["--js-runtimes", f"quickjs:{program}"] if ours and program else []
 
@@ -780,7 +784,7 @@ def _youtube_start(tool: object) -> list[str]:
     A package's own yt-dlp knows all of these; a source install's may be older. Ubuntu's helper
     takes each call only word for word (``YTDLP_CALLS`` in scripts/link_sandbox_bwrap.py).
     """
-    packaged = ("--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes") if frozen_runtime.is_frozen() else ()
+    packaged = ("--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes") if _packaged() else ()
     return ["--ignore-config", *packaged, *_js_runtime(tool)]
 
 
