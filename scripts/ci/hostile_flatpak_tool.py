@@ -6,6 +6,7 @@ worker, and runs it there as ``... drive NAME`` inside the app too. The tool rea
 its working folder, tries everything in there, notes what it managed and goes on running. It contacts
 nothing but the machine it runs on.
 """
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -172,6 +173,29 @@ def refusals(made: Path, data: Path) -> dict:
     return {"codes": found, "ran": (made / "out.json").exists()}
 
 
+def left_over() -> list[str]:
+    """What still runs in this app, the second sandbox included, once its work is done. Ends it too."""
+    own, number = set(), os.getpid()
+    while number > 0:
+        own.add(number)
+        number = int(Path(f"/proc/{number}/stat").read_text(encoding="ascii", errors="replace").rpartition(")")[2].split()[1])
+
+    def others() -> dict[int, str]:
+        found = {}
+        for entry in Path("/proc").iterdir():
+            if entry.name.isdigit() and int(entry.name) not in own:
+                with contextlib.suppress(OSError):
+                    if line := (entry / "cmdline").read_bytes():
+                        found[int(entry.name)] = line.replace(b"\0", b" ").decode("utf-8", "replace")[:200]
+        return found
+    until(lambda: not others(), 10)
+    found = others()
+    for number in found:
+        with contextlib.suppress(OSError):
+            os.kill(number, signal.SIGKILL)
+    return sorted(found.values())
+
+
 def drive(folder: Path, name: str) -> dict:
     spec = json.loads((folder / "spec.json").read_text(encoding="utf-8"))
 
@@ -181,6 +205,13 @@ def drive(folder: Path, name: str) -> dict:
         (made / "hostile.json").write_text(json.dumps({**spec, **more}), encoding="utf-8")
         return made
 
+    if name == "first":  # the qualification's own call, which passes on nothing but PATH; here with what it says
+        test = {"test": "isolation", "loopback": 9, "lan": 9, "lan_ip": spec["lan"], "metadata": "169.254.169.254",
+                "canary": str(folder / "none"), "tag": "smoothcast-qualify-" + "0" * 12}
+        began = time.monotonic()
+        done = subprocess.run([LAUNCHER, "isolation-test", json.dumps(test)], cwd=stage(name), env={"PATH": os.environ["PATH"]},
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, check=False)
+        return {"code": done.returncode, "said": (done.stdout + done.stderr)[-1500:], "seconds": round(time.monotonic() - began, 1)}
     if name == "held":
         return attacked(stage(name), [LAUNCHER], spec["secret"])
     if name == "alone":
@@ -217,6 +248,10 @@ def drive(folder: Path, name: str) -> dict:
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["drive"]:
-        print("RESULT " + json.dumps(drive(Path(sys.argv[2]), sys.argv[3])), flush=True)
+        try:
+            row = drive(Path(sys.argv[2]), sys.argv[3])
+        except Exception as exc:  # noqa: BLE001 - reported, and what it left is still ended below
+            row = {"error": f"{type(exc).__name__}: {exc}"}
+        print("RESULT " + json.dumps({**row, "left in the app": left_over()}), flush=True)
     else:
         tool()

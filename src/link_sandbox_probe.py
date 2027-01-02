@@ -247,7 +247,7 @@ def _peer_checks(launcher: str, python: str, lan: str | None, timeout: float) ->
 def _namespace_limit() -> str:
     """Name Ubuntu's own restriction when it is on; reinstalling anything cannot help then."""
     return (". Ubuntu's AppArmor setting limits the user namespaces this isolation needs, "
-            "so downloads stay off on this computer" if link_ubuntu_limit.namespaces_limited() else "")
+            "so downloads stay off on this computer" if link_ubuntu_limit.namespaces_limited() and not frozen_runtime.in_flatpak() else "")
 
 
 def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0,

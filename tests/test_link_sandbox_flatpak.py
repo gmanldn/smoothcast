@@ -62,6 +62,7 @@ def test_ubuntus_own_limit_does_not_concern_the_flatpak(flatpak, monkeypatch):
     monkeypatch.setattr(link_ubuntu_limit, "_namespace_refused", lambda _command: True)
     monkeypatch.setattr(link_ubuntu_limit.shutil, "which", lambda name: "/usr/bin/" + name)
     assert link_ubuntu_limit.namespace_block() == ""
+    assert probe._namespace_limit() == ""
     monkeypatch.setattr(frozen_runtime, "in_flatpak", lambda: False)
     assert link_ubuntu_limit.namespace_block() == "all"
 
@@ -79,13 +80,20 @@ def test_only_a_private_folder_of_the_app_can_be_written(launcher, monkeypatch, 
     job = data / "data/cast-control/job"
     job.mkdir(parents=True)
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("FLATPAK_ID", "the.app")
+    monkeypatch.delenv("FLATPAK_ID", raising=False)  # the qualification passes nothing on
+    info = tmp_path / "info"
+    info.write_text("[Application]\nname=the.app\nruntime=runtime/a/b/c\n\n[Instance]\nname=other\n", encoding="utf-8")
+    monkeypatch.setattr(launcher, "INFO", info)
     monkeypatch.chdir(job)
     assert launcher.staging_folder() == job.resolve()
     for place in (data, data / "data", tmp_path, Path("/")):
         monkeypatch.chdir(place)
         with pytest.raises(launcher.Refused):
             launcher.staging_folder()
+    info.write_text("[Instance]\nname=other\n", encoding="utf-8")
+    monkeypatch.chdir(job)
+    with pytest.raises(launcher.Refused, match="which app"):
+        launcher.staging_folder()
 
 
 TREE = {  # process: (parent, its number in each sandbox), as in /proc/PID/status
@@ -113,17 +121,19 @@ def test_this_systems_own_process_list_is_understood(launcher):
 
 def test_the_watcher_kills_when_its_launcher_is_gone():
     victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    handle = os.pidfd_open(victim.pid)
+    waiting = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    handle, second = os.pidfd_open(victim.pid), os.pidfd_open(waiting.pid)
     try:
-        watcher = subprocess.Popen([sys.executable, str(ROOT / "scripts/link_sandbox_flatpak.py"), "--watch", str(handle)],
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(handle,))
+        watcher = subprocess.Popen([sys.executable, str(ROOT / "scripts/link_sandbox_flatpak.py"), "--watch", str(handle), str(second)],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=(handle, second))
         assert watcher.stdout.readline() == b"ready\n" and victim.poll() is None
         watcher.stdin.close()
-        assert watcher.wait(20) == 0 and victim.wait(20) == -9
+        assert watcher.wait(20) == 0 and victim.wait(20) == -9 == waiting.wait(20)
     finally:
-        os.close(handle)
-        victim.kill()
-        victim.wait(20)
+        for number, process in ((handle, victim), (second, waiting)):
+            os.close(number)
+            process.kill()
+            process.wait(20)
 
 
 def test_what_runs_inside_writes_nowhere_else_and_waits_for_the_launcher(launcher, tmp_path):

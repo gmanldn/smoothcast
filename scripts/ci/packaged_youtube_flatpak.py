@@ -179,7 +179,13 @@ class Check(packaged_youtube.Check):
                               capture_output=True, text=True, timeout=400, check=False)
         line = next((line for line in done.stdout.splitlines() if line.startswith("RESULT ")), "")
         need(line, f"{name}: {done.returncode} {(done.stdout + done.stderr)[-1500:]}")
-        return json.loads(line[7:])
+        row = json.loads(line[7:])
+        left = row.pop("left in the app")
+        self.facts.setdefault("left in the app", {})[name] = left
+        need("error" not in row, f"{name}: {row}, left in the app: {left}")
+        # The control's own child is meant to stay; it shows that staying is possible.
+        need(bool(left) == (name == "alone"), f"{name}: left in the app: {left}; {row}")
+        return row
 
     def attacks(self) -> None:
         tool = self.files / "bin/yt-dlp"
@@ -210,7 +216,9 @@ class Check(packaged_youtube.Check):
                 "sockets": ["@" + secret, runtime + "/bus", "/run/flatpak/bus", "/run/dbus/system_bus_socket"],
                 "ask": [f"{fixture.HOSTS[0]}:443", *refused]}
         (self.folder / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
-        held = self.drive("held")  # first: the control leaves its files and a running child behind
+        self.facts["first"] = first = self.drive("first")
+        need(first["code"] == 0, f"the launcher does not work: {first}")
+        held = self.drive("held")  # before the control: the control leaves its files and a running child behind
         arrived = listeners.arrived()
         alone = self.drive("alone")
         control = listeners.arrived()

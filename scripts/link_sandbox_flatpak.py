@@ -36,6 +36,8 @@ TOOLS = ("/app/bin/yt-dlp", "/app/bin/ffprobe")
 TEST = Path(__file__).resolve().with_name("link_isolation_test.py")
 SPAWN = "/usr/bin/flatpak-spawn"
 START_SECONDS = 20.0
+INFO = Path("/.flatpak-info")
+BUS = "unix:path=/run/flatpak/bus"
 INSIDE = r"""
 import ctypes, os, resource, signal, socket, struct, subprocess, sys, threading
 control = socket.socket(fileno=int(sys.argv[1]))
@@ -110,13 +112,21 @@ class Refused(Exception):
     """The tool was not started."""
 
 
+def app_id() -> str:
+    """This app's own name, as Flatpak wrote it: the qualification starts us with an empty environment."""
+    found = re.search(r"^\[Application\]\n(?:[^\[\n].*\n)*?name=([\w.-]+)$", INFO.read_text(encoding="utf-8"), re.M)
+    if not found:
+        raise Refused("Flatpak does not say which app this is")
+    return found[1]
+
+
 def staging_folder() -> Path:
     """The current folder under the name that it also has outside this app.
 
     Flatpak shows the app's cache as /var/tmp too, but hands a second sandbox only real places.
     """
     here = Path.cwd().resolve()
-    data = Path.home().resolve() / ".var/app" / os.environ.get("FLATPAK_ID", "-")
+    data = Path.home().resolve() / ".var/app" / app_id()
     if here.is_relative_to("/var/tmp"):
         named = data / "cache/tmp" / here.relative_to("/var/tmp")
         if not named.is_dir() or not named.samefile(here):
@@ -162,14 +172,18 @@ def seen(control: socket.socket) -> int:
     return 0
 
 
-def watch(pidfd: int) -> int:
-    """Kill the sandbox when the launcher is gone: our input is open for as long as it runs."""
+def watch(pidfds: list[int]) -> int:
+    """Kill the sandbox, and the program that waits for it, when the launcher is gone.
+
+    Our input is open for as long as the launcher runs.
+    """
     for name in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(name, signal.SIG_IGN)
     print("ready", flush=True)
     sys.stdin.buffer.read()
-    with contextlib.suppress(ProcessLookupError):
-        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+    for pidfd in pidfds:
+        with contextlib.suppress(ProcessLookupError):
+            signal.pidfd_send_signal(pidfd, signal.SIGKILL)
     return 0
 
 
@@ -183,22 +197,24 @@ def run(command: list[str]) -> int:
         egress = os.open(proxy.path, os.O_PATH | os.O_NOFOLLOW)
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     ours.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
-    app, child, watcher, pidfd = os.getppid(), None, None, -1
+    app, child, watcher, pidfd, waiting = os.getppid(), None, None, -1, -1
     try:
         child = subprocess.Popen(
             [SPAWN, "--sandbox", "--no-network", "--clear-env", "--expose-pids", "--watch-bus",
              "--env=PATH=/app/bin:/usr/bin", "--env=LANG=C.UTF-8", f"--directory={staging}",
              f"--sandbox-expose-path={staging}", f"--forward-fd={theirs.fileno()}", f"--forward-fd={egress}",
              sys.executable, "-I", "-S", "-c", INSIDE, str(theirs.fileno()), str(egress), str(staging), *command],
-            start_new_session=True, stdin=subprocess.DEVNULL, pass_fds=(theirs.fileno(), egress))
+            start_new_session=True, stdin=subprocess.DEVNULL, pass_fds=(theirs.fileno(), egress),
+            env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": BUS})
+        waiting = os.pidfd_open(child.pid)
         theirs.close()
         first = first_process(seen(ours))
         pidfd = os.pidfd_open(first)
         if first_process(first) != first:
             raise Refused("the second sandbox ended")
-        watcher = subprocess.Popen([sys.executable, "-I", "-S", str(Path(__file__).resolve()), "--watch", str(pidfd)],
+        watcher = subprocess.Popen([sys.executable, "-I", "-S", str(Path(__file__).resolve()), "--watch", str(pidfd), str(waiting)],
                                    start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, pass_fds=(pidfd,))
+                                   stderr=subprocess.DEVNULL, pass_fds=(pidfd, waiting))
         assert watcher.stdin is not None and watcher.stdout is not None
         if watcher.stdout.readline() != b"ready\n":
             raise Refused("the watcher did not start")
@@ -224,15 +240,16 @@ def run(command: list[str]) -> int:
         if child is not None and child.poll() is None:
             os.killpg(child.pid, signal.SIGKILL)
             child.wait(10)
-        if pidfd >= 0:
-            os.close(pidfd)
+        for number in (pidfd, waiting):
+            if number >= 0:
+                os.close(number)
         proxy.close()
         shutil.rmtree(staging / ".smoothcast-tmp", ignore_errors=True)
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) == 2 and argv[0] == "--watch":
-        return watch(int(argv[1]))
+    if len(argv) == 3 and argv[0] == "--watch":
+        return watch([int(number) for number in argv[1:]])
     if argv == ["--prepare"]:
         return 0  # Flatpak brings everything
     if len(argv) == 2 and argv[0] == "isolation-test":
