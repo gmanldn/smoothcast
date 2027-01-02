@@ -207,23 +207,34 @@ class MediaKnowledge:
             self._counts["misses"] += 1
             return None
 
-    def put(self, key, seconds):
+    def put(self, key, seconds, *, observed_at=None):
         if not isinstance(key, str) or len(key) > 2048 or not valid(seconds):
             return
         with self._lock:
             try:
                 now = self.clock()
+                stamp = now if observed_at is None else observed_at
+                if (type(stamp) not in (int, float) or not 0 <= now - stamp < TTL):
+                    return
                 with closing(self._connect()) as db, db:
-                    db.execute("""INSERT INTO estimates_v1 VALUES (?, ?, 'provider', ?, ?)
+                    written = db.execute("""INSERT INTO estimates_v1 VALUES (?, ?, 'provider', ?, ?)
                         ON CONFLICT(identity) DO UPDATE SET seconds=excluded.seconds,
                         provenance=excluded.provenance, observed_at=excluded.observed_at,
-                        schema=excluded.schema""", (key, float(seconds), now, SCHEMA))
+                        schema=excluded.schema
+                        WHERE estimates_v1.schema<excluded.schema
+                        OR (estimates_v1.schema=excluded.schema
+                            AND estimates_v1.observed_at<=excluded.observed_at)""",
+                                         (key, float(seconds), stamp, SCHEMA)).rowcount
                     db.execute("DELETE FROM estimates_v1 WHERE observed_at < ?", (now - TTL,))
                     db.execute("""DELETE FROM estimates_v1 WHERE identity IN (
                         SELECT identity FROM estimates_v1 ORDER BY observed_at DESC, identity DESC
                         LIMIT -1 OFFSET ?)""", (LIMIT,))
-                self._remember(key, seconds, now, now)
-                self._counts["writes"] += 1
+                if written:
+                    self._remember(key, seconds, stamp, now)
+                    self._counts["writes"] += 1
+                else:
+                    # A newer durable observation may come from another cache instance.
+                    self._hot.pop(key, None)
             except (sqlite3.Error, OSError, ValueError) as exc:
                 self._quarantine_if_corrupt(exc)  # unavailable knowledge must never interrupt playback
 
@@ -248,9 +259,10 @@ class MediaKnowledge:
 
     _programme_key = staticmethod(programme_key)
 
-    def put_title(self, query, seconds):
+    def put_title(self, query, seconds, *, observed_at=None):
         """Provider-validated bare titles are estimates, not byte identities."""
-        self.put(identity_key(query=query) or self._programme_key(query), seconds)
+        self.put(identity_key(query=query) or self._programme_key(query), seconds,
+                 observed_at=observed_at)
 
     def title_duration(self, query):
         """Find previously harvested title evidence, without contacting a provider.
