@@ -553,3 +553,45 @@ def test_confirmed_probe_state_is_reset_on_new_generation():
     assert w.playing_ours
     w.disarm()
     assert not w.playing_ours
+
+
+@pytest.mark.parametrize("flag,stamps", [
+    (None, [1, 2, 3]),
+    (True, [None, None, None]),
+    (True, [10, 9, 8]),
+    (True, [float("nan")] * 3),
+    (True, [-3, -2, -1]),
+    (True, [False, True, False]),
+])
+def test_inconclusive_empty_reports_cannot_terminate_confirmed_cast(flag, stamps):
+    now, events = [0.0], []
+    w = rw.ReceiverWatch(events.append, clock=lambda: now[0])
+    w.arm("a", generation=1, require_content_identity=True)
+    assert w.bind_content(OURS, generation=1)
+    assert w.feed(status("PLAYING", app_id="CC1AD845", receiver_session_id="session-a")) is None
+    for stamp in stamps:
+        now[0] += rw.NO_MEDIA_S
+        empty = status("UNKNOWN", "", app_id="CC1AD845", receiver_session_id="session-a",
+                       status_stamp=stamp)
+        if flag is not None:
+            empty["media_absent"] = flag
+        assert w.feed(empty) is None
+    assert events == [] and w.item == "a"
+    assert w.playing_ours
+
+
+def test_three_fresh_confirmed_empty_replies_still_end_cast():
+    now, events = [0.0], []
+    w = rw.ReceiverWatch(events.append, clock=lambda: now[0])
+    w.arm("a", generation=1, require_content_identity=True)
+    assert w.bind_content(OURS, generation=1)
+    assert w.feed(status("PLAYING", app_id="CC1AD845", receiver_session_id="session-a")) is None
+    empty = status("UNKNOWN", "", app_id="CC1AD845", receiver_session_id="session-a",
+                   media_absent=True)
+    for stamp in (1, 2):
+        now[0] += rw.NO_MEDIA_S
+        assert w.feed(dict(empty, status_stamp=stamp)) is None
+    now[0] += rw.NO_MEDIA_S
+    event = w.feed(dict(empty, status_stamp=3))
+    assert event.kind == rw.LOST and event.allow_recovery is False
+    assert events == [event] and w.item is None
