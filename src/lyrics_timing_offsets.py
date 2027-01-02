@@ -1,12 +1,47 @@
-"""Persist manual lyric timing corrections for an exact recording, stream and revision."""
+"""Local lyric adjustments for a track or an exact recording, stream and timing revision."""
 from __future__ import annotations
 
 from pathlib import Path
 import re
 
 import fingerprint
-from lyrics_sync import OFFSET_MAX_S
 import store
+
+OFFSET_MAX_S = 5.0
+
+
+class Offsets:
+    """±5 s per-track sync nudge, stored per content_key."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path, self.d = (Path(path) if path else None), {}
+        if self.path:
+            try:
+                self.d = {k: float(v) for k, v in store.Store(self.path).read().items()}
+            except (OSError, ValueError, AttributeError, TypeError, OverflowError):
+                pass
+
+    def get(self, key: str) -> float:
+        return self.d.get(key, 0.0)
+
+    def set(self, key: str, seconds: float) -> float:
+        v = max(-OFFSET_MAX_S, min(OFFSET_MAX_S, float(seconds)))
+        if v == 0.0:
+            self.d.pop(key, None)
+        else:
+            self.d[key] = round(v, 2)
+        if len(self.d) > 5000:
+            self.d.pop(next(iter(self.d)))
+        self._save()
+        return self.d.get(key, 0.0)
+
+    def _save(self) -> None:
+        if not self.path:
+            return
+        # Store.write is atomic, owner-only and never raises on a full or
+        # read-only disk; a failed save must not crash the GTK handler.
+        store.Store(self.path).write(self.d)
+
 
 # Manual corrections are separate from automatic alignment candidates. A
 # different recording, audio stream or timing revision must never inherit one.
