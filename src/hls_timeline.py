@@ -31,8 +31,8 @@ _NAME = re.compile(r"segment-([0-9a-f]{32})-([0-9]{5,6})\.ts\Z")
 class Timeline:
     """``total`` stream seconds from the film's start; the encoder began at segment ``first``.
 
-    ``sound`` says whether every segment carries a sound track. A promise that is not kept
-    stops the TV, so None (not known) promises nothing: the TV gets the plain list.
+    ``sound`` says whether the stream has sound, from its first segment on. A TV promised
+    sound that is not there stops, so None (not known) promises nothing: it gets the plain list.
     """
     total: float
     first: int = 0

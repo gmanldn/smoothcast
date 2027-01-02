@@ -109,7 +109,7 @@ def test_a_skip_plays_on_a_tv_that_reads_the_first_segment_before_it_jumps():
     pytest.param((), 100.0, 106.0, False, id="no-sound"),
 ])
 def test_a_film_with_missing_sound_plays_on_such_a_tv(sound, skip_to, until_second, hears):
-    """The TV opens a sound track only if it is told of one, and then needs it in every segment."""
+    """The TV opens a sound track only if it is told of one, and then needs it in the first segment."""
     service = Service()
     try:
         tv = service.receiver
