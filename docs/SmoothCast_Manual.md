@@ -449,7 +449,7 @@ Guests see opaque queue IDs, never file paths. They cannot request arbitrary fil
 
 #### Know the limits
 
-The room uses plain HTTP, not end-to-end encryption, so anyone on the same network segment could observe it. A House PIN limits who can join; it is not a substitute for network isolation. On shared office, student or guest networks, put SmoothCast on its own VLAN or do not run it there.
+The room uses plain HTTP, not end-to-end encryption, so anyone on the same network segment could observe it. A House PIN limits who can join; it is not a substitute for network isolation. The PIN protects the room. Folders shared with other computers can be read by devices on the home network, so share only what everyone there may see. On shared office, student or guest networks, put SmoothCast on its own VLAN or do not run it there.
 
 #### SuperQuiz
 

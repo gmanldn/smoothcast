@@ -1408,6 +1408,10 @@ class _Handler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         if not self.server.host_allowed(host):
             return False
+        # Requests between computers come from SmoothCast, not from web pages. It never sends this header.
+        if (self._path().startswith("/mesh/")
+                and self.headers.get("Sec-Fetch-Site", "").strip().lower() == "cross-site"):
+            return False
         origin = self.headers.get("Origin", "")
         return self.server.origin_allowed(origin, host) if required else (
             not origin or self.server.origin_allowed(origin, host)

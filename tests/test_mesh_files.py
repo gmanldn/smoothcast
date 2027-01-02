@@ -71,6 +71,22 @@ def test_bad_unknown_or_traversal_keys_are_404(origin, path):
     assert get(origin[0], path)[0] == 404
 
 
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_requests_between_computers_do_not_come_from_another_sites_page(origin, method):
+    harness, _idx, key = origin
+    path = f"/mesh/file/{key}"
+    foreign = get(harness, path, {"Origin": "http://elsewhere.example"}, method)
+    for value in ("cross-site", "Cross-Site"):
+        refused = get(harness, path, {"Sec-Fetch-Site": value}, method)
+        assert (refused[0], refused[2]) == (foreign[0], foreign[2]) and refused[0] == 400
+    for headers in ({}, {"Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Site": "same-site"}, {"Sec-Fetch-Site": "none"}):
+        assert get(harness, path, headers, method)[0] == 200
+    if method == "GET":
+        assert get(harness, "/mesh/library/generation", {"Sec-Fetch-Site": "cross-site"})[0] == 400
+        # A link on another site may still open the room.
+        assert get(harness, "/", {"Sec-Fetch-Site": "cross-site"})[0] == 200
+
+
 def test_unshared_folder_is_not_served(tmp_path):
     idx, key = origin_index(tmp_path, shared=False)
     harness = RoomHarness(count=1)
