@@ -93,23 +93,6 @@ function sourceSummaryText(have){
   if(!have.trackers&&!have.dht)missing.push("a way to find people. Add trackers or turn DHT on, or downloads may never start.");
   return "Search sources configured: "+(sourceList(sources)||"none")+". Peer discovery configured: "+(sourceList(peers)||"none")+". "+(missing.length?"Missing: "+missing.join(" Also missing: "):"Test sources to confirm that they answer.");
 }
-function torrentRuntimeText(state, explanation=""){
-  if(!state)return "Connection interrupted — live search and download readiness are unknown. Configuration below is last known.";
-  const search=state.magnet_search_available===true?"Available":state.magnet_search_available===false?"Unavailable":"Not yet confirmed";
-  const capable=state.link_capabilities?.magnet;
-  const worker=state.link_storage_available===false?"Storage unavailable":capable===true?"Ready":capable===false?"Unavailable":"Not yet confirmed";
-  return "Title search: "+search+". Download worker: "+worker+"."+((worker==="Unavailable"||worker==="Storage unavailable")&&explanation?" "+explanation:"");
-}
-function renderTorrentReadiness(state){
-  const line=$("torrentRuntimeStatus");if(!line)return;
-  const why=state?.link_storage_available===false?"Check download storage on the host.":
-    state?.link_capabilities?.magnet===false?linkWorkerExplanation("magnet"):"";
-  const text=torrentRuntimeText(state,why);
-  if(line.textContent!==text)line.textContent=text;
-  line.dataset.tone=state?.magnet_search_available===false||state?.link_storage_available===false||state?.link_capabilities?.magnet===false?"bad":
-    state?.magnet_search_available===true&&state?.link_capabilities?.magnet===true?"good":"idle";
-}
-window.scTorrentReadiness=renderTorrentReadiness;
 function paintSources(){
   if(!sourcePolicy||!addonShown||!indexerShown)return;
   const p=sourcePolicy,trackers=p.trackers.length,answering=magnetOwnerReport.filter(row=>row.health==="returning"||row.health==="responding").length;
