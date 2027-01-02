@@ -44,6 +44,21 @@ def run(scenario: str) -> None:
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_the_hosts_last_word_before_an_update_is_passed_on_once_and_never_from_a_closed_stream():
+    run("""
+let told = 0;
+const ev = makeRoomEvents({...env, restarting: () => { told++; }});
+ev.start();
+const first = sources[0];
+first.listeners.restarting({data:'{"state":"restarting"}'});
+assert.equal(told, 1);
+first.onerror();
+first.listeners.restarting({data:'{"state":"restarting"}'});
+assert.equal(told, 1, "a closed stream says nothing");
+""")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_stream_renders_events_and_stops_polling():
     run("""
 const ev = makeRoomEvents(env);
