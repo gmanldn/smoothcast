@@ -6,8 +6,6 @@ import threading
 import types
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
 
@@ -17,6 +15,7 @@ def _server():
     srv._event_lock = threading.Lock()
     srv._search_streams = {}
     srv.stopping = threading.Event()
+    srv.failures = portal.failure_boundary.Notifier()
     srv.session_participant = lambda token: "p1"
     for name in ("acquire_search_stream", "release_search_stream"):
         method = getattr(portal._PortalHTTPServer, name, None)
@@ -77,6 +76,8 @@ def _run(stub):
     serve = getattr(portal._Handler, "_serve_search_stream", None)
     if serve is not None:
         stub._serve_search_stream = types.MethodType(serve, stub)
+    for name in ("_send_sse_event", "_send_sse_failure"):
+        setattr(stub, name, types.MethodType(getattr(portal._Handler, name), stub))
     return portal._Handler._search_stream(stub)
 
 
@@ -138,8 +139,10 @@ def test_client_disconnect_returns_slot_and_closes_generator():
     assert held == [{"p1": 1}]
 
 
-def test_generator_error_returns_slot():
+def test_generator_error_returns_slot(monkeypatch):
     srv = _server()
+    logged = []
+    monkeypatch.setattr(portal.error_log, "log", lambda message, **_kw: logged.append(message))
 
     held = []
 
@@ -148,8 +151,10 @@ def test_generator_error_returns_slot():
         raise RuntimeError("boom")
         yield
     srv.library_search_stream = gen
-    with pytest.raises(RuntimeError):
-        _run(_Stub(srv))
+    stub = _Stub(srv)
+    _run(stub)
+    assert b"event: error" in stub.wfile.data and b"boom" not in stub.wfile.data  # told in words (#10332)
+    assert len(logged) == 1 and "boom" in logged[0]
     assert held == [{"p1": 1}]
     assert srv._search_streams == {}
 

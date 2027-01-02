@@ -25,8 +25,8 @@ class Probe:
     beside: dict = field(default_factory=dict)  # other methods the same part needs to answer first
     # The room carries on without this part, so the reply is a 200 that must hold this text...
     still: str = ""
-    # ...or a live stream, which has already started: the phone reports one that stops with no end event.
-    cut_short: bool = False
+    # ...or a live stream, which has already started: its last event must say in words that it broke.
+    says_why: bool = False
 
 
 JOB = "0" * 24
@@ -121,8 +121,8 @@ PROBES: dict[str, Probe] = {
     "GET /api/search": Probe("library_search", path="/api/search?q=film"),
     "POST /api/search/magnets": Probe("link_readiness_provider.search_magnets", {"q": "some film"}),
     "POST /api/search/magnets/stream": Probe(
-        "link_readiness_provider.search_magnets", {"q": "some film"}, cut_short=True),
-    "GET /api/search/stream": Probe("library_search_stream", path="/api/search/stream?q=film", cut_short=True),
+        "link_readiness_provider.search_magnets", {"q": "some film"}, says_why=True),
+    "GET /api/search/stream": Probe("library_search_stream", path="/api/search/stream?q=film", says_why=True),
     "POST /api/find/suggest": Probe("library_search", {"q": "film"}, still='"suggestions": []'),
     "POST /api/find/watch": Probe("find_watch.configured", {"q": "Metropolis", "kind": "film"}),
     "POST /api/servers/films": Probe("media_servers:MediaServers.films"),

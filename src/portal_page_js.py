@@ -4987,7 +4987,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!current()||source!==stream)return;
         say(()=>{status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched."});stop();
       });
-      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent=globalThis.scFindHeld?.()||"Search connection interrupted. Change the query or filter to retry."});stop()}};
+      // The room's own "error" event carries a sentence (#10332); a dropped connection carries nothing.
+      stream.onerror=e=>{if(current()&&source===stream){let said="";try{said=JSON.parse(e.data).error}catch(_){}say(()=>{status.textContent=globalThis.scFindHeld?.()||said||"Search connection interrupted. Change the query or filter to retry."});stop()}};
       return;
     }
     const request=new AbortController();controller=request;
