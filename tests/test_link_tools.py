@@ -190,6 +190,25 @@ def test_an_update_at_the_same_moment_keeps_both_versions(computer):
     assert len(web["asked"]) == 2  # going back fetched nothing
 
 
+def test_a_rebuild_of_the_same_version_replaces_the_installed_copy_by_itself(computer):
+    """Only the SHA-256 changes, as when a library inside the program is updated (#10861)."""
+    listed, web, opener = computer
+    programs, builds = listed["programs"]["x86_64"], [PROGRAM + bytes([number]) for number in range(3)]
+    paths = []
+    for number, content in enumerate(builds):
+        programs["slirp4netns"], web["body"] = row(content), lzma.compress(content)
+        assert link_tools.own("slirp4netns") is None  # the older build is there, and is refused
+        assert link_tools.own_words("slirp4netns") == [] and "slirp4netns" in link_tools.to_fetch()
+        paths.append(link_tools.fetch("slirp4netns", opener=opener))
+        os.utime(os.path.dirname(paths[-1]), (time.time() - 100 + number,) * 2)
+        assert link_tools.own("slirp4netns") == paths[-1] and open(paths[-1], "rb").read() == content
+        assert link_tools.own_words("slirp4netns")[1].endswith("=" + paths[-1])
+        link_tools.prune()
+    assert [os.path.exists(path) for path in paths] == [False, True, True]
+    programs["slirp4netns"] = row(builds[1])  # an update is rolled back: that build's own list counts again
+    assert link_tools.own("slirp4netns") == paths[1] and len(web["asked"]) == 3
+
+
 def test_the_start_file_names_our_copies_and_follows_their_version(computer, monkeypatch, tmp_path):
     listed, web, opener = computer
     wrapper = tmp_path / "config" / "link-sandbox"
