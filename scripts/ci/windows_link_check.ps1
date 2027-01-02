@@ -17,7 +17,8 @@ Set-Content "$env:RUNNER_TEMP\small.txt" "create vdisk file=`"$env:RUNNER_TEMP\s
 diskpart /s "$env:RUNNER_TEMP\small.txt" | Out-Null
 if ($LASTEXITCODE -or -not (Test-Path S:\)) { throw 'no small disk' }
 icacls S:\ /grant "${name}:(OI)(CI)F" /Q | Out-Null
-New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress $public -PrefixLength 32 -PolicyStore ActiveStore | Out-Null
+# A public address of this machine itself, which the worker must leave alone.
+New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress 192.31.196.21 -PrefixLength 32 -PolicyStore ActiveStore | Out-Null
 # Not Get-NetIPConfiguration: it fails on a machine whose connection has two adapters.
 $route = Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
 $lan = (Get-NetIPAddress -InterfaceIndex $route.ifIndex -AddressFamily IPv4 | Select-Object -First 1).IPAddress
@@ -28,6 +29,23 @@ New-Item -ItemType Directory C:\sc-src, C:\sc-out, C:\sc-shared, C:\sc-app, C:\s
 Copy-Item -Recurse src, scripts, tests C:\sc-src
 Copy-Item -Recurse $Hostile C:\sc-src\hostile
 $python = (Get-Command python).Source
+# The stand-in's address belongs to a container, as a site's belongs to another computer. It passes
+# everything on to this machine's side of the container network, where the checks listen.
+Start-Service docker
+$build = [Environment]::OSVersion.Version.Build
+$image = 'mcr.microsoft.com/windows/servercore:' + $(if ($build -ge 26100) { 'ltsc2025' } else { 'ltsc2022' })
+docker run --detach --name sc-relay --isolation process --volume "$(Split-Path $python):C:\python:ro" --volume 'C:\sc-src\scripts\ci:C:\sc:ro' $image powershell -NoProfile -Command 'Start-Sleep 7200' | Out-Null
+if ($LASTEXITCODE) { throw 'the container did not start' }
+$at = (docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.Gateway}}{{end}}' sc-relay).Trim().Split(' ')
+$near = $at[1]
+docker exec --detach sc-relay cmd /c "C:\python\python.exe -IS C:\sc\address_relay.py $public $near > C:\relay.txt 2>&1"
+New-NetRoute -DestinationPrefix "$public/32" -InterfaceIndex (Get-NetIPAddress -IPAddress $near).InterfaceIndex -NextHop $at[0] -PolicyStore ActiveStore | Out-Null
+$reached = $false
+for ($i = 0; $i -lt 60 -and -not $reached; $i++) {
+  $client = [Net.Sockets.TcpClient]::new()
+  try { $reached = $client.ConnectAsync($public, 443).Wait(1000) -and $client.Connected } catch { Start-Sleep 1 } finally { $client.Dispose() }
+}
+if (-not $reached) { docker exec sc-relay cmd /c 'type C:\relay.txt & ipconfig'; Get-NetRoute -AddressFamily IPv4 | Out-String; throw 'the relay does not answer' }
 $install = 'C:\sc-app'
 $youtube = ''
 if ($Msi) {
@@ -44,7 +62,7 @@ if ($Msi) {
   & $ffmpeg -hide_banner -loglevel error -nostdin -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=8' -c:a aac C:\sc-fixture\audio.m4a
   $env:MSYS2_ARG_CONV_EXCL = '*'
   & 'C:\Program Files\Git\usr\bin\openssl.exe' req -x509 -newkey rsa:2048 -nodes -days 2 -keyout C:\sc-fixture\key.pem -out C:\sc-fixture\cert.pem -subj '/CN=SmoothCast fixture' -addext ('subjectAltName=' + (($names | ForEach-Object { "DNS:$_" }) -join ','))
-  $server = Start-Process $python -ArgumentList 'scripts/ci/fixture_youtube.py', '--address', $public, '--folder', 'C:\sc-fixture' -PassThru -RedirectStandardError C:\sc-out\fixture.txt
+  $server = Start-Process $python -ArgumentList 'scripts/ci/fixture_youtube.py', '--address', $near, '--folder', 'C:\sc-fixture' -PassThru -RedirectStandardError C:\sc-out\fixture.txt
   for ($i = 0; $i -lt 60 -and -not (Test-Path C:\sc-fixture\ready); $i++) { Start-Sleep -Milliseconds 500 }
   if (-not (Test-Path C:\sc-fixture\ready)) { Get-Content C:\sc-out\fixture.txt; throw 'the stand-in did not start' }
   $youtube = @"
@@ -63,7 +81,7 @@ $command = @"
 `$env:USERPROFILE = 'C:\Users\$name'; `$env:LOCALAPPDATA = "`$env:USERPROFILE\AppData\Local"; `$env:APPDATA = "`$env:USERPROFILE\AppData\Roaming"
 `$env:TEMP = "`$env:LOCALAPPDATA\Temp"; `$env:TMP = `$env:TEMP; New-Item -ItemType Directory -Force `$env:TEMP | Out-Null
 $youtube
-& '$python' C:\sc-src\scripts\ci\windows_link_check.py --app '$install' --hostile C:\sc-src\hostile --public $public --small S:\ --report C:\sc-out\report.json
+& '$python' C:\sc-src\scripts\ci\windows_link_check.py --app '$install' --hostile C:\sc-src\hostile --public $public --near $near --small S:\ --report C:\sc-out\report.json
 Set-Content C:\sc-out\code.txt `$LASTEXITCODE
 "@
 Set-Content C:\sc-src\run.ps1 $command
