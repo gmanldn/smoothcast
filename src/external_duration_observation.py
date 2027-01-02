@@ -51,7 +51,33 @@ class Observation:
         # bounded slot so the current stream need not wait for that network I/O.
         self._resolver = DurationResolver(self._lookup, start, generation_aware=True,
                                           max_inflight=2, negative_ttl=2.0,
-                                          negative_ttl_max=60.0, clock=clock)
+                                          negative_ttl_max=60.0, clock=clock,
+                                          result_ttl=self._result_ttl)
+
+    def _result_ttl(self, result):
+        """Cap the worker's positive cache by catalogue evidence freshness."""
+        cache = self.metadata_cache
+        if cache is None:
+            return None
+        from external_metadata_cache import TTL, _SPARSE_RECHECK
+
+        rich = result.rich_metadata
+        key = self._key
+        network = bool(key and key[3] and key[5])
+        caps = []
+        if network and (not rich or (rich.get("kind") == "film"
+                                     and (not rich.get("description") or not rich.get("genres")))):
+            caps.append(_SPARSE_RECHECK)
+        if isinstance(rich, dict):
+            now = cache.clock()
+            expiry = rich.get("expires_at")
+            if type(expiry) in (float, int):
+                caps.append(expiry - now)
+            stamps = rich.get("field_observed_at")
+            if isinstance(stamps, dict):
+                caps.extend(stamp + TTL - now for stamp in stamps.values()
+                            if type(stamp) in (float, int))
+        return min(caps) if caps else None
 
     def _lookup(self, identity, generation):
         key = self._key
