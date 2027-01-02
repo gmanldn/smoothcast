@@ -423,11 +423,13 @@ def test_reloading_any_pane_shows_its_heading_and_no_focus_box(room_page, width)
 def test_keyboard_focus_on_a_title_draws_no_box_but_menu_focus_does(room_page):
     page = room_page()
     page.locator('#dashboard nav a[href="#audioPanel"]').click()
-    page.evaluate("document.getElementById('audioHeading').focus()")
+    page.wait_for_function("() => document.activeElement.id === 'audioHeading'")
     assert page.evaluate("getComputedStyle(document.getElementById('audioHeading')).outlineStyle") == "none"
     page.keyboard.press("Shift+Tab")
     page.locator('#dashboard nav a[href="#audioPanel"]').focus()
     assert page.evaluate("document.activeElement.getAttribute('href')") == "#audioPanel"
+    assert page.locator('#dashboard nav a[href="#audioPanel"]').evaluate(
+        "link => getComputedStyle(link).outlineStyle") == "solid"
 
 
 @pytest.mark.parametrize("width", [390, 1180])
@@ -516,3 +518,14 @@ def test_navigation_frames_share_blue_button_tokens_without_replacing_title_iden
     assert "#dashboard>nav .sc-rail-toggle{background:var(--button-glass-from);box-shadow:none;filter:none}" in finish.CSS
     assert _menu_title_declarations(finish.CSS)["text-shadow"] == "var(--pane-title-glow)"
     assert "prefers-reduced-transparency:reduce" in finish.CSS
+
+
+def test_opening_audio_keeps_focus_that_already_moved_to_another_link(room_page):
+    page = room_page()
+    # Put both actions before the queued hashchange, even on a fast browser.
+    page.evaluate("""() => {
+        document.querySelector('#dashboard nav a[href="#audioPanel"]').click();
+        document.querySelector('#dashboard nav a[href="#videoPanel"]').focus();
+    }""")
+    page.locator("#audioHeading").wait_for()
+    assert page.evaluate("document.activeElement.getAttribute('href')") == "#videoPanel"

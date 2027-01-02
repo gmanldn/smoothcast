@@ -8,6 +8,7 @@ the installation, so updates and rollbacks share it. Starts no program.
 from __future__ import annotations
 
 from collections.abc import Callable
+import errno
 import hashlib
 import json
 import lzma
@@ -21,6 +22,7 @@ import threading
 import time
 import urllib.request
 
+import error_log
 import frozen_runtime
 import paths
 import store
@@ -157,12 +159,18 @@ def _download(url: str, size: int, cancelled: Callable[[], bool], opener) -> byt
     return b"".join(parts)
 
 
+def _unwritable(exc: OSError) -> FetchError:
+    """The host reads no path, because it holds the account's name; the log on this computer has it."""
+    error_log.log(f"Download tools folder {root()} cannot be used: {exc}", code="cast.backend_failure")
+    return FetchError("SmoothCast cannot write to its data folder on this computer. Check its permissions and the disk.")
+
+
 def _make_room(place: Path, size: int) -> None:
     try:
         place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         free = shutil.disk_usage(place.parent).free
     except OSError as exc:
-        raise FetchError(f"SmoothCast cannot use its folder {root()}. Check its permissions and the disk.") from exc
+        raise _unwritable(exc) from exc
     if free < SPARE_DISK + size:
         raise FetchError("There is too little free disk space for the download tools.")
 
@@ -172,7 +180,9 @@ def _keep(name: str, place: Path, content: bytes) -> None:
     try:
         store.replace_bytes(place, content, mode=0o500)
     except OSError as exc:
-        raise FetchError(f"SmoothCast could not save {name}. Check the free disk space and the permissions of {root()}.") from exc
+        if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise FetchError(f"SmoothCast could not save {name}. Check the free disk space.") from exc
+        raise _unwritable(exc) from exc
 
 
 def fetch(name: str, *, cancelled: Callable[[], bool] = lambda: False, opener=_open) -> str:

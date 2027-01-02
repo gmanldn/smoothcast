@@ -208,6 +208,11 @@ assert.equal(links.hidden,true);
 assert.equal(synopsis.hidden,true);
 renderNowIdentity({...film,v:1},"The Great Race");
 assert.equal(links.hidden,true);
+assert.equal(links.dataset.waiting,"1");   // only the row's height is kept until the room answers
+renderNowIdentity(film,"The Great Race");
+assert.equal(links.hidden,false);assert.equal("waiting" in links.dataset,false);
+renderNowIdentity({...film,v:1},"External Stream");
+assert.equal(links.hidden,true);assert.equal("waiting" in links.dataset,false);
 """
     result = subprocess.run(["node", "-"], input=harness + js_slice.functions(
         source, "nowPlayingTitle", "renderNowIdentity") + scenario, text=True,

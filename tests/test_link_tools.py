@@ -133,13 +133,16 @@ def test_too_little_disk_space_is_said_plainly(computer, monkeypatch):
     assert computer[1]["asked"] == []
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root may write everywhere")
-def test_a_folder_that_cannot_be_used_is_named_and_not_the_internet(computer, tmp_path):
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: 0)() == 0, reason="root may write everywhere")
+def test_a_folder_that_cannot_be_used_is_said_plainly_and_its_path_only_logged(computer, tmp_path, monkeypatch):
     _, web, opener = computer
+    logged = []
+    monkeypatch.setattr(link_tools.error_log, "log", lambda text, **_kw: logged.append(text))
     (tmp_path / "data").mkdir(mode=0o500)
     with pytest.raises(link_tools.FetchError) as caught:
         link_tools.fetch("aria2c", opener=opener)
-    assert str(link_tools.root()) in str(caught.value) and "permissions" in str(caught.value)
+    assert "data folder" in str(caught.value) and "permissions" in str(caught.value)
+    assert str(tmp_path) not in str(caught.value) and str(link_tools.root()) in logged[0]
     assert "internet" not in str(caught.value) and web["asked"] == []
     (tmp_path / "data").chmod(0o700)
     assert link_tools.fetch("aria2c", opener=opener)

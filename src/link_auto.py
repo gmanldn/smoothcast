@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import os
+import re
 import sys
 import threading
 import time
@@ -37,9 +38,17 @@ def status() -> dict:
         return dict(_state)
 
 
+def without_paths(text: str) -> str:
+    """*text* for the host's page. A path names the account, and the launcher or the system may put one in."""
+    return re.sub(r"""(['"])/.*?\1|(?<![\w./:])/[^\s'",;)]+""", "a file", text)
+
+
 def say(state: str, message: str = "") -> None:
+    shown = without_paths(message)
+    if shown != message:
+        error_log.log("Magnet download setup: " + message, code="cast.backend_failure")
     with _lock:
-        _state.update(state=state, message=message)
+        _state.update(state=state, message=shown)
 
 
 def _choice():
