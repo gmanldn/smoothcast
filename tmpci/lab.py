@@ -65,7 +65,7 @@ class Lab(server.H):
 PAGE = """<video id=v muted playsinline width=320></video><script src="%s"></script><script>
 const v=document.getElementById('v'); window.errs=[]; v.onerror=()=>errs.push('video '+(v.error&&v.error.message));
 window.say=()=>({t:+v.currentTime.toFixed(1),state:v.readyState,dur:+(v.duration||0).toFixed(1),seeking:v.seeking,
- vframes:v.getVideoPlaybackQuality().totalVideoFrames,abytes:v.webkitAudioDecodedByteCount,errs:errs.slice(0,3),
+ vframes:v.getVideoPlaybackQuality().totalVideoFrames,abytes:v.webkitAudioDecodedByteCount,ended:v.ended,errs:errs.slice(0,3),
  tracks:window.p&&p.getVariantTracks?p.getVariantTracks().map(x=>x.codecs):null,
  buf:[...Array(v.buffered.length).keys()].map(i=>[+v.buffered.start(i).toFixed(1),+v.buffered.end(i).toFixed(1)])});
 window.go=(kind,url,at)=>{
@@ -90,7 +90,8 @@ def trial(browser, kind, variant, src, zero, label, wait=45, seeks=True, START=S
     page = browser.new_page()
     out = {"player": kind, "variant": variant, "film": label, "start": START, "pad": " ".join(pad), "codec": " ".join(codec or ())}
     try:
-        while not (root / f"segment-{T}-00002.ts").exists():
+        give_up = time.monotonic() + 30
+        while not (root / f"segment-{T}-00002.ts").exists() and time.monotonic() < give_up:
             time.sleep(0.05)
         html = PAGE % (SHAKA if kind == "shaka" else MPL)
         page.route("https://www.gstatic.com/lab.html",
@@ -201,6 +202,8 @@ def main():
     tail, gone = tmp / "tail.mkv", tmp / "gone.mkv"
     for out, end in ((tail, "596.5"), (gone, "12")):
         run("ffmpeg", "-v", "error", "-i", src, "-t", end, "-i", src, "-map", "0:v", "-map", "1:a", "-c", "copy", out)
+    hole = tmp / "hole.mkv"
+    run("ffmpeg", "-v", "error", "-i", src, "-c:v", "copy", "-af", "aselect='not(between(t,12,20))'", "-c:a", "pcm_s16le", hole)
     silent = tmp / "silent.mkv"
     run("ffmpeg", "-v", "error", "-i", src, "-an", "-c", "copy", silent)
     zero = tmp / "zero.ts"
@@ -210,14 +213,19 @@ def main():
             "--disable-web-security", "--autoplay-policy=no-user-gesture-required",
             "--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests"])
         print("CHROME", browser.version)
+        fill = ["-af", "aresample=async=1:first_pts=0"]
         both = ["-af", "aresample=async=1:first_pts=0,apad", "-shortest"]
-        trial(browser, "shaka", "sound", src, zero, "normal", pad=both)
-        trial(browser, "shaka", "sound", late, zero, "sound-starts-at-5s", seeks=False, START=0.0, pad=both)
-        for pad in ((), both):
-            trial(browser, "shaka", "sound", tail, zero, "sound ends 3.5 s before the picture", seeks=False, START=588.0, pad=pad, goal=10.5, wait=40)
-        trial(browser, "shaka", "unknown", gone, zero, "sound ends at 12 s, plain list", seeks=False, START=0.0, goal=16, wait=40)
-        trial(browser, "shaka", "sound", gone, zero, "sound ends at 12 s", seeks=False, START=0.0, goal=16, wait=40, pad=both)
-        trial(browser, "shaka", "sound", gone, zero, "sound ended long before the skip", seeks=False, pad=both, wait=40)
+        trial(browser, "shaka", "sound", src, zero, "normal", pad=fill)
+        trial(browser, "mpl", "sound", src, zero, "normal", pad=fill)
+        trial(browser, "shaka", "sound", late, zero, "sound-starts-at-5s", seeks=False, START=0.0, pad=fill)
+        trial(browser, "shaka", "no-sound", silent, zero, "no sound", seeks=False)
+        for pad in (fill, both):
+            trial(browser, "shaka", "sound", src, zero, "normal, to the very end", seeks=False, START=588.0, pad=pad, goal=11.8, wait=40)
+            trial(browser, "shaka", "sound", tail, zero, "sound ends 3.5 s early, to the very end", seeks=False, START=588.0, pad=pad, goal=11.8, wait=40)
+            trial(browser, "shaka", "sound", gone, zero, "sound ends at 12 s", seeks=False, START=0.0, goal=24, wait=70, pad=pad)
+            trial(browser, "shaka", "sound", hole, zero, "no sound from 12 to 20 s", seeks=False, START=0.0, goal=24, wait=70, pad=pad)
+        trial(browser, "shaka", "unknown", hole, zero, "no sound from 12 to 20 s, plain list as in #10672", seeks=False, START=0.0, goal=24, wait=70)
+        trial(browser, "shaka", "unknown", gone, zero, "sound ends at 12 s, plain list as in #10672", seeks=False, START=0.0, goal=24, wait=70)
         browser.close()
 
 

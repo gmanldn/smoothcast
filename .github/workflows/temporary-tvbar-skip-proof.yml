@@ -12,10 +12,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [lab, ff]
+        part: [faketv, lab]
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 25
     env:
       SMOOTHCAST_TEST_CONTEXT: '1'
     steps:
