@@ -118,11 +118,12 @@ class SessionMetrics:
         before the picture plays."""
         if not self._seen_playing:
             return
-        slow = slow_rate is not None and math.isfinite(slow_rate)
-        if slow:
+        if slow_rate is None or not math.isfinite(slow_rate):
+            self._slow = False
+        else:
             self._slow_count += not self._slow
-            self._slowest = min(slow_rate, self._slowest if self._slowest is not None else math.inf)
-        self._slow = slow
+            self._slow = True
+            self._slowest = slow_rate if self._slowest is None else min(slow_rate, self._slowest)
         if lead is None or not math.isfinite(lead):
             return
         lead = min(max(0.0, lead), MAX_LEAD_S)
