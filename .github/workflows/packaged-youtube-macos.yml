@@ -54,7 +54,7 @@ jobs:
           "$(brew --prefix)/bin/python3" -m venv .packaging-venv
           .packaging-venv/bin/python -m pip install -e '.[packaging,dev]'
           .packaging-venv/bin/python scripts/ci/build_quickjs.py build/quickjs
-          .packaging-venv/bin/python -m pytest -q -rs tests/test_link_sandbox_macos.py tests/test_macos_ffmpeg.py
+          .packaging-venv/bin/python -m pytest -q -rs tests/test_link_sandbox_macos.py tests/test_link_job_folder.py tests/test_macos_ffmpeg.py
           PATH="$PWD/build/macos-ffmpeg:$PATH" SMOOTHCAST_REAL_FFMPEG=1 .packaging-venv/bin/python -m pytest -q -rs \
             tests/test_subtitle_pictures.py tests/test_hdr_tonemap.py tests/test_video_policy_ffmpeg.py
           .packaging-venv/bin/python scripts/build_release.py

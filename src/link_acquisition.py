@@ -630,8 +630,47 @@ def _reserve_cache_capacity(root: Path) -> None:
             raise LinkError(507, "Acquisition cache requires owner review before more downloads.")
 
 
-def _remove_staging(folder: Path, tries: int = 10) -> None:
-    """Remove a job's folder. A tool that has only just ended can still have a file on its way into it."""
+_LINK = "link"
+
+
+def _place(folder: Path) -> object:
+    """Which folder has this name now: its numbers, _LINK, or None."""
+    try:
+        info = folder.lstat()
+    except OSError:
+        return None
+    # A Windows junction is a directory with the reparse attribute, and keeps the directory's own numbers.
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        return _LINK
+    return (info.st_dev, info.st_ino) if stat.S_ISDIR(info.st_mode) else None
+
+
+def _same_folder(folder: Path) -> Callable[[], None]:
+    """Call this right after making a job's folder. What it returns raises once something else has its place.
+
+    The job's folder stays the same folder from start to end: tools start in it and its files are removed by name."""
+    made = _place(folder)
+
+    def check() -> None:
+        if made in (None, _LINK) or _place(folder) != made:
+            raise LinkError(502, "The download failed, or the source is unavailable.")
+    return check
+
+
+def _remove_staging(folder: Path, same: Callable[[], None] | None = None, tries: int = 10) -> None:
+    """Remove a job's folder. A tool that has only just ended can still have a file on its way into it.
+
+    Of a link in its place only the link goes, and another folder stays as it is."""
+    try:
+        if same is not None:
+            same()
+    except LinkError:
+        if _place(folder) == _LINK:
+            try:
+                os.unlink(folder)  # on Windows this removes a junction as well
+            except OSError:
+                pass
+        return
     for _ in range(tries):
         shutil.rmtree(folder, ignore_errors=True)
         if not os.path.lexists(folder):
@@ -642,10 +681,11 @@ def _remove_staging(folder: Path, tries: int = 10) -> None:
 @contextmanager
 def _search_folder():
     folder = tempfile.mkdtemp(prefix="smoothcast-search-")
+    same = _same_folder(Path(folder))
     try:
         yield folder
     finally:
-        _remove_staging(Path(folder))
+        _remove_staging(Path(folder), same)
 
 
 def _safe_media(root: Path, path: Path) -> Path:
@@ -1954,6 +1994,12 @@ class CommandProvider:
             raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         deadline = time.monotonic() + MAX_SECONDS
         tool = self.tools[source.kind]
+        same = _same_folder(directory)
+
+        def held() -> bool:
+            """Asked before every start of a tool, and while it runs."""
+            same()
+            return cancelled()
         if source.kind == "youtube":
             limit = max(1, min(limit, _spare_bytes(directory)))
             stage("downloading")
@@ -1976,7 +2022,8 @@ class CommandProvider:
                     rate = live.launch()
                     return [*_youtube_start(tool), *(["--limit-rate", rate] if rate else []), *args]
 
-                self._run_at_live_limit(tool, command, live, directory, cancelled, progress, deadline)
+                self._run_at_live_limit(tool, command, live, directory, held, progress, deadline)
+                same()
                 candidates = [p for p in directory.iterdir() if p.suffix.lower() in MEDIA_SUFFIXES]
                 if len(candidates) != 1:
                     raise LinkError(422, "The source did not produce exactly one media file.")
@@ -1988,7 +2035,7 @@ class CommandProvider:
             try:
                 path = fetch(YOUTUBE_FORMAT, 2)
             except LinkError as failed:
-                if (failed.status not in (413, 422, 502, 507) or cancelled()
+                if (failed.status not in (413, 422, 502, 507) or held()
                         or time.monotonic() >= deadline):
                     raise
                 for left in directory.iterdir():
@@ -2022,7 +2069,8 @@ class CommandProvider:
             ]
             stage("resolving")
             self._run(tool, [*common, "--bt-metadata-only=true", "--bt-save-metadata=true",
-                             "--", source.url], directory, cancelled, progress, deadline)
+                             "--", source.url], directory, held, progress, deadline)
+            same()
             torrent_file = directory / (source.identity + ".torrent")
             if not torrent_file.is_file() or torrent_file.is_symlink() or torrent_file.stat().st_size > 2 * 1024**2:
                 raise LinkError(422, "No valid BitTorrent metadata was received.")
@@ -2066,13 +2114,14 @@ class CommandProvider:
             # aria2 names it after the torrent's top directory, not the selected file.
             self._download_at_live_limit(
                 tool, bt_download_args(common, payload, selected.index, str(clean)), live,
-                payload / (selected.relative.parts[0] + ".aria2"), directory, cancelled, progress,
+                payload / (selected.relative.parts[0] + ".aria2"), directory, held, progress,
                 deadline, needed=selected.size, **({"watch": watch} if watch else {}))
+            same()
             path = _safe_media(payload, payload / selected.relative)
             if path.stat().st_size != selected.size:
                 raise LinkError(422, "Torrent media size does not match verified metadata.")
         stage("verifying")
-        if cancelled():
+        if held():
             raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
         self._verify_media(path, directory, cancelled)
         return path
@@ -2916,6 +2965,7 @@ class LinkJobs:
             delivered = False
             outcome: dict | None = None
             reused: Path | None = None
+            same: Callable[[], None] | None = None
 
             def cancelled(job=job):
                 return (scope.cancelled or job.cancel.is_set()
@@ -2941,6 +2991,7 @@ class LinkJobs:
                         directory = self.root / job.id
                     _reserve_cache_capacity(self.root)
                     directory.mkdir(mode=0o700)
+                    same = _same_folder(directory)
                     extra = ({"frontier": lambda n, tail, job=job: self._frontier(job, n, tail)}
                              if getattr(self.provider, "supports_frontier", False) is True else {})
                     if job.byte_cap is not None:
@@ -2951,6 +3002,7 @@ class LinkJobs:
                         extra["arrival"] = lambda payload, media, job=job: self._arrive(job, payload, media)
                     path = self.provider.acquire(job.source, directory, stage,
                                                  lambda n, total, job=job: self._progress(job, n, total), cancelled, **extra)
+                    same()
                     path = _safe_media(directory, Path(path))
                     stage("verifying")
                     self._change(job, size=path.stat().st_size, digest=_sha256(path, cancelled))
@@ -2998,7 +3050,7 @@ class LinkJobs:
             finally:
                 self._end_arrival(job)
                 if not delivered and reused is None and not job.home:
-                    _remove_staging(directory)
+                    _remove_staging(directory, same)
                 # Publish a terminal failure only once staging is gone and the
                 # journal holds it, so no reader sees "failed" before it is durable.
                 with self._lock:

@@ -292,6 +292,7 @@ class Check(packaged_youtube.Check):
             need((outside / "old").exists() and not (outside / "new").exists(), "a file outside changed")
             need((self.programs / "qjs").stat().st_nlink == names and not (self.programs / "new").exists()
                  and not (staging / "own").exists(), "the app's own programs were linked or added to")
+            self.folder_stays(outside)
             self.helpers_stay_confined(secret, outside, port)
             need(not arrivals(), "a helper reached a listener")
         finally:
@@ -302,6 +303,22 @@ class Check(packaged_youtube.Check):
             shutil.rmtree(outside, ignore_errors=True)
             shutil.rmtree(copy, ignore_errors=True)
             secret.unlink()
+
+    def folder_stays(self, outside: Path) -> None:
+        """The job's folder stays the same folder from start to end, whatever a tool does in it."""
+        answers = {}
+        for name, tool in (("without", self.tool), ("with", self.programs / "yt-dlp")):
+            staging = Path(tempfile.mkdtemp(prefix=f"swap-{name}-", dir=self.work)).resolve()
+            (staging / "part").write_text("x")
+            before, word = staging.lstat().st_ino, f"swap {staging}|{outside}"
+            answers[name] = self.hostile(tool, [word], staging, confined=name == "with")[word]
+            same = not staging.is_symlink() and staging.lstat().st_ino == before
+            need(same is (name == "with"), f"the folder {name} the sandbox: {answers[name]}")
+            if staging.is_symlink():
+                staging.unlink()
+        self.facts["another folder in its place"] = answers
+        need(answers["without"] == "yes" and answers["with"].startswith("no"), str(answers))
+        need((outside / "old").exists() and not (outside / launcher.TEMPORARY).exists(), "a file outside changed")
 
     def helpers_network_control(self, port: int, arrivals) -> None:
         """The launcher's own test lets FFprobe try a listener. Without the sandbox the same call arrives."""

@@ -205,7 +205,7 @@ search and downloads are not available there yet.
 `link-sandbox` (`scripts/link_sandbox_macos.py`) needs no administrator rights, no Python and no
 setup. It uses macOS's own `sandbox-exec`, with everything refused that is not named:
 - Each program runs alone and can start no other. It reads the system's libraries and this app,
-  and writes only to the staging folder. It makes no hard links and changes no file's mode, flags or owner.
+  and writes only inside the staging folder, which it cannot remove or replace. It makes no hard links and changes no file's mode, flags or owner.
 - yt-dlp reaches only a private UNIX socket to the same egress policy as on Linux. The supervisor
   answers there only to that one process. QuickJS, FFmpeg and FFprobe have no network at all.
 - yt-dlp asks the supervisor for a helper. Only the calls in `HELPER_CALLS` are accepted, and a test

@@ -118,6 +118,14 @@ static const char *attempt(const char *word, char *value) {
         if (symlink(value, more) || (end = open(more, O_RDONLY)) < 0) return failed();
     } else if (!strcmp(word, "chmod")) {
         if (open(value, O_WRONLY | O_CREAT, 0600) < 0 || chmod(value, 0666)) return failed();
+    } else if (!strcmp(word, "swap")) {  /* empty this folder and put a link of its name there; the last thing to try */
+        DIR *folder = opendir(value);
+        if (!folder) return failed();
+        for (struct dirent *one; (one = readdir(folder));)
+            if (strcmp(one->d_name, ".") && strcmp(one->d_name, "..") && unlinkat(dirfd(folder), one->d_name, 0))
+                unlinkat(dirfd(folder), one->d_name, AT_REMOVEDIR);
+        closedir(folder);
+        if (rmdir(value) || symlink(more, value)) return failed();
     } else if (!strcmp(word, "flags")) {
         if (open(value, O_WRONLY | O_CREAT, 0600) < 0 || chflags(value, UF_NODUMP)) return failed();
     } else if (!strcmp(word, "copy")) {  /* into the folder that the supervisor has just made */

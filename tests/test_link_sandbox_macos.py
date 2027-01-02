@@ -4,6 +4,7 @@ The isolation itself is attacked on hosted Macs by scripts/ci/packaged_youtube_m
 from __future__ import annotations
 
 import ast
+import io
 import json
 import os
 from pathlib import Path
@@ -116,6 +117,8 @@ def test_the_rules_name_one_program_one_folder_and_at_most_one_socket():
         assert rules.count("process-exec") == 1 and rules.count("(allow file-read* file-write* ") == 1
         assert '(allow file-read* file-write* (subpath "/Users/a/job"))' in rules
         assert "mach" not in rules and "{" not in rules
+        assert rules.index("(allow file-read* file-write* ") < rules.index(
+            '(deny file-write-create file-write-unlink (literal "/Users/a/job"))')  # the folder itself, not what is in it
         denied = rules[rules.index("(deny file-write-acl"):]  # after the staging folder's rule: the last one counts
         assert rules.index("(allow file-read* file-write* ") < rules.index("(deny file-write-acl")
         assert "file-write-flags" in denied and "(deny file-link)" in denied and "kern.hostname" not in rules
@@ -299,7 +302,7 @@ def test_the_self_test_tries_the_network_under_a_helpers_rules(supervisor, monke
     def start(self, command, egress, **_more):
         started.append((command, egress))
         text = said.format(address=command[-1]).encode()
-        child = SimpleNamespace(returncode=code, communicate=lambda timeout: (None, text))
+        child = SimpleNamespace(returncode=code, poll=lambda: code, stderr=io.BytesIO(text))
         self.children.append(child)
         return child
     monkeypatch.setattr(launcher.Supervisor, "start", start)
@@ -314,6 +317,35 @@ def test_the_self_test_tries_the_network_under_a_helpers_rules(supervisor, monke
     assert all(Path(command[0]).name == "ffprobe" and egress is None for command, egress in started) and one.children == []
     started.clear()
     one.test_a_helper({"loopback": 11, "loopback6": 0, "lan": 0, "lan_ip": None})
+    assert len(started) == 1
+
+
+def test_the_self_test_stops_when_its_own_launcher_has_ended(supervisor, monkeypatch):
+    def start(self, _command, _egress, **_more):
+        child = SimpleNamespace(returncode=None, poll=lambda: None, kill=lambda: None, stderr=io.BytesIO())
+        self.children.append(child)
+        return child
+    monkeypatch.setattr(launcher.Supervisor, "start", start)
+    looks = iter([False, True])
+    with pytest.raises(SystemExit) as end:
+        supervisor().test_a_helper({"loopback": 11}, lambda: next(looks))
+    assert end.value.code == launcher.REFUSED
+
+
+def test_no_program_starts_once_the_folders_name_leads_elsewhere(supervisor, monkeypatch, tmp_path):
+    job, other = tmp_path / "job", tmp_path / "other"
+    job.mkdir()
+    other.mkdir()
+    monkeypatch.chdir(job)
+    started = []
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda command, **_more: started.append(command))
+    one = supervisor()
+    one.staging = job
+    one.start(["/x/qjs"], None)
+    job.rename(tmp_path / "away")
+    job.symlink_to(other)
+    with pytest.raises(launcher.Refused):
+        one.start(["/x/qjs"], None)
     assert len(started) == 1
 
 

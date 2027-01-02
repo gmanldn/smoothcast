@@ -62,6 +62,7 @@ PROFILE = """(version 1)
 (allow file-read-metadata (literal "/tmp") (literal "/var") {ancestors})
 (allow file-write-data (literal "/dev/null"))
 (allow file-read* file-write* (subpath {staging}))
+(deny file-write-create file-write-unlink (literal {staging}))
 (deny file-write-acl file-write-flags file-write-mode file-write-owner file-write-setugid)
 (if (defined? 'file-link) (deny file-link))
 (allow signal (target self))
@@ -236,6 +237,10 @@ class Supervisor:
         self.temporary = folder
 
     def start(self, command: list[str], egress: Path | None, **more) -> subprocess.Popen:
+        # The launcher sees the folder itself, never a link that led to it. So each program's rules are made
+        # only while the folder's name still leads to the folder that this supervisor is in.
+        if not os.path.samestat(os.lstat(self.staging), os.stat(".")):
+            raise Refused("the job's folder is not the same folder any more")
         rules = profile(Path(command[0]), self.staging, self.app, egress)
         with self.lock:
             child = subprocess.Popen([SANDBOX, "-p", rules, *command], cwd=self.staging, stdin=subprocess.DEVNULL, **more)
@@ -284,7 +289,7 @@ class Supervisor:
             self.children.remove(child)
         return {"code": code, "out": out[:MAX_ANSWER].decode("utf-8", "replace"), "err": err.decode("utf-8", "replace")}
 
-    def test_a_helper(self, spec: dict) -> None:
+    def test_a_helper(self, spec: dict, ended: Callable[[], bool] = lambda: False) -> None:
         """FFprobe, under a helper's rules, tries the addresses that the worker tries next.
 
         The app listens there and counts what arrives. This only makes sure that FFprobe ran and tried."""
@@ -293,8 +298,16 @@ class Supervisor:
         tries = [(address, self.start([str(self.programs / "ffprobe"), "-hide_banner", "-v", "error", address], None,
                                       env=tool_environment(self.staging), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE))
                  for address in addresses]
+        until = time.monotonic() + 20
         for address, child in tries:
-            said = child.communicate(timeout=20)[1].decode("utf-8", "replace")
+            while child.poll() is None:
+                if ended():
+                    self.finish(REFUSED)
+                if time.monotonic() >= until:
+                    raise Refused("the test of the rules for helper programs took too long")
+                time.sleep(0.02)
+            with child.stderr:
+                said = child.stderr.read(4096).decode("utf-8", "replace")
             with self.lock:
                 self.children.remove(child)
             if child.returncode == 0 or address not in said:
@@ -324,11 +337,12 @@ class Supervisor:
         resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         os.umask(0o077)
-        self.take_temporary(ended=lambda: bool(queue.control([], 1, 0)))
+        gone = lambda: bool(queue.control([], 1, 0))  # noqa: E731
+        self.take_temporary(ended=gone)
         testing = self.command[1:2] == ["--confined-test"]
         network = testing or Path(self.command[0]).name == "yt-dlp"  # FFprobe needs none
         if testing:
-            self.test_a_helper(json.loads(self.command[2]))
+            self.test_a_helper(json.loads(self.command[2]), gone)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(self.egress))
         server.listen(16)
