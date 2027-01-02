@@ -7,7 +7,9 @@ import hashlib
 import io
 import lzma
 import os
+import socket
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -244,6 +246,74 @@ def test_the_start_file_names_our_copies_and_follows_their_version(computer, mon
 
 
 @pytest.fixture
+def site(monkeypatch):
+    """A server on this computer in the place of the real one. Returns the changeable reply and the requests."""
+    import catalogue_https
+    listener, told = socket.create_server(("127.0.0.1", 0)), {"reply": b"", "asked": []}
+
+    def serve():
+        while True:
+            try:
+                client, _ = listener.accept()
+            except OSError:
+                return
+            with client:
+                told["asked"].append(client.recv(4096).split(b"\r\n", 1)[0].decode())
+                client.sendall(told["reply"])
+
+    def connect(self):
+        told["host"] = self.host
+        self.sock = socket.create_connection(listener.getsockname(), timeout=5)
+    monkeypatch.setattr(catalogue_https._PinnedHTTPS, "connect", connect)
+    threading.Thread(target=serve, daemon=True).start()
+    yield told, f"http://127.0.0.1:{listener.getsockname()[1]}/aria2c.xz"
+    listener.close()
+
+
+def answer(status, body=b"", *more):
+    return b"\r\n".join([f"HTTP/1.1 {status}".encode(), *more, f"Content-Length: {len(body)}".encode(), b"", body])
+
+
+def test_the_real_request_brings_the_program(computer, site):
+    told, _ = site
+    told["reply"] = answer("200 OK", computer[1]["body"])
+    assert open(link_tools.fetch("aria2c"), "rb").read() == PROGRAM
+    assert told["host"] == "raw.githubusercontent.com"
+    assert told["asked"] == [f"GET /gmanldn/smoothcast/{'c' * 40}/x86_64/aria2c.xz HTTP/1.1"]
+
+
+@pytest.mark.parametrize("status", ["301 Moved", "302 Found", "307 Temporary Redirect", "308 Permanent Redirect"])
+def test_a_redirect_is_not_followed(computer, site, status):
+    told, elsewhere = site
+    told["reply"] = answer(status, computer[1]["body"], b"Location: " + elsewhere.encode())
+    with pytest.raises(link_tools.FetchError, match="could not download aria2c"):
+        link_tools.fetch("aria2c")
+    assert len(told["asked"]) == 1 and link_tools.own("aria2c") is None
+
+
+@pytest.mark.parametrize("reply", [answer("404 Not Found", b"none"), b"not HTTP at all\r\n\r\n", b""])
+def test_any_other_answer_is_one_plain_message(computer, site, reply):
+    site[0]["reply"] = reply
+    with pytest.raises(link_tools.FetchError, match="could not download aria2c"):
+        link_tools.fetch("aria2c")
+    assert link_tools.own("aria2c") is None
+
+
+def test_only_a_public_address_is_asked(computer, monkeypatch):
+    import catalogue_https
+    real, tried = catalogue_https.resolve_public, []
+
+    def private(host, port):
+        tried.append(host)
+        return real(host, port, lambda *_a, **_k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.9", port))])
+    monkeypatch.setattr(catalogue_https, "resolve_public", private)
+    monkeypatch.setattr(catalogue_https.socket, "socket", lambda *_a: pytest.fail("connected"))
+    with pytest.raises(link_tools.FetchError, match="could not download aria2c"):
+        link_tools.fetch("aria2c")
+    assert tried == ["raw.githubusercontent.com"]
+
+
+@pytest.fixture
 def equipped(computer, monkeypatch, tmp_path):
     """A computer with every system program. Returns its start file and the system's program of a name."""
     _, _, opener = computer
@@ -254,7 +324,7 @@ def equipped(computer, monkeypatch, tmp_path):
         (folder / name).write_bytes(b"the system's " + name.encode())
         (folder / name).chmod(0o755)
     monkeypatch.setattr(link_tools.shutil, "which", lambda name: str(folder / name) if name in link_tools.PACKAGES else None)
-    monkeypatch.setattr(link_tools.urllib.request, "urlopen", lambda request, timeout: opener(request.full_url, timeout))
+    monkeypatch.setattr(link_tools, "_open", opener)
     monkeypatch.setattr(link_provision, "wrapper_path", lambda: config / "link-sandbox")
     monkeypatch.setattr(link_provision.link_ubuntu_limit, "namespace_block", lambda: "")
     monkeypatch.setattr(link_provision.link_ubuntu_limit, "helper", lambda *, peer: None)
@@ -322,11 +392,11 @@ def test_a_worker_set_up_with_the_systems_slirp4netns_moves_to_ours_by_itself(co
     assert unchanged() and len(web["asked"]) == 1 and link_auto.status()["state"] == "ready"
     now[0], web["body"] = now[0] + 600, good
 
-    def begins(request, timeout):
+    def begins(url, timeout):
         room.downloading = True
-        return opener(request.full_url, timeout)
+        return opener(url, timeout)
     with monkeypatch.context() as patch:
-        patch.setattr(link_tools.urllib.request, "urlopen", begins)
+        patch.setattr(link_tools, "_open", begins)
         keeper.step()
     assert unchanged() and link_tools.own("slirp4netns") is None  # the download that began goes first
     room.downloading = False

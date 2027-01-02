@@ -178,7 +178,7 @@ UNMIGRATED_REASONS = {
     "server.py": "local HLS file server; inbound only, urlsplit used for path parsing and nothing is fetched (audited #2890)",
     "streamer.py": "only HTTPConnection is a health probe of the fixed 127.0.0.1 HLS port (int); no user URL",
     "lan_entry_check.py": "installer probe of the one selected room: the URL must be a private RFC 1918 IPv4 literal (PRIVATE_NETWORKS, no names, no credentials, path or query), the entry name must resolve exclusively to that address, http.client follows no redirects (#3747)",
-    "link_tools.py": "fixed https address of one exact commit of this repository, no user-supplied URL; size and SHA-256 pinned in scripts/link_tools.json, nothing else is kept (#9905)",
+    "link_tools.py": "fixed https address of one exact commit of this repository, no user-supplied URL, over catalogue_https's pinned public-only connection without redirects or a proxy; size and SHA-256 pinned in scripts/link_tools.json, nothing else is kept (#9905)",
     "link_acquisition.py": "sandboxed worker with its own link_egress policy (#588)",
     "native_youtube.py": "PyChromecast 13 lounge posts go to the fixed https YouTube URLs built into casttube, with a request timeout; no user-supplied URL (#9814)",
     "mesh_service.py": "inbound qualified-worker service on the trusted mesh; opens no outbound URL (audited #2890)",
