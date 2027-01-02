@@ -50,7 +50,7 @@ An anchor `json:a.b=value` is a key path in a JSON file.
 
 | File | Anchors | Change when GTK goes | Instead |
 |---|---|---|---|
-| `.github/workflows/package.yml` | `Install Homebrew Python and FFmpeg`, `brew install python ffmpeg` | DONE in source: native packaging uses ordinary isolated venv | native macOS artifact qualification pending |
+| `.github/workflows/package.yml` | `Install Homebrew Python`, `brew install python` | DONE in source: native packaging uses ordinary isolated venv | native macOS artifact qualification pending |
 | `setup/bootstrap.py` | `_MACOS_CORE`, `def macos_packages` | DONE in source: only Python and FFmpeg | Native macOS qualification pending |
 | `setup/macsetup.sh` | `Homebrew installer` | none (it only acquires Python) | unchanged |
 | `setup/launch.py` | `SMOOTHCAST_NATIVE_PREFIX`, `prefix / "bin"` | DONE (#3128): the `GI_TYPELIB_PATH`/`PYGI_DLL_PATH` exports and the `GUI_CHECK` runtime clause are removed | KEEP the Homebrew `bin`/`sbin` PATH prefix: the source-install daemon finds `ffmpeg` and `ffprobe` through it, and a Finder-launched app otherwise has only `/usr/bin:/bin`. When `native_runtime` goes, derive the prefix from `brew --prefix` or the two standard prefixes (`_runtime_environment_for` already falls back to them). Leased by #3374 and the launcher PRs: do not edit from this plan's PR |
