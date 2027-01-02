@@ -25,7 +25,7 @@ jobs:
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {fetch-depth: 0, ref: '2d415082d5225fd35259c8d53d57209f123c37ae'}
+        with: {fetch-depth: 0, ref: 'f32b25f76d1d45e8c9f411524a462044792caee7'}
       - run: git rev-parse HEAD
       - if: matrix.old
         run: git checkout $(git merge-base HEAD origin/develop) -- src && git status --short | head -20
@@ -64,7 +64,7 @@ jobs:
            ("delay", S, "NAME_SECONDS = 5 ", "NAME_SECONDS = 0 ", 0),
            ("exact quiz routes", Q, "return rest in _POSTS or (", "return True or (", 0),
            ("quiz POST only", P, 'startswith("/superquiz/") and self.command == "POST":', 'startswith("/superquiz/"):', 0),
-           ("file size", S, "MAX_BYTES = 256", "MAX_BYTES = 128", 0),
+           ("file size", S, "MAX_BYTES = 256", "MAX_BYTES = 64", 0),
            ("name as saved", S, '"name": _saved_name(one.name)', '"name": one.name', 0),
            ("none", S, "FORMAT = 1", "FORMAT = 1 ", 0),
           ]
@@ -80,10 +80,10 @@ jobs:
                   failed = sorted({re.sub(r"\[.*| - .*", "", l.split("::")[1]) for l in out.stdout.splitlines() if l.startswith("FAILED")})
                   tail = out.stdout.strip().splitlines()[-1]
               except subprocess.TimeoutExpired:
-                  failed, tail = ["timeout"], "timeout"
+                  failed, tail = None, "TIMEOUT"
               finally:
                   open(path, "w", encoding="utf-8").write(text)
-              ok = bool(failed) != (name == "none")
+              ok = failed is not None and bool(failed) != (name == "none")
               bad += not ok
-              print("MUTANT", "as expected" if ok else "SURVIVED", "|", name, "|", tail, "|", failed, flush=True)
+              print("MUTANT", "as expected" if ok else "NOT AS EXPECTED", "|", name, "|", tail, "|", failed, flush=True)
           sys.exit(bool(bad))
