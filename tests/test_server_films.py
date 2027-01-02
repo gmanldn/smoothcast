@@ -904,3 +904,30 @@ def test_nobody_can_fetch_or_share_it_as_a_file(room, fake, server):
     path, = room.host.queue
     assert media_index.content_key(path) is None and queue_metadata.file_fingerprint(path) is None
     assert portal_screen_lyrics.local_lyrics(path) == {"state": "missing"}
+
+
+def test_server_answers_during_decoder_retry_then_goes_away_again():
+    from media_servers_http import ServerError
+
+    def ask(first, count, seconds):
+        if not available:
+            raise ServerError("offline")
+        return b"x" * count, 1024 * 1024
+
+    said = []
+    now = 0.0
+    feed = server_film_play.Feed(1024 * 1024, ask, clock=lambda: now)
+    source = server_film_play.CastSource(feed, "Film", 0, lambda: None)
+    with source.starting_decoder(said.append):
+        available = False
+        with pytest.raises(growing_file.Stalled):
+            source.read(0, 10)
+        now += server_film_play.REST + 1
+        available = True
+        assert source.read(0, 10) == b"x" * 10
+    assert said == []
+    available = False
+    for _ in range(2):
+        with pytest.raises(growing_file.Stalled):
+            source.read(feed.total - 10, 10)
+    assert said == [server_film_play.LOST]
