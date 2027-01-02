@@ -20,8 +20,6 @@ on:
       - src/frozen_runtime.py
       - src/link_*.py
       - src/media_tools.py
-  push:
-    branches: [sc/issue-10800-mac-youtube]  # temporary
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,6 +55,8 @@ jobs:
           .packaging-venv/bin/python -m pip install -e '.[packaging,dev]'
           .packaging-venv/bin/python scripts/ci/build_quickjs.py build/quickjs
           .packaging-venv/bin/python -m pytest -q -rs tests/test_link_sandbox_macos.py tests/test_macos_ffmpeg.py
+          PATH="$PWD/build/macos-ffmpeg:$PATH" SMOOTHCAST_REAL_FFMPEG=1 .packaging-venv/bin/python -m pytest -q -rs \
+            tests/test_subtitle_pictures.py tests/test_hdr_tonemap.py tests/test_video_policy_ffmpeg.py
           .packaging-venv/bin/python scripts/build_release.py
           .packaging-venv/bin/python scripts/ci/archive_frozen_artifact.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
