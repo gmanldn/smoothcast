@@ -24,7 +24,8 @@ JS = r"""
       const source=sources[name],pill=source.pill;
       if(!pill)continue;
       const on=!off.has(name),shown=source.panel&&!source.panel.hidden;
-      const rows=shown&&source.out?source.out.querySelectorAll("li.queue-item").length:0;
+      // Music and books found as magnets are listed below YouTube, and still count here.
+      const rows=shown&&source.out?(name==="magnet"&&globalThis.scFindAll?.("li.queue-item")||source.out.querySelectorAll("li.queue-item")).length:0;
       const text=source.status?.textContent||"";
       let state="idle",note="",tip="Search "+source.label+" now. SmartFind includes it.";
       if(!on){state="off";tip="SmartFind skips "+source.label+". Select to include it again and search it now."}

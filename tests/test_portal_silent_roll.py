@@ -2,13 +2,15 @@
 import json
 import shutil
 import subprocess
+from http.client import HTTPConnection
+from types import SimpleNamespace
 
 import pytest
 
 import portal
 import portal_pane_builds
 import portal_page_js
-from test_portal import PortalRig
+from test_portal import PortalRig, login
 
 
 def test_pane_builds_are_stable_complete_and_ignore_script_and_style(monkeypatch):
@@ -49,6 +51,40 @@ def test_config_and_page_publish_the_same_fingerprints():
         rig.close()
 
 
+def test_every_answer_a_page_gets_first_after_a_restart_names_the_changed_panes():
+    """A restart ends every session, so a 401 is what tells an open page about the update (#8352)."""
+    rig = PortalRig()
+    try:
+        for path in ("/api/session", "/api/status", "/api/events", "/api/update"):
+            status, body, _ = rig.request("GET", path)
+            assert status == 401, (path, status)
+            assert json.loads(body)["pane_builds"] == portal_pane_builds.pane_builds(), path
+        _, _, cookie = login(rig)
+        status, body, _ = rig.request("GET", "/api/session", cookie=cookie)
+        assert status == 200 and json.loads(body)["pane_builds"] == portal_pane_builds.pane_builds()
+    finally:
+        rig.close()
+
+
+@pytest.mark.parametrize("state, told", [("restarting", True), ("current", False), (None, False)])
+def test_an_open_page_hears_that_an_update_closes_the_room_and_a_plain_stop_says_nothing(state, told):
+    rig = PortalRig()
+    connection = HTTPConnection("127.0.0.1", rig.port, timeout=10)
+    try:
+        _, _, cookie = login(rig)
+        rig.server.update_runner = SimpleNamespace(snapshot=lambda: {"state": state}) if state else None
+        connection.request("GET", "/api/events", headers={"Host": rig.host, "Cookie": cookie})
+        response = connection.getresponse()
+        assert response.status == 200
+        rig.server.stopping.set()
+        text = response.read().decode()
+        assert "event: state" in text
+        assert ("event: restarting" in text) is told
+    finally:
+        connection.close()
+        rig.close()
+
+
 HARNESS = r"""
 const assert = require("node:assert/strict");
 const PAGE_BUILD="old",CLIENT_SCHEMA=1;
@@ -66,7 +102,8 @@ const document={getElementById(id){
   return elements.get(id);
 }};
 const location={reload(){reloads++}};
-const sessionStorage={setItem:(k,v)=>{flag=k+"="+v},getItem:()=>null};
+const stored=new Map();
+const sessionStorage={setItem:(k,v)=>{flag=k+"="+v;stored.set(k,v)},getItem:()=>null};
 const window={scBootReady(){},scBootShow(){splashes++},scSaveDrafts(){saves++},scHasDrafts:()=>false};
 const roomEvents={stop(){}};
 function stopPlayhead(){}
@@ -74,11 +111,11 @@ async function syncRemoteWakeLock(){}
 """
 
 
-def _run_checked(checks):
+def _run_checked(checks, script=None):
     if not shutil.which("node"):
         pytest.skip("requires Node.js")
     source = portal_page_js.JS
-    script = source[source.index("function showUpdateNotice(){"):source.index("const clientHeaders=")]
+    script = script or source[source.index("function showUpdateNotice(){"):source.index("const clientHeaders=")]
     subprocess.run(["node", "-"], input=HARNESS + script + checks, check=True, text=True, timeout=60)
 
 
@@ -91,6 +128,7 @@ assert.equal(reloads,1);assert.equal(saves,1);assert.equal(flag,"sc_silent_roll=
 assert.equal(splashes,0);assert.equal(stalePage,false);
 assert.equal(document.getElementById("updateNotice").hidden,true);
 assert.equal(reloadForChangedBuild(data),true);assert.equal(reloads,1); // once
+assert.match(stored.get("sc_same_pane"),/^at:\d+$/); // #8352: the next document does not cover the room
 """)
 
 
@@ -99,6 +137,7 @@ def test_changed_viewed_pane_or_core_keeps_the_notice():
 blade="audioPanel";
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:"v1"}}),true);
 assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
+assert.equal(stored.has("sc_same_pane"),false); // a changed pane may still need the splash
 assert.equal(document.getElementById("updateNotice").hidden,true);
 """)
     _run_checked(r"""
@@ -106,6 +145,108 @@ blade="videoPanel";
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c2",audioPanel:"a1",videoPanel:"v1"}}),true);
 assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
 """)
+
+
+def test_a_refused_request_that_is_the_first_news_of_an_update_looks_at_the_pane_too():
+    """An open page posts within a second of the restart, often before it polls (#8352)."""
+    _run_checked(r"""
+blade="videoPanel";
+const refusal={code:"client_reload_required",build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:"v1"}};
+showUpdateNotice(refusal);
+assert.equal(reloads,1);assert.match(stored.get("sc_same_pane"),/^at:\d+$/);assert.equal(stalePage,false);
+""")
+    _run_checked(r"""
+blade="audioPanel";
+showUpdateNotice({code:"client_reload_required",build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGED"}});
+assert.equal(reloads,1);assert.equal(stored.has("sc_same_pane"),false);assert.equal(stalePage,true);
+""")
+
+
+PRESS = r"""
+const refused=(pane,path)=>{
+  stored.clear();stalePage=false;silentRoll=false;blade="videoPanel";
+  showUpdateNotice({code:"client_reload_required",build:"new",client_schema:1,
+    pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:pane}},path);
+  return stored.has("sc_press_lost");
+};
+"""
+
+
+def test_a_press_refused_just_before_the_refresh_is_remembered_and_nothing_else_is():
+    _run_checked(PRESS + r"""
+for(const pane of ["v1","CHANGED"])      // this pane unchanged, and changed: both refresh at once
+  for(const path of ["/api/action","/api/settings","/api/settings/tmdb","/api/link-jobs","/api/link-jobs/cancel","/api/room/rename","/api/subtitles/open"])
+    assert.equal(refused(pane,path),true,path);
+const before=reloads;
+for(const path of ["/api/search/youtube","/api/link-jobs/inspect","/api/find/watch","/api/find/playlist","/api/login","/api/transcript",undefined])
+  assert.equal(refused("v1",path),false,String(path));
+assert.ok(reloads>before);               // those refresh as well, and say nothing
+stored.clear();stalePage=true;           // the page's own request was refused first; the refresh is on its way
+showUpdateNotice({code:"client_reload_required"},"/api/action");assert.equal(stored.has("sc_press_lost"),true);
+window.scHasDrafts=()=>true;
+assert.equal(refused("v1","/api/action"),false);               // no refresh now: the error stays readable
+window.scHasDrafts=()=>false;
+stored.clear();stalePage=false;silentRoll=false;rollSilently();
+assert.equal(stored.has("sc_press_lost"),false);               // an ordinary quiet refresh
+""")
+
+
+def test_the_press_counts_from_when_it_was_sent_and_the_pages_own_requests_never_do():
+    """Starting a refresh makes the browser forget the press: then the answer came too late (#8352)."""
+    import js_slice
+    source = portal_page_js.JS
+    script = source[source.index("function showUpdateNotice(){"):source.index("const clientHeaders=")]
+    script += js_slice.functions(source, "retryAfterSeconds", "waitCopy", "post")
+    _run_checked(r"""
+const csrf="room",clientHeaders={},STALE_PAGE_COPY="stale",REPEAT_STALE_COPY="again",FAILED_REQUEST_COPY="failed";
+const clearTimeout=()=>{};
+const active=on=>Object.defineProperty(globalThis,"navigator",{configurable:true,value:{userActivation:{isActive:on}}});
+const answer=(async()=>({ok:false,status:409,json:async()=>({code:"client_reload_required",build:"new",client_schema:1,
+  pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:"v1"}})}));
+const fetch=async()=>{active(false);return answer()}; // the refresh begins while the press is on its way
+(async()=>{
+  blade="videoPanel";active(true);
+  await assert.rejects(post("/api/action",{}));assert.equal(stored.has("sc_press_lost"),true);
+  stored.clear();stalePage=false;silentRoll=false;active(false);
+  await assert.rejects(post("/api/action",{}));assert.equal(stored.has("sc_press_lost"),false); // no press
+  assert.ok(reloads>=2);
+})().catch(error=>{console.error(error);process.exitCode=1});
+""", script)
+
+
+def test_a_held_up_refresh_never_lends_its_same_pane_to_a_later_one():
+    _run_checked(r"""
+sessionStorage.removeItem=key=>stored.delete(key);
+blade="videoPanel";rollSilently();       // the browser does not get round to this reload
+assert.equal(stored.has("sc_same_pane"),true);
+showUpdateNotice();                      // later the pane on screen changes as well
+assert.equal(reloads,2);assert.equal(stored.has("sc_same_pane"),false);
+// Storage that refuses the first write leaves no half-set pair: the next document is an ordinary one.
+stored.clear();stalePage=false;silentRoll=false;
+const put=sessionStorage.setItem;
+sessionStorage.setItem=(key,value)=>{if(key==="sc_same_pane")throw Error("full");put(key,value)};
+rollSilently();assert.equal(reloads,3);assert.equal(stored.size,0);
+""")
+
+
+@pytest.mark.parametrize("silent, pane, expected", [
+    ("1", "NOW", True), ("1", "OLD", False), ("1", "yes", False), ("1", None, False), (None, "NOW", False)])
+def test_the_next_document_uses_the_same_pane_mark_once_and_only_while_it_is_fresh(silent, pane, expected):
+    page = portal._page().decode()
+    script = page.split('<script id="scBootInit">', 1)[1].split("</script>", 1)[0]
+    setup = f"const silent={json.dumps(silent)},pane={json.dumps(pane)};" + r"""
+const assert=require("node:assert/strict"),added=[],stored=new Map();
+if(silent)stored.set("sc_silent_roll",silent);
+if(pane)stored.set("sc_same_pane",pane==="NOW"?"at:"+Date.now():pane==="OLD"?"at:"+(Date.now()-60000):pane);
+const sessionStorage={getItem:k=>stored.get(k)??null,removeItem:k=>stored.delete(k)},localStorage={getItem:()=>null};
+const classList={add:name=>added.push(name),remove(){}};
+const document={documentElement:{classList,setAttribute(){}},getElementById:()=>null,addEventListener(){}};
+const window={addEventListener(){}},setTimeout=()=>0,clearTimeout=()=>{};
+"""
+    checks = f"\nassert.equal(added.includes('sc-same-pane'),{json.dumps(expected)});assert.equal(stored.size,0);"
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js")
+    subprocess.run(["node", "-"], input=setup + script + checks, check=True, text=True, timeout=60)
 
 
 def test_missing_or_partial_fingerprints_are_treated_as_changed():

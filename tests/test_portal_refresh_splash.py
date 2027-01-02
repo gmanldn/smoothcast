@@ -13,6 +13,7 @@ JS = (ROOT / "src/portal_page_js.py").read_text(encoding="utf-8")
 # The standalone gate must exercise the same extracted build/fingerprint code
 # as the served page, rather than leave unresolved JavaScript placeholders.
 for marker, module in (("PANE_FINGERPRINT_JS", "portal_pane_fingerprint_js"),
+                       ("REFRESH_CARRY_JS", "portal_page_refresh_carry_js"),
                        ("PAGE_BUILD_JS", "portal_page_build_js"),
                        ("RATE_LIMIT_JS", "portal_rate_limit_js")):
     fragment = runpy.run_path(str(ROOT / "src" / (module + ".py")))["SCRIPT"]

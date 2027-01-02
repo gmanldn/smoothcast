@@ -106,6 +106,26 @@ bounce, exact-SHA acknowledgement and flicker-free browser acceptance remain
 open under #3877, #3021 and #1245. Do not relabel the running build merely
 because an update was discovered.
 
+## Owner decision: automatic restarts are grouped (January 2027, #10845)
+
+An automatic update restart happens at most once every 30 minutes and installs the newest
+version. This replaces "about 30 seconds after becoming ready" above for updates that restart
+SmoothCast. Looking for updates, downloading and preparing them, and updates that need no
+restart are unchanged. So are the fences for playback, transfers and open pages.
+
+- **No wait for a person.** A press on "Restart now" restarts as soon as the other fences allow,
+  and does not move the 30 minutes.
+- **What is counted.** The bounce receipt (`service-bounce.json`) keeps when the last automatic
+  restart was claimed and from which builds, so the time survives every restart. It counts only
+  when a different build runs now: an update that was refused or rolled back delays nothing.
+- **Never stuck.** A missing or damaged record, a time in the future (a clock that jumped) and a
+  repair of the already selected build do not wait.
+- While it waits, the status says `bounce_blocked: grouped`, and the host's button says "Restart
+  now". An open page's hour (#9009) runs at the same time, not afterwards.
+
+This lives in `auto_update.automatic_install_waits` and `PersistentStageRunner`. The timer of an
+installation without the boot service never restarts a running SmoothCast, so it has no wait.
+
 ## Owner clarification: automatically rolling independent services (5 December 2026, #3985)
 
 This is the target contract and supersedes manual-confirmation wording for
