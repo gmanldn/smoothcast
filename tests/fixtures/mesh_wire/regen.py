@@ -68,6 +68,9 @@ def rpc_requests() -> dict[str, tuple[str, dict]]:
         "share-transfer": ("share_transfer", {
             **envelope, "hello": _hello("mesh.share.revocation.v1"),
             "msg": share_messages()["ticket"]}),
+        "public-metadata": ("public_metadata", {
+            **envelope, "hello": _hello("mesh.metadata.public.v1"),
+            "msg": {"v": 1, "want": [["apple:movie:123", ["artwork", "description"]]]}}),
     }
 
 
@@ -92,6 +95,11 @@ def rpc_replies() -> dict[str, dict]:
                             "reply": {"ok": True, "verdict": "accepted"}},
         "share-transfer": {**identity, "hello": _hello("mesh.share.revocation.v1"),
                            "reply": {"ok": True, "verdict": "ticket", "request": TOKEN}},
+        "public-metadata": {**identity, "hello": _hello("mesh.metadata.public.v1"),
+                            "reply": {"state": "ready", "offers": [["apple:movie:123", (
+                                '{"fields":{"description":{"confidence":0.99,"expires_at":1702592000,'
+                                '"observed_at":1700000000,"source":"Apple","value":"Public synopsis."}},'
+                                '"identity_id":"apple:movie:123","version":1}')]]}},
     }
 
 
