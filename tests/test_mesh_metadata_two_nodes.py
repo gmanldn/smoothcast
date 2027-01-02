@@ -130,12 +130,13 @@ def test_a_film_learned_from_the_other_computer_survives_a_restart_with_its_age(
     assert record["observed_at"] == own_seen and record["expires_at"] == own_seen + TTL
 
     # The restarted node joins again and nothing about the age moves.
-    a, b = node(tmp_path, "alpha", a_path), node(tmp_path, "beta", b_path)
+    looked = []
+    a, b = node(tmp_path, "alpha", a_path), node(tmp_path, "beta", b_path, looked)
     try:
         assert a.start() and b.start()
         link(a, b)
-        assert wait_for(lambda: a.node_id in b.metadata_bridge._peers)
-        time.sleep(1.0)
+        # One exchange with a computer at a time: the second look means the first is over.
+        assert wait_for(lambda: a.node_id in b.metadata_bridge._peers and len(looked) >= 2)
     finally:
         a.stop()
         b.stop()
