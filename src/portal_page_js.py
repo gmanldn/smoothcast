@@ -1714,6 +1714,23 @@ function hostLinkReadiness(state){
   };
   return "Local downloads: YouTube — "+describe("youtube")+" · BitTorrent — "+describe("magnet");
 }
+function torrentRuntimeText(state, explanation=""){
+  if(!state)return "Connection interrupted — live search and download readiness are unknown. Configuration below is last known.";
+  const search=state.magnet_search_available===true?"Available":state.magnet_search_available===false?"Unavailable":"Not yet confirmed";
+  const capable=state.link_capabilities?.magnet;
+  const worker=state.link_storage_available===false?"Storage unavailable":capable===true?"Ready":capable===false?"Unavailable":"Not yet confirmed";
+  return "Title search: "+search+". Download worker: "+worker+"."+((worker==="Unavailable"||worker==="Storage unavailable")&&explanation?" "+explanation:"");
+}
+function renderTorrentReadiness(state){
+  const line=$("torrentRuntimeStatus");if(!line)return;
+  const why=state?.link_storage_available===false?"Check download storage on the host.":
+    state?.link_capabilities?.magnet===false?linkWorkerExplanation("magnet"):"";
+  const text=torrentRuntimeText(state,why);
+  if(line.textContent!==text)line.textContent=text;
+  line.dataset.tone=state?.magnet_search_available===false||state?.link_storage_available===false||state?.link_capabilities?.magnet===false?"bad":
+    state?.magnet_search_available===true&&state?.link_capabilities?.magnet===true?"good":"idle";
+}
+window.scTorrentReadiness=renderTorrentReadiness;
 function renderHostLinkReadiness(state){
   const label=$("hostLinkLiveStatus");
   if(!label)return;
