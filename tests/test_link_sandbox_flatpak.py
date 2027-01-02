@@ -180,3 +180,51 @@ def test_the_manifest_brings_the_whole_worker():
     assert "--env=TMPDIR=/var/tmp" in manifest["finish-args"]
     wheels = (MANIFEST.parent / "requirements.lock.txt").read_text(encoding="utf-8")
     assert "yt-dlp==" in wheels and "yt-dlp-ejs==" in wheels
+
+
+@pytest.fixture
+def scratch(monkeypatch, tmp_path):
+    import tempfile
+
+    import flatpak_scratch
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setattr(flatpak_scratch, "_held", [])
+    yield flatpak_scratch
+    for number in flatpak_scratch._held:
+        os.close(number)
+
+
+def test_a_run_has_its_own_temporary_folder_and_the_next_one_clears_it(scratch, tmp_path):
+    import tempfile
+    (tmp_path / "other").write_text("", encoding="ascii")
+    (tmp_path / "smoothcast-run-linkaaaa").symlink_to(tmp_path)
+    first = scratch.begin(tmp_path)
+    (first / "sc-captions-1").mkdir()
+    assert tempfile.gettempdir() == os.environ["TMPDIR"] == str(first)
+    assert scratch.clear(tmp_path) == 0 and first.is_dir()          # it still runs
+    os.close(scratch._held.pop())                                    # it was killed
+    second = scratch.begin(tmp_path)
+    assert not first.exists() and second.is_dir()
+    assert (tmp_path / "other").exists() and (tmp_path / "smoothcast-run-linkaaaa").is_symlink()
+
+
+def test_a_folder_stays_while_a_program_of_that_run_still_works(scratch, tmp_path):
+    first = scratch.begin(tmp_path)
+    child = subprocess.Popen([sys.executable, "-c", "print(1, flush=True); import time; time.sleep(60)"], stdout=subprocess.PIPE)
+    try:
+        assert child.stdout.readline()
+        os.close(scratch._held.pop())
+        assert scratch.clear(tmp_path) == 0 and first.is_dir()
+    finally:
+        child.kill()
+        child.communicate(timeout=20)
+    assert scratch.clear(tmp_path) == 1 and not first.exists()
+
+
+def test_a_folder_without_its_lock_goes_only_when_it_is_not_new(scratch, tmp_path):
+    made = tmp_path / "smoothcast-run-abcd1234"
+    made.mkdir()
+    assert scratch.clear(tmp_path) == 0
+    os.utime(made, (1, 1))
+    assert scratch.clear(tmp_path) == 1

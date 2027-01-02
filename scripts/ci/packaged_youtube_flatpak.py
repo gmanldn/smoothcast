@@ -36,7 +36,8 @@ from packaged_youtube import ADDRESS, command, need, wait
 APP = "io.github.gmanldn.SmoothCast"
 DATA = Path.home() / ".var/app" / APP
 STEPS = ("plain_install_brings_everything", "ready_without_setup", "search_finds_the_film", "cancel_ends_everything",
-         "pasted_link_reaches_up_next", "magnets_are_not_offered", "attacks", "refusals", "disk", "parent_killed", "app_killed")
+         "pasted_link_reaches_up_next", "magnets_are_not_offered",
+         "leftovers_are_cleared", "attacks", "refusals", "disk", "parent_killed", "app_killed")
 OURS = re.compile(rb"/app/bin/yt-dlp|/app/bin/qjs|/app/bin/ffprobe|scripts/link-sandbox")
 
 
@@ -176,6 +177,18 @@ class Check(packaged_youtube.Check):
              and not found["link_capabilities"].get("magnet") and not found["magnet_search_available"], str(found))
         self.room.__exit__()
         need(wait(lambda: not running(), 20), f"left after the app ended: {running()}")
+
+    def leftovers_are_cleared(self) -> None:
+        """The last step killed the app, so its temporary folder is still there. The next start removes only that."""
+        place = DATA / "cache/tmp"
+        left, other = {path.name for path in place.glob("smoothcast-run-*")}, place / "not-ours"
+        other.write_text("kept", encoding="ascii")
+        need(len(left) == 1, f"expected the killed run's folder alone: {sorted(path.name for path in place.iterdir())}")
+        with Room() as room:
+            now = {path.name for path in place.glob("smoothcast-run-*")}
+            self.facts["temporary folders"] = {"left": sorted(left), "at the next start": sorted(now)}
+            need(len(now) == 1 and not now & left and other.exists(), f"left {left}, now {now}; {room.log()}")
+        other.unlink()
 
     # From here a hostile program is the app's yt-dlp.
 
