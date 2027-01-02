@@ -133,6 +133,18 @@ def test_too_little_disk_space_is_said_plainly(computer, monkeypatch):
     assert computer[1]["asked"] == []
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write everywhere")
+def test_a_folder_that_cannot_be_used_is_named_and_not_the_internet(computer, tmp_path):
+    _, web, opener = computer
+    (tmp_path / "data").mkdir(mode=0o500)
+    with pytest.raises(link_tools.FetchError) as caught:
+        link_tools.fetch("aria2c", opener=opener)
+    assert str(link_tools.root()) in str(caught.value) and "permissions" in str(caught.value)
+    assert "internet" not in str(caught.value) and web["asked"] == []
+    (tmp_path / "data").chmod(0o700)
+    assert link_tools.fetch("aria2c", opener=opener)
+
+
 def test_a_disk_that_fills_up_while_saving_is_not_blamed_on_the_internet(computer, monkeypatch):
     def full(*_args):
         raise OSError(errno.ENOSPC, "No space left on device")

@@ -1,6 +1,7 @@
 """Magnet downloads set themselves up, repair themselves and never loop (#10788)."""
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import link_auto
@@ -188,6 +189,21 @@ def test_a_start_keeps_search_and_youtube_when_downloads_cannot_work_yet(compute
     computer.absent = []
     assert start() == (True, [False, True, False])
     assert link_auto.status()["state"] == "failed"
+
+
+@pytest.mark.parametrize("peer", [True, None])
+def test_check_again_on_a_slow_connection_does_not_hold_up_search_and_youtube(monkeypatch, peer):
+    free = []
+
+    def slow(_names):
+        room = threading.Thread(target=lambda: free.append(link_setup._LOCK.acquire(timeout=5) and not link_setup._LOCK.release()))
+        room.start()
+        room.join(10)
+        raise link_tools.FetchError("still no connection")
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    monkeypatch.setattr(link_setup.link_ubuntu_limit, "namespace_block", lambda: "")
+    monkeypatch.setattr(link_tools, "fetch_missing", slow)
+    assert link_setup.setup_and_qualify(peer=peer) == (False, "still no connection") and free == [True]
 
 
 def test_settings_show_what_smoothcast_does_by_itself(monkeypatch):

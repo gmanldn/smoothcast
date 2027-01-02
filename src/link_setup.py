@@ -114,13 +114,13 @@ def setup_and_qualify(*, peer=None) -> tuple[bool, str]:
 
     if peer is True and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
         return False, "Custom isolation launcher configured; qualify its BitTorrent worker separately."
+    block = link_ubuntu_limit.namespace_block()
+    if not block:
+        try:  # before the lock: a slow connection must not keep the room from preparing search and YouTube
+            link_tools.fetch_missing(link_tools.OWN if peer is True else ("bwrap",))
+        except link_tools.FetchError as exc:
+            return False, str(exc)
     with _LOCK:
-        block = link_ubuntu_limit.namespace_block()
-        if not block:
-            try:
-                link_tools.fetch_missing(link_tools.OWN if peer is True else ("bwrap",))
-            except link_tools.FetchError as exc:
-                return False, str(exc)
         if peer is True and not block:  # else no package can help
             link_auto.choose_http(False)
             missing = link_acquisition.peer_engine_preflight(link_acquisition.CommandProvider())
