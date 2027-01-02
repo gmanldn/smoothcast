@@ -111,11 +111,11 @@ async function syncRemoteWakeLock(){}
 """
 
 
-def _run_checked(checks):
+def _run_checked(checks, script=None):
     if not shutil.which("node"):
         pytest.skip("requires Node.js")
     source = portal_page_js.JS
-    script = source[source.index("function showUpdateNotice(){"):source.index("const clientHeaders=")]
+    script = script or source[source.index("function showUpdateNotice(){"):source.index("const clientHeaders=")]
     subprocess.run(["node", "-"], input=HARNESS + script + checks, check=True, text=True, timeout=60)
 
 
@@ -194,7 +194,10 @@ assert.equal(stored.has("sc_press_lost"),false);               // an ordinary qu
 def test_the_press_counts_from_when_it_was_sent_and_the_pages_own_requests_never_do():
     """Starting a refresh makes the browser forget the press: then the answer came too late (#8352)."""
     import js_slice
-    _run_checked(js_slice.functions(portal_page_js.JS, "showUpdateNotice", "retryAfterSeconds", "waitCopy", "post") + r"""
+    source = portal_page_js.JS
+    script = source[source.index("function showUpdateNotice(){"):source.index("const clientHeaders=")]
+    script += js_slice.functions(source, "retryAfterSeconds", "waitCopy", "post")
+    _run_checked(r"""
 const csrf="room",clientHeaders={},STALE_PAGE_COPY="stale",REPEAT_STALE_COPY="again",FAILED_REQUEST_COPY="failed";
 const clearTimeout=()=>{};
 const active=on=>Object.defineProperty(globalThis,"navigator",{configurable:true,value:{userActivation:{isActive:on}}});
@@ -208,7 +211,7 @@ const fetch=async()=>{active(false);return answer()}; // the refresh begins whil
   await assert.rejects(post("/api/action",{}));assert.equal(stored.has("sc_press_lost"),false); // no press
   assert.ok(reloads>=2);
 })().catch(error=>{console.error(error);process.exitCode=1});
-""")
+""", script)
 
 
 def test_a_held_up_refresh_never_lends_its_same_pane_to_a_later_one():
