@@ -481,3 +481,18 @@ def test_composite_keeps_the_byte_ceiling_and_drops_arrival_for_a_mesh_worker(tm
     with pytest.raises(links.LinkError):
         composite.acquire(source, tmp_path, None, None, None, byte_cap=1)
     assert len(calls) == 1
+
+
+def test_composite_hands_the_peer_counts_to_this_computers_own_worker_only(tmp_path):
+    seen = []
+    local = NS(capabilities=lambda: {"magnet": True}, supports_peers=True,
+               acquire=lambda *a, **kw: seen.append(kw) or "done")
+    remote = NS(acquire=lambda *a: seen.append({}) or "done")
+    composite = app.CompositeProvider(local, remote)
+    source = links.Source("magnet", "a" * 40)
+    composite.acquire(source, tmp_path, None, None, None, peers=print)
+    local.supports_peers = False
+    composite.acquire(source, tmp_path, None, None, None, peers=print)
+    local.capabilities = dict
+    composite.acquire(source, tmp_path, None, None, None, peers=print)
+    assert seen == [{"peers": print}, {}, {}]

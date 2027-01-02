@@ -78,7 +78,7 @@ class Swarm:
         return magnet
 
     def run(self, tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-            retune=None, started=None):
+            retune=None, started=None, peers=None):
         self.needed.append(needed)
         if "--bt-metadata-only=true" in args:
             self.commands.append("metadata")
