@@ -47,7 +47,7 @@ class SessionMetrics:
         self._rebuffer_count = 0
         self._seen_playing = False
         self._stalled = False  # inside one rebuffer: its later samples are not new ones
-        self._sample: tuple[object, float] | None = None  # (status stamp, position) last compared
+        self._sample: tuple[int | float, float] | None = None  # (status stamp, position) last compared
         self._lag: float | None = None  # wall clock minus position while it plays steadily
         self._late: float | None = None  # a larger lag that the next sample must confirm
         self._seek_started: float | None = None
@@ -94,11 +94,13 @@ class SessionMetrics:
 
         One late sample is only a slow network or a busy computer; a picture that
         really stopped is still behind at the next one."""
-        if (stamp is None or isinstance(position, bool) or not isinstance(position, (int, float))
+        if (isinstance(stamp, bool) or not isinstance(stamp, (int, float))
+                or not 0 <= stamp < math.inf
+                or isinstance(position, bool) or not isinstance(position, (int, float))
                 or not math.isfinite(position)):
             return
-        if self._sample is not None and self._sample[0] == stamp:
-            return  # the same report delivered again says nothing new
+        if self._sample is not None and stamp <= self._sample[0]:
+            return  # repeated or older receiver reports are not new evidence
         if self._sample is not None and position < self._sample[1]:
             self.forget_position()  # someone moved back at the TV
         self._sample = (stamp, float(position))
