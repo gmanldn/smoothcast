@@ -38,6 +38,7 @@ import mesh_clients
 import mesh_heartbeat
 import mesh_http
 import mesh_membership as mem
+import mesh_metadata_bridge
 import mesh_model as mm
 import mesh_policy
 import mesh_roles
@@ -129,6 +130,9 @@ class MeshConfig:
     background_diagnostics: Callable[[], dict] | None = None
     share_worker: object | None = None
     share_attach: Callable[[object], None] | None = None
+    # Public catalogue facts (#10786). Both are called on a disk worker only.
+    metadata_cache: Callable[[], object | None] | None = None
+    metadata_consent: Callable[[], bool] = lambda: False
 
 
 class MeshService:
@@ -232,7 +236,9 @@ class MeshService:
                                 "acquire-" + kind + "-local" for kind in ("youtube", "magnet")
                                 if kind in cfg.link_acquisition_sources),
                                           *((mesh_share_bridge.HINT,)
-                                            if cfg.share_worker is not None or cfg.share_attach is not None else ())),
+                                            if cfg.share_worker is not None or cfg.share_attach is not None else ()),
+                                          *((mesh_metadata_bridge.HINT,)
+                                            if cfg.metadata_cache is not None else ())),
                             addresses=(cfg.bind_ip,))
         self.beacon = mb.Beacon(clock=loop, transport=self._transport, rng=rng, local=local,
                                 on_event=self._on_beacon,
@@ -277,6 +283,14 @@ class MeshService:
                 worker=cfg.share_worker)  # type: ignore[arg-type]
             if cfg.share_attach is not None:
                 cfg.share_attach(self.share_bridge)
+        self.metadata_bridge = None
+        if cfg.metadata_cache is not None:
+            self.metadata_bridge = mesh_metadata_bridge.MetadataBridge(
+                clock=loop, rpc=self.rpc, members=self.membership.members,
+                record=self.mesh_state.get, own=lambda: self.mesh_state.own,
+                version=own.version, call_soon=loop.call_soon_threadsafe,
+                cache=cfg.metadata_cache, consent=cfg.metadata_consent,
+                disabled=lambda node: self.replicator.config.disabled_caps_by_peer.get(node, frozenset()))
         self.roles = mesh_roles.PrimaryTracker(
             clock=loop, own_id=self.node_id, own_epoch=epoch,
             members=lambda: [(m.node_id, m.boot_id, m.boot_epoch, m.status == mem.SUSPECT)
@@ -361,6 +375,8 @@ class MeshService:
         self.roles.start()
         self.observer.start()
         self.acquisition_activity.start()
+        if self.metadata_bridge is not None:
+            self.metadata_bridge.start()
         self.heartbeat.start()
         assert self._loop is not None
         self._loop.call_later(CACHE_SAVE_S, self._save_cache)
@@ -383,6 +399,8 @@ class MeshService:
                     close_steps.append(self.acquisition_bridge.close)
                 if self.share_bridge is not None:
                     close_steps.append(self.share_bridge.close)
+                if self.metadata_bridge is not None:
+                    close_steps.append(self.metadata_bridge.close)
                 close_steps.extend((self.observer.close, self.roles.close,
                                     self.replicator.close, self.membership.close))
                 if self.feed is not None:

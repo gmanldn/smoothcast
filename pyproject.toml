@@ -453,6 +453,7 @@ py-modules = [
     "mesh_http",
     "mesh_library",
     "mesh_membership",
+    "mesh_metadata_bridge",
     "mesh_model",
     "mesh_playback_source",
     "mesh_policy",
