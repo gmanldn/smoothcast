@@ -167,7 +167,8 @@ def test_a_tool_that_fills_the_disk_is_stopped(monkeypatch, tmp_path):
     with pytest.raises(links.LinkError) as stopped:
         provider._run(sys.executable, ["-c", code], staging, lambda: False, lambda *_: None, time.monotonic() + 30)
     assert stopped.value.status == 507
-    assert 8 << 20 < (staging / "fill").stat().st_size < 300 << 20
+    # The limit is for everything in the folder, so the few bytes of "pid" count too.
+    assert 8 << 20 < sum(path.stat().st_size for path in staging.iterdir()) < 300 << 20
     with pytest.raises(ProcessLookupError):  # it ended with the refusal, not at its own last write
         os.kill(int((staging / "pid").read_text()), 0)
 

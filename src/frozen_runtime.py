@@ -90,8 +90,19 @@ def bundled_program(name: str) -> str | None:
     return str(program) if program.is_file() and os.access(program, os.X_OK) else None
 
 
+FLATPAK_ROOT = Path("/app/share/smoothcast")
+
+
+def in_flatpak() -> bool:
+    """Whether this is our Flatpak, whose files and launcher nobody but Flatpak can change (#10766)."""
+    return sys.platform.startswith("linux") and Path("/.flatpak-info").is_file() and FLATPAK_ROOT.is_dir()
+
+
 def packaged_launcher() -> str:
-    """The Windows or macOS package's own launcher program, which needs no Python; else empty (#10727, #10800)."""
+    """The launcher that the Windows (#10727) or macOS package (#10800) or the Flatpak (#10766) brings; else empty."""
+    if in_flatpak():
+        program = FLATPAK_ROOT / "scripts" / "link-sandbox"
+        return str(program) if program.is_file() else ""
     if sys.platform not in ("win32", "darwin") or not is_frozen():
         return ""
     program = install_root() / ("link-sandbox.exe" if sys.platform == "win32" else "link-sandbox")
@@ -100,7 +111,7 @@ def packaged_launcher() -> str:
 
 def magnets_unsupported() -> str:
     """Name of a system whose bundled launcher, if any, cannot do BitTorrent, or empty on Linux."""
-    return unsupported_platform() or (_system_name() if packaged_launcher() else "")
+    return unsupported_platform() or ("" if not packaged_launcher() else "Flatpak" if in_flatpak() else _system_name())
 
 
 def unsupported_platform() -> str:
