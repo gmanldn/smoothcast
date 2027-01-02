@@ -149,7 +149,7 @@ jobs:
           .packaging-venv/bin/python scripts/ci/build_quickjs.py build/quickjs
           .packaging-venv/bin/python scripts/build_release.py
           .packaging-venv/bin/python scripts/ci/archive_frozen_artifact.py
-          .packaging-venv/bin/python scripts/ci/packaged_cast.py --subtitles dist/smoothcast-darwin.tar.gz
+          .packaging-venv/bin/python scripts/ci/packaged_cast.py dist/smoothcast-darwin.tar.gz --subtitles
           env PATH=/usr/bin:/bin dist/SmoothCast.app/Contents/MacOS/SmoothCastCLI --_smoothcast-media-selftest
           # The same FFmpeg draws subtitles and converts HDR.
           .packaging-venv/bin/python -m pip install -e '.[dev]'
