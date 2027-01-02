@@ -95,6 +95,7 @@ class FakeCastReceiver:
         # start time, as a real TV does. Each read is noted as (LOADs so far, segment).
         self.probe_first = False
         self.format_probes: list[tuple[int, str]] = []
+        self.sound_on: bool | None = None  # whether that TV opened a sound track for this stream
         self._start = 0.0
         self.answer_heartbeats = True
         self.stale_media_session = False
@@ -572,11 +573,11 @@ class FakeCastReceiver:
                              start=self._start, on_playlist=self._playlist_read,
                              on_probe=self._format_probe if self.probe_first else None)
         try:
-            result = fetcher.fetch(
-                content_id,
-                on_segment=lambda duration, _count: self._media_progress(
-                    client, request, duration, cancelled),
-            )
+            def played(duration: float, _count: int) -> None:
+                self.sound_on = fetcher.expects_sound
+                self._media_progress(client, request, duration, cancelled)
+
+            result = fetcher.fetch(content_id, on_segment=played)
         except Exception as exc:
             error = (str(exc) if isinstance(exc, MediaFetchError)
                      else f"{type(exc).__name__} while fetching media")

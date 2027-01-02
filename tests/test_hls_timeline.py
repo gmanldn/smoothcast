@@ -86,6 +86,47 @@ def test_the_tv_reads_the_whole_length_while_only_a_window_exists(served):
     assert served.get(segment(6)) == b"segment 1"  # joined at 10 s: the film's sixth is the encoder's first
 
 
+@pytest.mark.parametrize(("sound", "codecs"), [(True, "avc1.640029,mp4a.40.2"), (False, "avc1.640029")])
+def test_a_tv_is_told_the_codecs_so_it_need_not_read_the_first_segment(served, sound, codecs):
+    timeline = hls_timeline.Timeline(100.0, 5, sound)
+    server.write_policy(served.root, server.AccessPolicy(token=TOKEN, timeline=timeline))
+    assert server.load_policy(served.root).timeline == timeline
+    lines = served.get(f"movie-{TOKEN}.m3u8").decode().splitlines()
+    assert lines[-2].startswith("#EXT-X-STREAM-INF:BANDWIDTH=")
+    assert f'CODECS="{codecs}"' in lines[-2] and "CLOSED-CAPTIONS=NONE" in lines[-2]
+    assert lines[-1] == f"film-{TOKEN}.m3u8"
+    assert served.get(lines[-1]) == timeline.playlist(TOKEN)
+
+
+@pytest.mark.parametrize("record", [[100.0, 5], [100.0, 5, None], [100.0, 5, 1], [100.0, 5, "yes"]])
+def test_sound_that_is_not_known_is_not_promised(served, record):
+    timeline = hls_timeline.parse(record)
+    assert (timeline.total, timeline.first, timeline.sound) == (100.0, 5, None)
+    server.write_policy(served.root, server.AccessPolicy(token=TOKEN, timeline=timeline))
+    assert served.get(f"movie-{TOKEN}.m3u8") == timeline.playlist(TOKEN)
+
+
+@pytest.mark.parametrize("record", [None, [], [100.0], [100.0, 5, True, 0], [True, 5, True], [100.0, 50, True]])
+def test_a_damaged_record_is_no_timeline(record):
+    assert hls_timeline.parse(record) is None
+
+
+def test_the_full_list_is_served_for_the_current_cast_only():
+    assert server.public_resource(f"/film-{TOKEN}.m3u8", TOKEN)
+    for path in (f"/film-{'b' * 32}.m3u8", "/film.m3u8", f"/film-{TOKEN}.m3u8/..", f"/film-{TOKEN}.ts"):
+        assert not server.public_resource(path, TOKEN), path
+    assert not server.public_resource(f"/film-{TOKEN}.m3u8")
+
+
+@pytest.mark.parametrize("quality", sorted(streamer.QUALITY_QP))
+@pytest.mark.parametrize("software", [True, False])
+def test_the_named_video_codec_is_the_one_every_encoder_is_asked_for(quality, software):
+    args = streamer.Session()._codec_args(quality, software)
+    asked = dict(zip(args, args[1:]))
+    assert (asked["-profile:v"], asked["-level:v"]) == ("high", "4.1")
+    assert hls_timeline.VIDEO_CODEC == f"avc1.64{0:02x}{41:02x}"
+
+
 def test_a_segment_still_being_written_is_waited_for_not_refused(served):
     served.encode(0)
     (served.root / segment(1)).write_bytes(b"half")  # on disk, not finished: not listed yet

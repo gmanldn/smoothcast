@@ -5,6 +5,10 @@ just those: a TV given that list has no way to know the film's length, and draws
 over the moving window. Segments are cut on a fixed grid (a key frame is forced at each
 cut), so the full list can be written before they exist. The server hands the TV that list
 and keeps a request for a segment that is not there yet waiting; FFmpeg's list stays local.
+
+A TV given only that list reads its first segment to learn the codecs, wherever it is told to
+start, and after a skip that segment never comes. So the TV is first handed a master playlist
+that names them, and has nothing left to learn.
 """
 from __future__ import annotations
 
@@ -16,14 +20,23 @@ import re
 SEGMENT_SECONDS = 2
 SLIVER = 0.25        # a last segment shorter than this may never be written: leave it out
 MAX_SECONDS = 48 * 3600
+# What ``streamer._codec_args`` asks every encoder for: H.264 High at level 4.1. Copied video has no timeline.
+VIDEO_CODEC = "avc1.640029"
+SOUND_CODEC = "mp4a.40.2"    # AAC-LC, the only sound this stream is given
+BANDWIDTH = 8_000_000        # the tag is required; with one entry nothing is chosen by it
 _NAME = re.compile(r"segment-([0-9a-f]{32})-([0-9]{5,6})\.ts\Z")
 
 
 @dataclass(frozen=True)
 class Timeline:
-    """``total`` stream seconds from the film's start; the encoder began at segment ``first``."""
+    """``total`` stream seconds from the film's start; the encoder began at segment ``first``.
+
+    ``sound`` says whether every segment carries a sound track. A promise that is not kept
+    stops the TV, so None (not known) promises nothing: the TV gets the plain list.
+    """
     total: float
     first: int = 0
+    sound: bool | None = None
 
     @property
     def count(self) -> int:
@@ -34,6 +47,19 @@ class Timeline:
     def start(self) -> float:
         """Stream second of the encoder's first frame."""
         return float(self.first * SEGMENT_SECONDS)
+
+    def master(self, token: str) -> bytes | None:
+        """The playlist that names the codecs and points at the film's list, if they are known."""
+        if self.sound is None:
+            return None
+        codecs = f"{VIDEO_CODEC},{SOUND_CODEC}" if self.sound else VIDEO_CODEC
+        return ("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+                f'#EXT-X-STREAM-INF:BANDWIDTH={BANDWIDTH},CODECS="{codecs}",CLOSED-CAPTIONS=NONE\n'
+                f"{list_name(token)}\n").encode("ascii")
+
+    def record(self) -> list:
+        """The form ``parse`` reads back from the access policy."""
+        return [self.total, self.first, self.sound]
 
     def playlist(self, token: str) -> bytes:
         rows = ["#EXTM3U", "#EXT-X-VERSION:6", f"#EXT-X-TARGETDURATION:{SEGMENT_SECONDS}",
@@ -54,23 +80,30 @@ class Timeline:
         return f"segment-{match.group(1)}-{index - self.first:05d}.ts"
 
 
-def plan(duration: object, offset: float, speed: float) -> Timeline | None:
+def list_name(token: str) -> str:
+    """The film's full list, when a master playlist has taken the cast URL."""
+    return f"film-{token}.m3u8"
+
+
+def plan(duration: object, offset: float, speed: float, sound: bool | None = None) -> Timeline | None:
     """The timeline of a film of ``duration`` source seconds joined at ``offset``."""
     if isinstance(duration, bool) or not isinstance(duration, (int, float)):
         return None
     total = duration / speed
     if not math.isfinite(total) or not SEGMENT_SECONDS < total <= MAX_SECONDS:
         return None
-    timeline = Timeline(total, int(max(0.0, offset) / speed // SEGMENT_SECONDS))
+    timeline = Timeline(total, int(max(0.0, offset) / speed // SEGMENT_SECONDS), sound)
     return timeline if timeline.first < timeline.count else None
 
 
 def parse(value: object) -> Timeline | None:
-    """A timeline read back from the access policy, or None."""
-    if (not isinstance(value, list) or len(value) != 2 or type(value[0]) not in (int, float)
+    """A timeline read back from the access policy, or None. Without a clear yes or no
+    about sound (an older record has neither) it is not known."""
+    if (not isinstance(value, list) or len(value) not in (2, 3) or type(value[0]) not in (int, float)
             or type(value[1]) is not int or not math.isfinite(value[0])):
         return None
-    timeline = Timeline(float(value[0]), value[1])
+    sound = value[2] if len(value) == 3 and type(value[2]) is bool else None
+    timeline = Timeline(float(value[0]), value[1], sound)
     return timeline if 0 < timeline.total <= MAX_SECONDS and 0 <= timeline.first < timeline.count else None
 
 
