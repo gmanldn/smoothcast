@@ -6,9 +6,8 @@ Run through ``scripts/ci/major_browser_smoke.py``; it fails closed on skips.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
-
 import time
+from contextlib import contextmanager
 
 import pytest
 
