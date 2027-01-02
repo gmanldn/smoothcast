@@ -214,8 +214,8 @@ run in a staging folder ends, the folder is the user's alone again, and the file
 only the permissions of that folder.
 
 It runs only the package's own `yt-dlp.exe` and `ffprobe.exe`. FFmpeg and QuickJS run as children of
-`yt-dlp`, so inside the same container. The app stops a job that fills the disk. On Windows
-it looks at the disk 20 times a second and stops at 1.5 GiB free; elsewhere 4 times, and 512 MiB. Each
+`yt-dlp`, so inside the same container. The app stops a job that fills the disk: on
+every system it looks at the disk 20 times a second and stops at 1.5 GiB free. Each
 program sees the system's own read-only folders and settings, like any program on Windows.
 
 Hosted proof: `.github/workflows/packaged-youtube-windows.yml` runs `scripts/ci/windows_link_check.py`.
