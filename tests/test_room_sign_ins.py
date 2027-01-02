@@ -23,7 +23,6 @@ import portal_routing
 import portal_sign_ins
 import portal_superquiz_http
 import store
-from browser_journeys import wait_until
 from test_portal import PortalRig
 
 OLD_BUILD = "2.8.0-000000000000"
@@ -110,12 +109,21 @@ class House:
         return [row["key"] for row in self.saved()["sign_ins"]]
 
     def polls(self, count: int = 2) -> None:
-        """Let the server's regular poll pass *count* more times."""
-        kept, seen = self.server.sign_ins, []
+        """Wait until the server's regular poll passed *count* more times with no write under way."""
+        kept, seen, done = self.server.sign_ins, [], threading.Event()
         ask = type(kept).save_soon
-        kept.save_soon = lambda server: (ask(kept, server), seen.append(1))
-        wait_until(lambda: len(seen) >= count and not kept._beating.is_set(), "the server's poll", timeout=10)
-        del kept.save_soon
+
+        def poll(server) -> None:
+            ask(kept, server)
+            if not kept._beating.is_set():
+                seen.append(1)
+            if len(seen) >= count:
+                done.set()
+        kept.save_soon = poll
+        try:
+            assert done.wait(20), "the server's poll"
+        finally:
+            del kept.save_soon
 
     def key(self, cookie: str) -> str:
         return self.server._session_key(cookie.partition("=")[2])
@@ -248,7 +256,6 @@ def test_a_new_name_is_written_once_and_a_little_later(house, monkeypatch):
     house.polls()
     assert written == [] and house.saved()["sign_ins"][0]["name"] == "Ann"
     clock[0] += 8
-    wait_until(lambda: written, "the delayed write", timeout=10)
     house.polls()
     assert [document["sign_ins"][0]["name"] for document in written] == ["Annika"]
     rename("Annika")                # the same name again: nothing to write
@@ -313,6 +320,7 @@ BROKEN = {
     "a numeric PIN": lambda h: _change(h, pin=123456),
     "a broken time": lambda h: _change(h, running="now"),
     "an endless time": lambda h: _change(h, running=float("inf")),
+    "a time of 400 digits": lambda h: _change(h, running=int("9" * 400)),
     "the same person twice": lambda h: _change(h, sign_ins=[_row(h), _row(h)]),
     "too many": lambda h: _change(h, sign_ins=[_row(h, key=f"{n:064x}") for n in range(129)]),
     "a list of people that is none": lambda h: _change(h, sign_ins={}),
@@ -345,6 +353,7 @@ ROWS = {
     "a name that cannot be shown": {"name": "A\x00"},
     "a broken time": {"entered": "now"},
     "an endless time": {"entered": float("inf")},
+    "a time of 400 digits": {"entered": int("9" * 400)},
     "an extra field": {"role": "host"},
     "no row at all": None,
 }
@@ -434,10 +443,11 @@ def test_the_room_says_every_five_minutes_that_it_is_running(pin_house):
     kept._monotonic = lambda: clock[0]
     started = pin_house.saved()["running"]
     pin_house.wall.now += 300
-    kept.save_soon(pin_house.server)
+    pin_house.polls()
     assert pin_house.saved()["running"] == started
     clock[0] += 2
-    wait_until(lambda: pin_house.saved()["running"] == started + 300, "the next sign of life", timeout=10)
+    pin_house.polls()
+    assert pin_house.saved()["running"] == started + 300
 
 
 # --- what ends a sign-in -------------------------------------------------------------------
@@ -650,8 +660,8 @@ def test_the_host_is_told_when_the_file_cannot_even_be_deleted(house, monkeypatc
     kept = house.server.sign_ins
     beat = kept._beat_at
     kept._monotonic = lambda: beat + portal_sign_ins.RETRY_SECONDS + 1
-    kept.save_soon(house.server)
-    wait_until(lambda: not kept.unsaved, "the second try", timeout=10)
+    house.polls()
+    assert not kept.unsaved
     house.restart()
     assert _signed_out(house.session(cookie))
 
