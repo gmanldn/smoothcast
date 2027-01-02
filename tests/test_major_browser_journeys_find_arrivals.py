@@ -309,6 +309,14 @@ def test_results_never_scroll_another_pane(viewport):
         _deliver_everything(page, sources, still)
 
 
+def _show_every_magnet(page) -> None:
+    """Magnet videos start with a short first set (#10772)."""
+    more = page.get_by_role("button", name="more magnet videos")
+    while more.count():
+        more.click()
+    page.mouse.move(1, 1)
+
+
 def _shown_once(page, magnets: int) -> None:
     keys = page.evaluate("""() => [...document.querySelectorAll('#findPanel [data-find-anchor]')]
         .filter(el => el.getClientRects().length).map(el => el.dataset.findAnchor)""")
@@ -329,12 +337,14 @@ def test_repeating_a_search_never_lists_a_result_twice(viewport):
         _smartfind(page, again=True)
         page.wait_for_function("() => document.getElementById('magnetLiveSummary').textContent.startsWith('24 results')")
         _count(page, PROVISIONAL, 24)
+        _show_every_magnet(page)
         _shown_once(page, 24)
         sources.release("final")
         _count(page, FINAL, 24)
         _count(page, VIDEOS, 10)
         _count(page, WORKS, 3)
         _count(page, LIBRARY, 7)
+        _show_every_magnet(page)
         _shown_once(page, 24)
 
         # Again once it has finished: the sources repeat every row and add one.

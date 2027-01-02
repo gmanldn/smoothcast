@@ -235,6 +235,8 @@ Type a title. The shared libraries are searched as you type. When you stop typin
 
 Online searches send your words to those providers, including searches that start after a pause. Links, and filters such as `artist:name`, are not sent. To keep a source out, untick it behind the information button. The host can turn off **Automatic search** in Settings, **Torrent sources and trackers**, **Lists and automatic search**; then only SmartFind, Enter and the source buttons search online. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
 
+Results come in one order: what your shared libraries already hold, then magnet videos, YouTube, music and books. Each list starts with the first 10 rows. **Show more** reveals the rest of what was found, and the list says when it ends. A source that had nothing takes one short line.
+
 **More YouTube results** adds further videos, up to 600 ranked entries, though YouTube usually runs out first; deeper pages take longer. Live and upcoming streams are left out.
 
 A magnet search asks each installed addon once. The page shows at most 50 results and says when one of the addons did not answer; search again to ask it again.
@@ -982,6 +984,8 @@ These are different facts and are never merged. Loaded modules are not hot-reloa
 An installed copy resolves, downloads and qualifies its candidate from the official remote (`github.com/gmanldn/smoothcast`, `develop`), preferring a pinned HTTPS archive of the exact commit. It never reads a development checkout. If the installed updater is missing, a symlink or fails, the running build is kept. Automatic installation is Linux-only today; the tip is chosen independently of hosted CI. A background check runs on a nominal 30-second cadence with coalesced polls and error backoff, and an orange control in the web room's top right states the result: checking, downloading, verified ready, applying, restart needed, current or an actionable failure. Orange means a verified candidate you can act on, not merely a newer upstream version.
 
 #### Updates and casting
+
+Updates that restart SmoothCast install themselves together, as the newest version, at most once every 30 minutes. The update button on the SmoothCast computer shows that one is waiting; press **Restart now** to install it at once.
 
 An update must never interrupt a cast, a transfer or the page you are on. Process roles are tagged so a bounce touches only SmoothCast's own affected services; transfer admission is fenced so an idle restart cannot cut a transfer off; and a protected handoff requires a casting-owner readiness receipt. Cooperative prepare, ready and reattach messages are specified (#3985) and idle-only casting admission is enforced. A change whose scope cannot be proven non-disruptive stays staged behind the manual **Update** button. A separate cast agent that survives daemon restarts is designed but awaits approval (#3989).
 
