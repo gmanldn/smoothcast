@@ -18,6 +18,7 @@ import sys
 
 import frozen_runtime
 from frozen_runtime import magnets_unsupported, packaged_launcher, unsupported_platform
+import link_tools
 import link_ubuntu_limit
 import store
 
@@ -39,22 +40,16 @@ _SCRIPT = _sandbox_root() / "scripts" / "link_sandbox_bwrap.py"
 _SYSTEM_PYTHON = Path("/usr/bin/python3")
 _MIN_PYTHON = 10
 _PEER_MARKER = "# SmoothCast peer network v1\n"
-_PEER_PACKAGES = {"unshare": "util-linux", "slirp4netns": "slirp4netns", "nft": "nftables", "ip": "iproute2"}
+_PEER_PACKAGES = {name: link_tools.PACKAGES[name] for name in ("unshare", "slirp4netns", "nft", "ip")}
 _PEER_TOOLS = tuple(_PEER_PACKAGES)
 # Debian keeps nft here, outside a desktop user's and a user service's PATH.
 # scripts/link_sandbox_peer.py searches the same folders.
-_ADMIN_DIRS = ("/usr/sbin", "/sbin")
+_ADMIN_DIRS = link_tools.ADMIN_DIRS
 
 
 def _peer_tool(name: str) -> str | None:
-    found = shutil.which(name)
-    if found:
-        return found
-    for folder in _ADMIN_DIRS:
-        path = Path(folder) / name
-        if path.is_file() and os.access(path, os.X_OK):
-            return str(path)
-    return None
+    ours = link_tools.own(name) if name in link_tools.OURS_FIRST else None
+    return ours or shutil.which(name) or link_tools.in_folders(name, _ADMIN_DIRS) or link_tools.own(name)
 
 
 def interpreter() -> str:
@@ -85,7 +80,7 @@ def wrapper_path() -> Path:
 
 def _wrapper_body(*, peer=False) -> str:
     """Bind the wrapper to the current policy, interpreter and sandbox binary."""
-    bwrap = shutil.which("bwrap")
+    bwrap = _peer_tool("bwrap")
     if not bwrap:
         raise FileNotFoundError("bubblewrap is missing")
     binary = Path(bwrap).resolve(strict=True)
@@ -114,7 +109,7 @@ def _wrapper_body(*, peer=False) -> str:
             if not path:
                 raise FileNotFoundError(tool + " is missing")
             sources.append(Path(path).resolve(strict=True))
-    command.append(str(script))
+    command += [str(script), *link_tools.own_words("bwrap", *(("slirp4netns", "aria2c") if peer else ()))]
     helper = link_ubuntu_limit.helper(peer=peer)
     if helper:  # it starts the same interpreter and script, and accepts nothing else
         sources.append(helper)
@@ -182,10 +177,12 @@ def unsupported_reason(*, peer=False) -> str:
     block = "" if unsupported_platform() else link_ubuntu_limit.namespace_block()
     if block == "all" or (peer and block):
         return link_ubuntu_limit.namespace_block_text(block)
-    return _missing_part(peer=peer, block=block)
+    # Setup brings our own programs, but not where Ubuntu would refuse them.
+    return _missing_part(peer=peer, block=block, lacks=lambda tool: (
+        not _peer_tool(tool) and (bool(block) or not link_tools.offered(tool))))
 
 
-def _missing_part(*, peer=False, block="") -> str:
+def _missing_part(*, peer=False, block="", lacks=lambda tool: not _peer_tool(tool)) -> str:
     """The first thing this computer lacks, from file facts alone."""
     platform = magnets_unsupported() if peer else unsupported_platform()
     if platform:
@@ -194,19 +191,19 @@ def _missing_part(*, peer=False, block="") -> str:
         return ""
     python = interpreter()
     if peer:
-        if os.geteuid() == 0:
+        if link_tools.user_id() == 0:
             return "peer isolation must be set up as the unprivileged SmoothCast owner, not root"
-        missing = [package for tool, package in _PEER_PACKAGES.items() if not _peer_tool(tool)]
-        if not shutil.which("bwrap"):
+        missing = [package for tool, package in _PEER_PACKAGES.items() if lacks(tool)]
+        if lacks("bwrap"):
             missing.insert(0, "bubblewrap")
         if not python and frozen_runtime.is_frozen():
             missing.append("python3")
         if missing:
-            if not shutil.which("aria2c"):
+            if lacks("aria2c"):
                 missing.append("aria2")  # the next refusal otherwise; ask once
             return ("install " + ", ".join(missing) + " on the SmoothCast computer (Debian or Ubuntu: sudo apt install "
                     + " ".join(missing) + "), then run BitTorrent setup again")
-    if not shutil.which("bwrap"):
+    if lacks("bwrap"):
         return ("install bubblewrap (package 'bubblewrap'), then run 'smoothcast --link-check --setup'"
                 + (". Ubuntu 24.04 blocks magnet search even then" if block else ""))
     if not python:

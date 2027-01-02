@@ -25,6 +25,8 @@ ALLOWED = {
     ("link_acquisition.py", "fdopen"): 1,
     ("link_provision.py", "read_text"): 1,
     ("link_provision.py", "read_bytes"): 1,
+    ("link_tools.py", "read_text"): 1,   # the pinned list in the release, scripts/link_tools.json
+    ("link_tools.py", "read_bytes"): 1,  # our own program, to check its SHA-256; the name is one of three
     ("link_ubuntu_limit.py", "read_text"): 3,  # a /proc/sys setting, /proc/self/status, the host's launcher
     ("link_sandbox_probe.py", "open"): 2,    # host-side sandbox self-test, no request data
     ("link_sandbox_probe.py", "fdopen"): 2,

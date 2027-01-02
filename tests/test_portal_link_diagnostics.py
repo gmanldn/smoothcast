@@ -34,12 +34,16 @@ linkLocalPrerequisites={youtube:{engine:true,probe:true,isolation:true},magnet:{
 """
     checks = """
 const shown=()=>{updateLinkControls();return $("magnetAvailability").textContent};
-assert.match(shown(),/no qualified download worker available\\..*aria2c.*Maintenance → Set up BitTorrent worker/);
+assert.match(shown(),/no qualified download worker available\\..*aria2c.*Maintenance → Check again/);
 linkLocalPrerequisites.magnet.engine=true;
-assert.match(shown(),/Maintenance → Set up BitTorrent worker/);assert(!shown().includes("missing"));
+assert.match(shown(),/Maintenance → Check again/);assert(!shown().includes("missing"));
 linkOwnerEnabled.magnet=false;
-assert.match(shown(),/enable guest downloads/);assert(!shown().includes("Set up BitTorrent worker"));
+assert.match(shown(),/enable guest downloads/);assert(!shown().includes("Check again"));
 linkOwnerEnabled.magnet=true;
+globalThis.linkMagnetSetup="preparing";linkLocalPrerequisites.magnet.engine=false;
+assert.match(shown(),/Getting magnet downloads ready…/);assert(!/Check again|aria2c|Ask the host/.test(shown()));
+assert(!linkWorkerExplanation("youtube").includes("magnet"));
+globalThis.linkMagnetSetup="";linkLocalPrerequisites.magnet.engine=true;
 globalThis.linkWorkerUnsupported="Windows";
 for(const search of [true,false]){linkCapabilities.magnet_search=search;
 assert.match(shown(),/Magnet search and downloads are not available in SmoothCast for Windows yet/);
@@ -99,6 +103,7 @@ state.link_owner_enabled.magnet=false;renderHostLinkReadiness(state);
 assert(text.includes("BitTorrent — Off"));
 assert(hostLinkReadiness({}).includes("BitTorrent — Unknown"));
 assert.match(hostLinkReadiness({link_worker_blocked:"downloads",magnet_search_available:true}),/YouTube — Unknown · BitTorrent — Search only; downloads on Ubuntu need the \\.deb package$/);
+assert.match(hostLinkReadiness({link_magnet_setup:"preparing",link_owner_enabled:{youtube:true,magnet:true},link_local_prerequisites:{magnet:{engine:false}}}),/YouTube — Not ready · BitTorrent — Getting ready$/);
 assert.match(hostLinkReadiness({link_worker_blocked:"all"}),/YouTube — Not available on this Ubuntu version yet · BitTorrent — On Ubuntu this needs the \\.deb package$/);
 """
     subprocess.run(["node", "-"], input=harness + js + checks,
