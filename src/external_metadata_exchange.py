@@ -63,7 +63,11 @@ def _field(identity, key, fact, now):
 
 
 def build_offer(record, requested_identity, *, authorised, eligible_fields, now):
-    """Offer only explicitly approved fields, not cache membership or aliases."""
+    """Offer a deterministic, bounded subset of explicitly approved fields.
+
+    A caller can request omitted fields separately. Never truncate a value,
+    change its evidence or expose cache membership or aliases.
+    """
     if (authorised is not True or not isinstance(eligible_fields, frozenset)
             or not eligible_fields <= set(TIMED_FIELDS) or not _number(now, 0, 2**53 - 1)):
         return None
@@ -79,6 +83,11 @@ def build_offer(record, requested_identity, *, authorised, eligible_fields, now)
     if not all(isinstance(item, dict) for item in (stamps, ranks, provenance)):
         return None
     fields = {}
+
+    def encode():
+        return json.dumps({"version": VERSION, "identity_id": requested_identity, "fields": fields},
+                          ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
     for key in TIMED_FIELDS:
         if key not in eligible_fields:
             continue
@@ -90,11 +99,9 @@ def build_offer(record, requested_identity, *, authorised, eligible_fields, now)
                 "expires_at": min(expiry, stamp + TTL)}
         if _field(identity, key, fact, now):
             fields[key] = fact
-    if not fields:
-        return None
-    body = json.dumps({"version": VERSION, "identity_id": requested_identity, "fields": fields},
-                      ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")
-    return body if len(body) <= MAX_WIRE_BYTES else None
+            if len(encode()) > MAX_WIRE_BYTES:
+                del fields[key]
+    return encode() if fields else None
 
 
 def _unique_object(pairs):
