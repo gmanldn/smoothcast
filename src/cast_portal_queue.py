@@ -428,7 +428,10 @@ class PortalQueueController:
                              cast_target: str | None = None,
                              reserved_path: str | None = None,
                              waiting_since: float | None = None) -> str:
-        """Copy a file, then apply the accepted queue placement intent."""
+        """Copy a file, then apply the accepted queue placement intent.
+
+        Cast now on a file that is already on its way takes that copy over (#10809).
+        """
         w = self.w
         mesh = getattr(w, "_mesh_library", None)
         source = mesh.remote_source(key) if mesh is not None and isinstance(key, str) else None
@@ -436,11 +439,14 @@ class PortalQueueController:
             raise PortalRequestError(
                 404, "That item isn't available right now; its computer may be asleep.")
         pending = w.__dict__.setdefault("_portal_fetching", set())
-        if key in pending:
+        plans = w.__dict__.setdefault("_portal_copy_plans", {})     # key -> what its running copy is for
+        running = plans.get(key) if key in pending else None
+        takes_over = running is not None and running["reserved_path"] is None and (
+            placement == "now" or reserved_path is not None)
+        if key in pending and not takes_over:
             return f"Already fetching “{source['title']}”."
-        if len(pending) >= 8:
+        if len(pending) >= 8 and not takes_over:
             raise PortalRequestError(429, "Too many library copies are in progress. Try again shortly.")
-        pending.add(key)
         # Copy delivery is durable; authority to start playback is not.
         # A newer Cast Now or receiver LOAD may supersede this slow copy.
         intent = object()
@@ -465,9 +471,17 @@ class PortalQueueController:
                     return False
             return True
 
+        server = getattr(getattr(w, "_portal", None), "server", None)
+        wanted = {"placement": placement, "reserved_path": reserved_path, "still_current": still_current,
+                  "server": server, "session_key": session_key}
+        title, where = source["title"], source["name"]
+        if takes_over:
+            running.update(wanted)
+            return f"Copying “{title}” from {where}; it casts first as soon as it is ready."
+        pending.add(key)
+        plan = plans[key] = wanted
         cache_dir = getattr(mesh, "cache_dir", None)
         pending_copies.add(cache_dir, key, placement, contributor)  # survives an update restart (#7903)
-        title, where = source["title"], source["name"]
         receipts = w.__dict__.setdefault("_portal_copy_receipts", {})
         while len(receipts) >= 24:
             oldest = next((ident for ident, row in receipts.items()
@@ -480,7 +494,6 @@ class PortalQueueController:
             "id": ident, "title": title, "origin": where,
             "contributor": contributor, "stage": "copying",
         }
-        server = getattr(getattr(w, "_portal", None), "server", None)
 
         def keep():
             import mesh_cache_forget  # first use: keep it off the start-up import path
@@ -494,6 +507,7 @@ class PortalQueueController:
         def cancelled():
             if getattr(w, "_closing", False):
                 return True
+            server, session_key = plan["server"], plan["session_key"]
             if session_key is None:
                 return False
             current = getattr(getattr(w, "_portal", None), "server", None)
@@ -512,6 +526,7 @@ class PortalQueueController:
 
         def done(path):
             pending.discard(key)
+            placement, reserved_path = plan["placement"], plan["reserved_path"]
             if cancelled():
                 forget()
                 receipt["stage"] = "cancelled"
@@ -560,7 +575,7 @@ class PortalQueueController:
                     return
                 forget()
                 if placement == "now":
-                    if not cancelled() and still_current():
+                    if not cancelled() and plan["still_current"]():
                         self._portal_cast_fetched_now(path, receipt)
                     else:
                         receipt["note"] = "Copied and queued; playback request was superseded. Press Play to start."
@@ -578,8 +593,9 @@ class PortalQueueController:
                     and time.monotonic() - since < pending_copies.MAX_AGE_S):
                 receipt.update(stage="waiting", note="Waiting for the other computer")
                 # A recovered copy never replays an old Cast Now (as resume does).
-                self._wait_for_peer(ident, since, (key, contributor, session_key),
-                                    "next" if placement == "now" else placement, reserved_path)
+                self._wait_for_peer(ident, since, (key, contributor, plan["session_key"]),
+                                    "next" if plan["placement"] == "now" else plan["placement"],
+                                    plan["reserved_path"])
                 return
             forget()
             receipt["stage"] = "cancelled" if cancelled() else "failed"
