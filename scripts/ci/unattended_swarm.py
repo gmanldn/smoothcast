@@ -26,11 +26,13 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts"), str(ROOT / "setup"), str(Path(__file__).resolve().parent)]
+sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "scripts"), str(ROOT / "setup"), str(Path(__file__).resolve().parent)]
 from controlled_swarm import App, Swarm, command, make_film, need
+import local_api_transport
 from deb_lifecycle import LifecycleError, require_disposable
 
 READY = 420.0
+PIECE = 2.0  # streamer.HLS_SEGMENT_SECONDS: the stand-in TV plays in real time
 GONE = ("aria2", "slirp4netns", "bubblewrap")
 NAMES = ("aria2c", "slirp4netns", "bwrap")
 
@@ -99,6 +101,15 @@ def films(work: Path) -> list[Path]:
     return found
 
 
+def make_long_film(path: Path) -> Path:
+    """Longer than the service needs to look again."""
+    command("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-f", "lavfi", "-i",
+            "testsrc2=size=320x180:rate=10:duration=1200", "-f", "lavfi", "-i", "sine=frequency=330:duration=1200",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path),
+            timeout=600)
+    return path
+
+
 def installed_package(app: str, work: Path) -> dict:
     folder = work / "unattended"
     try:
@@ -114,6 +125,41 @@ def installed_package(app: str, work: Path) -> dict:
             return {"downloads": host.receipts}
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+class Cast:
+    """A film on a stand-in TV, which plays it piece by piece in real time. Needs PyChromecast and zeroconf."""
+
+    def __init__(self, host: "Source", film: Path):
+        self.host, self.film = host, film
+        self.tv = host.tv
+        self.tv.follow_live, self.tv.fetch_timeout = True, 10.0
+        self.tv.slow_segments(PIECE)
+
+    def __enter__(self) -> "Cast":
+        self.calls, self.errors = len(self.tv.calls), len(self.tv.media_fetch_errors)
+        self.pieces = len(self.tv.segments_played)
+        reply = local_api_transport.request(self.host.sandbox.socket_path, "play", {"media": str(self.film)})
+        need(reply.get("ok") and reply["result"].get("accepted"), f"the film was refused: {reply}")
+        deadline = time.monotonic() + 120
+        while len(self.tv.segments_played) < self.pieces + 2:
+            need(time.monotonic() < deadline, f"the film did not start: {self.host.log()}")
+            time.sleep(0.5)
+        return self
+
+    def undisturbed(self) -> dict:
+        """One start, no stop, no failed piece, and never a longer wait than the pieces themselves need."""
+        times = [moment for moment, _position in self.tv.segments_played[self.pieces:]]
+        sent = [data.get("type") for _, data in self.tv.calls[self.calls:]]
+        found = {"seconds": round(times[-1] - times[0]), "pieces": len(times), "starts": sent.count("LOAD"),
+                 "stops": sent.count("STOP"), "failed_pieces": len(self.tv.media_fetch_errors) - self.errors,
+                 "longest_wait": round(max(b - a for a, b in zip(times, [*times[1:], time.monotonic()])), 1)}
+        need(found["starts"] == 1 and not found["stops"] and not found["failed_pieces"]
+             and found["longest_wait"] < PIECE + 3, f"the film was disturbed: {found}")
+        return found
+
+    def __exit__(self, *_exc) -> None:
+        self.host.room.action("stop")
 
 
 class Source(Unattended):
@@ -138,6 +184,9 @@ class Source(Unattended):
         # What smoothcast-core.service sets.
         self.env.update(PATH=f"{shim.parent}:{self.env['PATH']}", PYTHONPATH="setup:src", SMOOTHCAST_LAUNCH="daemon",
                         SMOOTHCAST_NO_BROWSER="1", SMOOTHCAST_BOOT_FOREGROUND="1")
+        from fakecast.receiver import FakeCastReceiver
+        self.tv = FakeCastReceiver(port=0).start()
+        self.env["SMOOTHCAST_RECEIVER"] = f"127.0.0.1:{self.tv.port}"
         self.stopping = threading.Event()
         self.service: threading.Thread | None = None
 
@@ -227,6 +276,7 @@ class Source(Unattended):
         try:
             self.stop()
         finally:
+            self.tv.stop()
             super().__exit__(*exc)
 
     def update(self) -> float:
@@ -252,6 +302,7 @@ class Source(Unattended):
 def source_install(base: Path, commit: str, work: Path) -> dict:
     """Every step is needed for the next, so the first failure ends it."""
     first, second = films(work)
+    long_film = make_long_film(work / "long-film.mkv")
     seeder = work / "seeder"  # the apps must not find the seeder's own copy
     older = command("git", "-C", str(base), "rev-parse", "HEAD").strip()
     receipt: dict = {"older": older, "commit": commit}
@@ -265,7 +316,13 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
         receipt["before"] = {"build": host.build(), "offered": host.room.state().get("link_capabilities")}
         need(receipt["before"]["build"] == older != commit, f"the older build is {older}, running {host.build()}")
         need(receipt["before"]["offered"].get("magnet") is not True, "the old build needs no repair")
-        step("let it update itself")
+        step("play a film, and publish a new commit meanwhile")
+        with Cast(host, long_film) as film:
+            host.publish(commit)
+            time.sleep(300)  # the service looks every two minutes
+            receipt["film_while_an_update_waits"] = film.undisturbed()
+            need(host.build() == older, "the service changed its build during a film")
+        step("the film is over: let it update itself")
         receipt["updated_after_seconds"] = host.update()
         step("wait for downloads, then download")
         host.download("after the update")
@@ -281,10 +338,19 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
             need(host.build() == commit and host.copies() == ours, "a restart fetched the programs again")
             host.stop()
             step("remove one program")
-            # It repairs itself: one program is gone.
-            Path(ours["slirp4netns"][0]).unlink()
+            # It repairs itself: one program is gone, and a film is playing.
             host.start()
-            receipt["repaired_after_seconds"] = host.ready()
+            host.ready()
+            with Cast(host, long_film) as film:
+                gone, began = Path(ours["slirp4netns"][0]), time.monotonic()
+                gone.unlink()
+                while not gone.is_file():
+                    need(time.monotonic() - began < 720, f"the program did not come back: {host.why()}")
+                    time.sleep(2)
+                receipt["fetched_again_after_seconds"] = round(time.monotonic() - began)
+                host.ready()
+                time.sleep(30)
+                receipt["film_during_setup"] = film.undisturbed()
             host.stop()
         step("take nft away")
         # And it never pretends: without nft there is no isolation.
