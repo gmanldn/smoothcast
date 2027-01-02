@@ -213,7 +213,7 @@ def test_a_package_uses_only_its_own_yt_dlp(package, monkeypatch, tmp_path):
     assert link_acquisition.CommandProvider().tools["youtube"] == str(own)
 
 
-def test_every_supported_build_carries_the_yt_dlp_program():
+def test_only_linux_builds_carry_the_yt_dlp_program():
     """Linux, since #10727 Windows and since #10800 macOS: each has an isolated worker to run it."""
     text = SPEC.read_text(encoding="utf-8")
     tree = ast.parse(text)
