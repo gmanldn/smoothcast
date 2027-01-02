@@ -106,8 +106,8 @@ def wait(condition, seconds: float):
 
 
 def lit(ffmpeg: str, address: str) -> int:
-    """How many points of the delivered picture, two seconds in, are bright."""
-    done = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", address, "-ss", "2",
+    """How many points of the delivered picture, one second in, are bright."""
+    done = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-live_start_index", "0", "-i", address, "-ss", "1",
                            "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
                           capture_output=True, timeout=60, check=False)
     if done.returncode or not done.stdout:
@@ -128,6 +128,7 @@ def cast(program: Path, *, subtitles: bool = False) -> str:
             film.with_suffix(".srt").write_text(SUBTITLE, encoding="utf-8")
             config = next((sandbox.root / "config").glob("*/config.json"))
             config.write_text(json.dumps({**json.loads(config.read_text(encoding="utf-8")), "burn_subs": True}), encoding="utf-8")
+            receiver.slow_segments(5.0)  # the app closes the stream as soon as the receiver has all of it
         else:
             film = make_film(name, ffmpeg_for(program))
         errors = sandbox.root / "daemon.err"
@@ -152,12 +153,13 @@ def cast(program: Path, *, subtitles: bool = False) -> str:
         need(reply.get("ok") and reply["result"].get("accepted"), f"the film was refused: {reply}")
         address = need(wait(offered, CAST_WAIT), "the receiver was never offered the film")[0]
         need(".m3u8" in address, f"the film was not converted to HLS: {address}")
+        if subtitles:
+            need(wait(lambda: receiver.segments_played or receiver.media_fetch_errors, CAST_WAIT), "the receiver never fetched the film")
+            need(lit(ffmpeg_for(program), address) > 200, "the subtitles are not in the delivered picture")
         need(wait(lambda: receiver.media_fetch_results or receiver.media_fetch_errors, CAST_WAIT),
              "the receiver never fetched the film")
         need(not receiver.media_fetch_errors and any(
             item.bytes_received > 0 for item in receiver.media_fetch_results), "the stream was not delivered")
-        if subtitles:
-            need(lit(ffmpeg_for(program), address) > 200, "the subtitles are not in the delivered picture")
         return address
     finally:
         if process is not None:
