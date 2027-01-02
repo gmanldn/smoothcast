@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ pytestmark = [pytest.mark.integration,
 class Service:
     def __init__(self, box, pin_required: bool) -> None:
         self.box, self.required, self.proc = box, pin_required, None
+        self.pid = self.last_pid = 0
 
     def start(self) -> None:
         env = {**self.box.service_env(0), "SMOOTHCAST_PORTAL_PIN_REQUIRED": "1" if self.required else "0"}
@@ -34,13 +36,25 @@ class Service:
             raise AssertionError("the service did not come up:\n" + e2e.stop_process(self.proc)[-2000:])
 
     def stop(self) -> None:
+        self.last_pid = self.pid
         if self.proc is not None:
             e2e.stop_process(self.proc, timeout=20)
             self.proc = None
 
     @property
     def pin(self) -> str | None:
-        return json.loads(self.box.socket_path.with_name("core.json").read_text()).get("pin")
+        """What the launcher reads; the service publishes it just after it starts to answer."""
+        path, deadline = self.box.socket_path.with_name("core.json"), time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                published = json.loads(path.read_text())
+            except (OSError, ValueError):
+                published = {}
+            if published.get("pid") and published["pid"] != self.last_pid:
+                self.pid = published["pid"]
+                return published.get("pin")
+            time.sleep(0.05)
+        raise AssertionError("the service never published its address")
 
 
 def _ask(box, method, path, body=None, *, cookie="", csrf="", build="", address="127.0.0.2"):
