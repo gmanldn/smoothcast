@@ -30,6 +30,8 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 _NEW_HIT = re.compile(r"NEW ratchet hit, holding the PR: (\S+)")
 _WEAK_HIT = re.compile(r"^(tests/[\w./-]+\.py):\d+: \[[\w-]+\] ")
 _STAMP = re.compile(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ?")
+ROOM_WORKFLOW = ".github/workflows/portal-security.yml"
+_RED_TEST = re.compile(r"^(?:FAILED|ERROR) (tests/\S+)")  # pytest's short summary in the room check
 
 
 _METADATA_TREE_REFUSAL = "source tree changes generated metadata:"
@@ -236,7 +238,7 @@ def owner_comment(number: int, entry: dict, branch: str = "") -> str:
 
 
 def hosted_failure(gh, repo: str, candidate: str) -> dict:
-    """Which hosted jobs and ratchet tests are red for *candidate*; best effort, never raises.
+    """Which hosted jobs and tests are red for *candidate*; best effort, never raises.
 
     *gh* runs one ``gh`` command and returns its stdout.
     """
@@ -244,32 +246,40 @@ def hosted_failure(gh, repo: str, candidate: str) -> dict:
     try:
         runs = json.loads(gh("api", f"repos/{repo}/actions/runs?head_sha={candidate}"
                                     "&event=pull_request&per_page=100"))["workflow_runs"]
-        run = max((r for r in runs if r.get("path") == ".github/workflows/pr-identity.yml"),
-                  key=lambda r: r["id"])
-        out["url"] = run.get("html_url", "")
-        jobs = json.loads(gh("api", f"repos/{repo}/actions/runs/{run['id']}/jobs"))["jobs"]
-        red = [j for j in jobs if j.get("conclusion") == "failure"]
-        if not red:
-            out["reason"] = (f"hosted check {run.get('conclusion')}; rerun it: "
-                             f"gh run rerun {run['id']} --failed --repo {repo}")
+        latest = [max(found, key=lambda r: r["id"]) for path in (".github/workflows/pr-identity.yml", ROOM_WORKFLOW)
+                  if (found := [r for r in runs if r.get("path") == path])]
+        bad = [run for run in latest if run.get("conclusion") not in (None, "success")]
+        if not bad and latest and latest[-1].get("path") != ROOM_WORKFLOW:
+            out["reason"] = ("the room check (auth, uploads and room control) did not start for this head; "
+                             "close and reopen the PR, or push to it")
             return out
+        out["url"] = bad[0].get("html_url", "") if bad else ""
         parts = []
-        for job in red:
-            try:
-                log = gh("run", "view", "--repo", repo, "--job", str(job["id"]), "--log-failed")
-            except Exception:  # noqa: BLE001 - the job name alone is still a true reason
-                log = ""
-            lines = [_STAMP.sub("", line) for line in log.splitlines()]
-            hits = [m[1] for line in lines if (m := _NEW_HIT.search(line))]
-            out["tests"] += hits
-            weak = [(m[1], line.strip()) for line in lines if (m := _WEAK_HIT.search(line))]
-            out["tests"] += [f"weak:{path}" for path, _line in weak]
-            hits += [line for _path, line in weak]
-            if not hits:  # the last thing the job said before GitHub's own error marker
-                said = [s for s in lines if s.strip() and not s.startswith(("##[", " "))]
-                hits = said[-1:]
-            parts.append(f"{job['name']} failed" + (": " + ", ".join(hits) if hits else ""))
-        out["reason"] = "; ".join(parts)
+        for run in bad:
+            jobs = json.loads(gh("api", f"repos/{repo}/actions/runs/{run['id']}/jobs"))["jobs"]
+            red = [j for j in jobs if j.get("conclusion") == "failure"]
+            if not red:
+                parts.append(f"hosted check {run.get('conclusion')}; rerun it: "
+                             f"gh run rerun {run['id']} --failed --repo {repo}")
+            for job in red:
+                try:
+                    log = gh("run", "view", "--repo", repo, "--job", str(job["id"]), "--log-failed")
+                except Exception:  # noqa: BLE001 - the job name alone is still a true reason
+                    log = ""
+                lines = [_STAMP.sub("", line) for line in log.splitlines()]
+                # The ratchet job also prints failures that are develop's, so only its verdict lines count.
+                hit = _RED_TEST if run["path"] == ROOM_WORKFLOW else _NEW_HIT
+                hits = list(dict.fromkeys(m[1] for line in lines if (m := hit.search(line))))
+                out["tests"] += hits
+                weak = [(m[1], line.strip()) for line in lines if (m := _WEAK_HIT.search(line))]
+                out["tests"] += [f"weak:{path}" for path, _line in weak]
+                hits += [line for _path, line in weak]
+                if not hits:  # the last thing the job said before GitHub's own error marker
+                    said = [s for s in lines if s.strip() and not s.startswith(("##[", " "))]
+                    hits = said[-1:]
+                parts.append(f"{job['name']} failed" + (": " + ", ".join(hits) if hits else ""))
+        if parts:
+            out["reason"] = "; ".join(parts)
     except Exception:  # noqa: BLE001 - explaining a hold must never break the sweep
         pass
     return out

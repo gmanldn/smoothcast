@@ -73,6 +73,11 @@ IDENTITY_POLL = 2.0   # first (fastest) re-check interval
 # Poll fast while the verdict may be near, then widen: fewer REST calls per integrated PR
 # for a small added latency (never more than the last step). The final step repeats.
 IDENTITY_POLL_STEPS = (IDENTITY_POLL, IDENTITY_POLL, 3.0, 4.0, 5.0, 6.0)
+IDENTITY_WORKFLOW = ".github/workflows/pr-identity.yml"
+# Auth, uploads and room control. Its path filter skips only prose, and every allocated head
+# changes src/version.py, so it always starts there. GitHub creates both runs from one push.
+ROOM_WORKFLOW = ".github/workflows/portal-security.yml"
+ROOM_START_LIMIT = 600.0  # a room run still missing this long after the identity run never started: hold
 MERGE_SETTLE_TRIES = 3  # GitHub computes mergeability shortly after the check passes
 MERGE_SETTLE_POLL = 2.0
 # The PR API often still shows the old head for a few seconds after the push. Handing
@@ -616,8 +621,8 @@ def require_lease(holder):
         raise LeaseLost("integration lease unavailable; stop this sweep")
 
 
-def identity_run_state(payload, candidate):
-    """Return pass, fail or pending for the latest exact-head identity workflow."""
+def identity_run_state(payload, candidate, workflow=IDENTITY_WORKFLOW):
+    """Return pass, fail or pending for the latest exact-head run of *workflow*."""
     if not isinstance(payload, dict):
         return "pending"
     rows = payload.get("workflow_runs")
@@ -628,7 +633,7 @@ def identity_run_state(payload, candidate):
     for row in rows:
         if not isinstance(row, dict):
             return "pending"
-        if (row.get("path") == ".github/workflows/pr-identity.yml"
+        if (row.get("path") == workflow
                 and row.get("event") == "pull_request"
                 and row.get("head_sha") == candidate):
             if type(row.get("id")) is not int or row["id"] <= 0:
@@ -648,13 +653,37 @@ def identity_run_state(payload, candidate):
     return "pending"
 
 
+def room_run_missing(payload, candidate, now):
+    """True once the room workflow plainly never started for a head whose identity run exists."""
+    rows = [row for row in payload["workflow_runs"]
+            if row.get("event") == "pull_request" and row.get("head_sha") == candidate]
+    if any(row.get("path") == ROOM_WORKFLOW for row in rows):
+        return False
+    try:
+        created = min(datetime.strptime(row["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc).timestamp() for row in rows if row.get("path") == IDENTITY_WORKFLOW)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False  # unknown age: keep waiting
+    return now - created >= ROOM_START_LIMIT
+
+
+def hosted_run_state(payload, candidate, now):
+    """Both workflows that hold a merge, read from one answer: pass only when both passed."""
+    states = [identity_run_state(payload, candidate, path) for path in (IDENTITY_WORKFLOW, ROOM_WORKFLOW)]
+    if "fail" in states:
+        return "fail"
+    if states == ["pass", "pending"] and room_run_missing(payload, candidate, now):
+        return "fail"  # held with a reason and retried later; never merged, never waited on for ever
+    return "pass" if states == ["pass", "pass"] else "pending"
+
+
 def hosted_identity_state(candidate):
-    """The PR ruleset may be misconfigured; independently fence hosted identity."""
+    """The PR ruleset may be misconfigured; independently fence the hosted checks."""
     identity(candidate)
     try:
         payload = _json(run("gh", "api", f"repos/{REPO}/actions/runs?"
                             f"head_sha={candidate}&event=pull_request&per_page=100"))
-        return identity_run_state(payload, candidate)
+        return hosted_run_state(payload, candidate, time.time())
     except (Refused, OSError, subprocess.SubprocessError):
         return "pending"
 
@@ -1016,7 +1045,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         # this allocation at the front, just as when required checks are pending.
         _stage_elapsed(number, candidate, "publication", started, "pending")
         print(f"PR #{number}: waiting for publication readback; retained {candidate[:12]}", flush=True)
-        return False
+        return _retain(number, candidate)
     if visible_head != candidate:
         raise Refused("PR head changed before merge; preserve branch")
     started = _stage_elapsed(number, candidate, "publication", started, "visible")
@@ -1067,6 +1096,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     if remote_base() != base:
         raise StaleBase("develop advanced during hosted identity verification")
     if verdict == "fail":
+        _retained.pop(number, None)
         detail = ""
         if _holds_path():  # without coordinator state there is nowhere to remember the hold
             why = hold_ledger.hosted_failure(lambda *args: run("gh", *args), REPO, candidate)
@@ -1075,7 +1105,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         raise Refused("terminal hosted identity check failed; repair or rerun" + detail)
     if verdict != "pass":
         print(f"PR #{number}: waiting for exact-head hosted identity; retained {candidate[:12]}", flush=True)
-        return False
+        return _retain(number, candidate)
     # No --auto or --admin: only this lane requests the immediate merge.
     # Pending mandatory checks retain this exact head for the next sweep.
     require_lease(holder)
@@ -1094,6 +1124,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         _stage_elapsed(number, candidate, "merge", started, "confirmed" if outcome else "pending")
         if outcome is False:
             print(f"PR #{number}: waiting for merge eligibility; retained {candidate[:12]}", flush=True)
+            _retain(number, candidate)
         return outcome
     try:
         integrated = exact_merge_readback(base, candidate, refresh())
@@ -1406,6 +1437,16 @@ def integrate_with_retry(number, apply, holder=None, *, wait=0.0, while_waiting=
 # Only deterministic removals are parked. A new process, base or head
 # forces full validation. Missing snapshot fields never suppress an attempt.
 _parked = {}
+# The one published candidate whose checks still run. It goes first in the next sweep: another
+# merge before it would move develop, and it would have to be published and checked again.
+_retained = {}
+
+
+def _retain(number, candidate):
+    """Remember the pending candidate; returns integrate()'s "not merged yet"."""
+    _retained.clear()
+    _retained[number] = candidate
+    return False
 
 
 URGENT_OVERTAKE_SECONDS = 600
@@ -1414,7 +1455,7 @@ URGENT_OVERTAKE_SECONDS = 600
 def queue_order(rows, *, now=None):
     numbers = queue_numbers(rows)
     now = time.time() if now is None else now
-    active, urgent, aged = set(), set(), set()
+    active, urgent, aged, pending = set(), set(), set(), set()
     for row in rows:
         if not isinstance(row, dict) or type(row.get("number")) is not int:
             continue
@@ -1423,6 +1464,8 @@ def queue_order(rows, *, now=None):
         if parked and parked[:2] == (row.get("baseRefOid"), row.get("headRefOid")):
             continue
         active.add(number)
+        if row.get("headRefOid") and row["headRefOid"] == _retained.get(number):
+            pending.add(number)
         # Creation age is a durable conservative upper bound on ready age.
         # Missing or malformed timestamps cannot grant indefinite overtaking.
         try:
@@ -1440,7 +1483,7 @@ def queue_order(rows, *, now=None):
         if number not in numbers or number in active:
             del _parked[number]
     return sorted((n for n in numbers if n in active),
-                  key=lambda n: (0 if n in aged else 1 if n in urgent else 2, n))
+                  key=lambda n: (n not in pending, 0 if n in aged else 1 if n in urgent else 2, n))
 
 
 def queued_numbers():
