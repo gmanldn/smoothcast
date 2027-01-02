@@ -216,6 +216,7 @@ def test_the_kept_file_has_only_its_folders_permissions(package, tmp_path, monke
     monkeypatch.setattr(subprocess, "run", run)
     provider = links.CommandProvider(("youtube",))
     provider.capabilities = lambda: {"youtube": True}
+    provider._verify_media = lambda *_a, **_k: None
     provider._run = lambda tool, args, directory, *_a, **_k: (directory / "film.mp4").write_bytes(b"film")
     source = links.parse_link("https://www.youtube.com/watch?v=scFixture01")
 

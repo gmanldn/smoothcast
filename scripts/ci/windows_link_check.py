@@ -365,7 +365,9 @@ class Check:
         need(done.returncode == 0, f"the tool did not run: {done}")
         provider = links.CommandProvider(("youtube",), launcher=str(self.launcher))
         provider.tools, provider.capabilities = {"youtube": str(self.app / "yt-dlp.exe")}, lambda: {"youtube": True}
+        provider._verify_media = lambda *_args, **_kwargs: None  # it is no film, and FFprobe has its own checks
         tried = json.loads((control / "tried.txt").read_text(encoding="ascii"))  # what Windows answered; 0 is success
+        self.facts["finished file"] = {"the tool tried": tried}
         if 0 not in tried.values():
             # The tool has no way to do it, so this account does, and the rest of the check still means something.
             import link_sandbox_windows
