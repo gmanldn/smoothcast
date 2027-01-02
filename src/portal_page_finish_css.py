@@ -476,7 +476,7 @@ CSS += r"""
 @media(max-width:520px){#dashboard #findPanel #findSubmit{padding-inline:var(--sc-space-sm)}}
 @media(max-width:400px){#dashboard #findPanel .find-field{padding-inline-start:var(--sc-space-xs);gap:0}#dashboard #findPanel #findInput{padding-inline:var(--sc-space-xs)}}
 /* At 360 px the hint in the box needs this room beside SmartFind. */
-@media(max-width:380px){#dashboard #findPanel #findSubmit{padding-inline:6px}}
+@media(max-width:380px){#dashboard #findPanel #findSubmit{padding-inline:6px!important}}
 @media(max-width:340px){#dashboard #findPanel .find-field{flex-wrap:wrap;padding-inline:var(--sc-space-xs)}#dashboard #findPanel #findSubmit{flex:1 1 100%}}
 #dashboard #findPanel #findEmpty{padding:0;border:0;background:transparent;box-shadow:none}
 /* One order of results, each with a short first set (#10772). */
