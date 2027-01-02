@@ -62,10 +62,11 @@ MAX_LINK = 1500
 MAX_BYTES = 1 << 40
 # In order: a running download stops when less than this is free; left over on top of the file before
 # a download may start; seconds between two looks at the disk. On hosted Windows a tool wrote up to
-# 1,056,964,608 bytes between two looks 0.25 s apart, so Windows keeps more and looks more often (#10727).
+# 1,056,964,608 bytes between two looks 0.25 s apart, so Windows keeps more and looks more often (#10727). In the
+# Flatpak it was 1,031,798,784 bytes, so the same values hold there (#10766).
 SPACE = (512 * 1024**2, 2 * 1024**3, 0.25)
 WINDOWS_SPACE = (1536 * 1024**2, 3 * 1024**3, 0.05)
-FREE_RESERVE, START_RESERVE, LOOK_SECONDS = WINDOWS_SPACE if os.name == "nt" else SPACE
+FREE_RESERVE, START_RESERVE, LOOK_SECONDS = WINDOWS_SPACE if os.name == "nt" or frozen_runtime.in_flatpak() else SPACE
 MAX_FILES = 128
 MAX_PENDING = 4
 MAX_RECORDS = 24

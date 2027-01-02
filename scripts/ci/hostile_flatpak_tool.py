@@ -228,7 +228,8 @@ def drive(folder: Path, name: str) -> dict:
         time.sleep(0.5)
         size = (made / "fill.bin").stat().st_size
         time.sleep(1)
-        return {"status": status, "limit": limit, "overshoot": size - limit, "seconds": round(time.monotonic() - began, 1),
+        return {"status": status, "limit": limit, "overshoot": size - limit, "kept free": links.FREE_RESERVE, "looks": links.LOOK_SECONDS,
+                "seconds": round(time.monotonic() - began, 1),
                 "went on": (made / "fill.bin").stat().st_size != size}
     if name == "refusals":
         return refusals(stage(name), folder.parents[1])

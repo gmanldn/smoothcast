@@ -264,6 +264,7 @@ class Check(packaged_youtube.Check):
     def disk(self) -> None:
         self.facts["disk"] = found = self.drive("disk")
         need(found["status"] == 507 and not found["went on"], f"not stopped: {found}")
+        need(found["overshoot"] < found["kept free"] // 1.5, f"more than the app keeps free, with a margin: {found}")
 
     def parent_killed(self) -> None:
         found = self.drive("parent")
