@@ -67,7 +67,8 @@ def _read(path: Path) -> bytes | None:
         about = os.fstat(handle.fileno())
         if not stat.S_ISREG(about.st_mode):
             raise Unusable("not an ordinary file")
-        if os.name != "nt" and (about.st_uid != os.getuid() or stat.S_IMODE(about.st_mode) & 0o077):
+        user = getattr(os, "getuid", None)  # Windows has neither; the user's folder is private there
+        if user is not None and (about.st_uid != user() or stat.S_IMODE(about.st_mode) & 0o077):
             raise Unusable("not private")
         raw = handle.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
