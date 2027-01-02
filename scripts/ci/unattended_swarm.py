@@ -158,7 +158,8 @@ class Source(Unattended):
         shim.write_text(f'#!/bin/sh\nexec /usr/bin/git -c url.file://{ours}.insteadOf={official} "$@"\n', encoding="utf-8")
         shim.chmod(0o755)
         self.env.pop("PYTHONPATH")  # the tests' own import hooks
-        self.env.update(PATH=f"{shim.parent}:{self.env['PATH']}", SMOOTHCAST_NO_BROWSER="1")
+        self.env.update(PATH=f"{shim.parent}:{self.env['PATH']}", SMOOTHCAST_NO_BROWSER="1",
+                        SMOOTHCAST_PORTABLE_LATEST="0")  # start what is installed, as the service does
 
     def run(self, *args: str, timeout: float = 1200) -> str:
         done = subprocess.run(args, env=self.env, cwd=self.sandbox.root, capture_output=True, text=True,
@@ -260,6 +261,8 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
         step("start the older build")
         host.start()
         receipt["before"] = {"build": host.build(), "offered": host.room.state().get("link_capabilities")}
+        older = command("git", "-C", str(base), "rev-parse", "HEAD").strip()
+        need(receipt["before"]["build"] == older != commit, f"the older build is {older}, running {host.build()}")
         need(receipt["before"]["offered"].get("magnet") is not True, "the old build needs no repair")
         step("let it update itself")
         receipt["updater"] = host.update().splitlines()[-12:]
