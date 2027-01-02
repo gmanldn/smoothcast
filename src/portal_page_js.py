@@ -1728,6 +1728,7 @@ function renderLinkJobs(state){
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
   renderHostLinkReadiness(state);
+  globalThis.scTorrentReadiness?.(state);
   updateLinkControls();
   globalThis.scFindPaint?.();
   // User cancellation is not an interrupted transfer, even if the backend permits retry in other cases.
@@ -2618,6 +2619,7 @@ function cancelRecoveryNotice(){
   recoveryNoticeReason=recoveryNoticeError="";
 }
 function reportRoomInterruption(why,message){
+  globalThis.scTorrentReadiness?.(null);
   recoveryNoticeReason=why;recoveryNoticeError=message;
   const strip=$("recoveryStrip"),dashboard=$("dashboard");
   const joined=!!lastRoomStatusAt&&dashboard&&!dashboard.hidden&&!window.scBootPending?.();
