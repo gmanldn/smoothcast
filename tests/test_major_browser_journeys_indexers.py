@@ -268,7 +268,7 @@ def test_only_the_key_is_asked_for_when_the_file_cannot_be_read(prowlarr_app, pr
             _here(page, "SmoothCast needs its key")
             assert not page.locator("#indexerAddress").is_visible()
             page.locator("#prowlarrKey").fill(OTHER_KEY)
-            page.locator("#prowlarrKeyForm button").click()
+            page.locator("#prowlarrKeySave").click()
             page.wait_for_function(SAID, arg="did not accept that key")
             page.locator("#prowlarrKey").fill(PROWLARR_KEY)
             page.locator("#prowlarrKey").press("Enter")
@@ -280,7 +280,7 @@ def test_only_the_key_is_asked_for_when_the_file_cannot_be_read(prowlarr_app, pr
         room.close()
 
 
-@pytest.mark.skipif(not SHOTS, reason="set SMOOTHCAST_SHOTS to a folder to save the pictures")
+@pytest.mark.skipif(not SHOTS, reason="opt-in: set SMOOTHCAST_SHOTS to a folder to save the pictures")
 @pytest.mark.parametrize("name,viewport", [("phone", (390, 844)), ("desktop", (1280, 900))])
 def test_pictures_of_the_settings_page(prowlarr_app, private, data_folder, monkeypatch, name, viewport):   # noqa: F811
     fake = prowlarr_app

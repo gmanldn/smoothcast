@@ -125,7 +125,7 @@ def test_a_link_in_its_place_is_refused(tmp_path):
     try:
         (tmp_path / "config.xml").symlink_to(tmp_path / "real" / "config.xml")
     except OSError:
-        pytest.skip("this account may not make links")
+        pytest.skip("this account may not make symbolic links")
     with pytest.raises(pl.Unreadable):
         pl.read_config(tmp_path)
 
@@ -708,7 +708,7 @@ def test_windows_owner_of_the_file_and_of_the_folder(tmp_path):
     def give(part, sid):
         done = subprocess.run(["icacls", str(part), "/setowner", "*" + sid], capture_output=True, text=True, timeout=30)
         if done.returncode:
-            pytest.skip("this account may not give files away: " + done.stdout[-200:])
+            pytest.skip("this Windows account may not change who owns a file: " + done.stdout[-200:])
     for part in (folder / "config.xml", folder):
         give(part, "S-1-5-32-546")          # Guests
         assert not pl.read_config(folder).trusted
