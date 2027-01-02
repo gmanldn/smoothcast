@@ -21,7 +21,7 @@ Runtime Library Exception). libffi is only needed to build glib. No source is ch
 | c-ares | 1.34.9 | MIT | `9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f` | https://github.com/c-ares/c-ares/releases/download/v1.34.9/c-ares-1.34.9.tar.gz |
 | zlib | 1.4 | Zlib | `4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c` | https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.xz |
 | slirp4netns | 1.3.8 | GPL-2.0-or-later | `d32420aef4e09a8f27c13deb65ad1c9549e3a43b2f8173fd2f751f8eb647baac` | https://github.com/rootless-containers/slirp4netns/archive/5687478a6e084fe0602c686b04c21344488811fa.tar.gz |
-| libslirp | 4.9.9 | BSD-3-Clause and MIT | `687025a9920bbb2ac22359b7fba0a29f445d2707d40e3177b1c4609f5cadf2e3` | https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.9/libslirp-v4.9.9.tar.gz |
+| libslirp | 4.9.10 | BSD-3-Clause and MIT | `6188fafbad68c8e26d6779dfd98efabbd87312d1b3f76542da4b04393fe26041` | https://gitlab.freedesktop.org/-/project/2767/uploads/805cd6019e4b664bf88d9f360045c804/libslirp-4.9.10.tar.xz |
 | glib | 2.90.3 | LGPL-2.1-or-later | `03210c169b2e5f122fd7e12070c7423f4fbf9139cecdeb9c6a11ef4d46773574` | https://download.gnome.org/sources/glib/2.90/glib-2.90.3.tar.xz |
 | pcre2 | 10.50 | BSD-3-Clause, with an exception | `7fab184d17d8f24f52deb4eb3782af7484541913cbc75295c5d292b1cf9e1a1d` | https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.bz2 |
 | libffi | 3.8.3 | MIT | `ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2` | https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz |
