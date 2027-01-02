@@ -184,9 +184,9 @@ class Pictures(Programs):
         graph = (f"color=black:s={wide}x{high}:r={_RATE}:d={WINDOW:.0f},format=gbrp,select='{frames}',split[black][other];"
                  f"[black]{ass},split[b1][b2];[other]negate,{ass}[white];"
                  "[white][b1]blend=all_mode=subtract,negate,split[seen][again];"
-                 # The colour is divided before the two are joined: once joined, FFmpeg 8.1 and later take
-                 # the picture for one already divided, multiply it first, and see-through parts come out dark.
-                 "[b2][seen]unpremultiply[colour];[again]extractplanes=g[cover];"
+                 # A table, not "unpremultiply": new FFmpeg skips that one for a picture it has labelled as
+                 # divided already, as it labels this one, and see-through parts came out dark (#10800).
+                 f"[b2][seen]lut2=c0='{_DIVIDE}':c1='{_DIVIDE}':c2='{_DIVIDE}'[colour];[again]extractplanes=g[cover];"
                  "[colour][cover]alphamerge,format=rgba[out]")
         png, _said = self.run([media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
                                 "-filter_complex", graph, "-map", "[out]", *_PNG], folder, _DRAW_SECONDS)
@@ -196,6 +196,7 @@ class Pictures(Programs):
         return _joined([(a, b, frame) for (a, b), frame in zip(spans_here, frames_made)], start, start + WINDOW)
 
 
+_DIVIDE = "if(y,min(255,x*255/y),x)"  # the colour itself, from the colour as far as it covers
 _PNG = ["-fps_mode", "passthrough", "-c:v", "png", "-compression_level", "3", "-fs", str(_MOST_BYTES), "-f", "image2pipe", "-"]
 
 
