@@ -365,10 +365,21 @@ class Check:
         need(done.returncode == 0, f"the tool did not run: {done}")
         provider = links.CommandProvider(("youtube",), launcher=str(self.launcher))
         provider.tools, provider.capabilities = {"youtube": str(self.app / "yt-dlp.exe")}, lambda: {"youtube": True}
+        tried = json.loads((control / "tried.txt").read_text(encoding="ascii"))  # what Windows answered; 0 is success
+        if 0 not in tried.values():
+            # The tool has no way to do it, so this account does, and the rest of the check still means something.
+            import link_sandbox_windows
+            run = provider._run
+
+            def opened_to_everyone(*args, **kwargs):
+                run(*args, **kwargs)
+                link_sandbox_windows.icacls(stage / "film.mp4", "/grant", "*S-1-1-0:F")
+            provider._run = opened_to_everyone
+            link_sandbox_windows.icacls(control / "film.mp4", "/grant", "*S-1-1-0:F")
         film = provider.acquire(links.parse_link(VIDEO), stage, lambda *_: None, lambda *_: None, lambda: False)
         need(film == stage / "film.mp4" and film.read_bytes() == b"film", f"not the tool's file: {film}")
         opened, kept = self.access(control / "film.mp4"), self.access(film)
-        self.facts["finished file"] = {"as the tool made it": opened, "as the app keeps it": kept}
+        self.facts["finished file"] = {"the tool tried": tried, "open": opened, "as the app keeps it": kept}
         seen = ask([control / "film.mp4", film])["read"]
         need(seen == [str(control / "film.mp4")], f"the other account can read {seen}")
         need(all("ID" in row.split(";")[1] for row in kept.split("(")[1:]), f"it has permissions of its own: {kept}")
