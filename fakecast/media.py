@@ -346,9 +346,10 @@ class HlsFetcher:
             raise MediaFetchError("HLS segment has an unsupported content type")
         if not body:
             raise MediaFetchError("HLS segment is empty")
-        if self.on_probe is not None and self.expects_sound and not has_sound(body):
-            # Shaka stops with TRANSMUXING_FAILED (3018), or stalls where the sound ends.
-            raise MediaFetchError("a segment has no sound, but the stream was said to have it")
+        if (self.on_probe is not None and self.expects_sound and not self.segment_count
+                and not has_sound(body)):
+            # Shaka stops with TRANSMUXING_FAILED (3018). Later segments may lack sound.
+            raise MediaFetchError("the first segment has no sound, but the stream was said to have it")
         self.segment_count += 1
         self.duration += segment.duration
         if on_segment is not None:
