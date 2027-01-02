@@ -27,6 +27,8 @@ import update_managed
 import version
 from test_portal_update_button_3987 import HARNESS, _block
 
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux user service")
+
 MINUTE = 60
 START = 1_800_000_000
 
@@ -194,6 +196,16 @@ def test_a_failed_update_does_not_delay_the_next_one(house):
     assert house.installs == [(2, build(2)), (4, build(3))]
 
 
+def test_a_failed_update_after_one_without_a_restart_does_not_delay_the_next(house):
+    house.selected = build(2)  # applied without a restart: selected, while build 1 stays loaded
+    house.merge(3)
+    house.check_for(2)
+    house.start_service(build(2))  # build 3 was refused; the service starts the selected build
+    house.merge(4)
+    house.check_for(2)
+    assert house.installs == [(2, build(3)), (4, build(4))]
+
+
 def test_a_failed_press_does_not_bring_an_older_failure_back(house):
     house.merge(2)
     house.check_for(2)
@@ -217,7 +229,8 @@ def test_a_repair_of_the_selected_build_is_not_delayed(house):
 
 @pytest.mark.parametrize("text", [
     None, "", "[]", "{", '{"automatic": 5}', '{"automatic": {"at": "soon", "from": "x"}}',
-    '{"automatic": {"at": true, "from": "x"}}', '{"automatic": {"at": 1800000000}}',
+    '{"automatic": {"at": true, "from": []}}', '{"automatic": {"at": 1800000000}}',
+    '{"automatic": {"at": 1800000000, "from": "x"}}',
     json.dumps({"commit": build(1), "at": START - 200, "pid": 1}),
 ], ids=str)
 def test_a_first_start_or_an_unusable_record_does_not_delay(house, text):

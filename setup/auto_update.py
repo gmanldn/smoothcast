@@ -1314,12 +1314,12 @@ AUTOMATIC_INSTALL_INTERVAL_S = 1800    # waiting updates restart SmoothCast toge
 def _last_automatic_install(receipt: dict, running: str | None) -> dict | None:
     """When an update last installed itself, or None when unknown or when it did not take effect.
 
-    A refused or rolled back update leaves the build it started from running."""
+    After a refused or rolled back update one of the builds in ``from`` runs again."""
     last = receipt.get("automatic")
     if not isinstance(last, dict):
         return None
     at, before = last.get("at"), last.get("from")
-    if type(at) is not int or not isinstance(before, str) or not running or running == before:
+    if type(at) is not int or not isinstance(before, list) or not running or running in before:
         return None
     return {"at": at, "from": before}
 
@@ -1365,8 +1365,10 @@ def claim_service_bounce(installed: Path, stage_root: Path, tip: str, *, asked: 
         elapsed = now - stamp
         if 0 <= elapsed < (600 if previous.get("commit") == tip else 120):
             return False
+    # An update without a restart can have selected a newer build than the loaded one.
     loaded = version.RUNNING_REVISION
-    automatic = _last_automatic_install(previous, loaded) if asked else {"at": now, "from": loaded}
+    automatic = _last_automatic_install(previous, loaded) if asked else {
+        "at": now, "from": [build for build in (loaded, running) if build != tip]}
     write_private_json_atomic(receipt, {"commit": tip, "at": now, "pid": os.getpid(), "automatic": automatic})
     return True
 

@@ -113,10 +113,10 @@ version. This replaces "about 30 seconds after becoming ready" above for updates
 SmoothCast. Looking for updates, downloading and preparing them, and updates that need no
 restart are unchanged. So are the fences for playback, transfers and open pages.
 
-- **No wait for a person.** A press on the update button, also one made during a cast, restarts
-  as soon as the other fences allow, and does not move the 30 minutes.
+- **No wait for a person.** A press on "Restart now" restarts as soon as the other fences allow,
+  and does not move the 30 minutes.
 - **What is counted.** The bounce receipt (`service-bounce.json`) keeps when the last automatic
-  restart was claimed and from which build, so the time survives every restart. It counts only
+  restart was claimed and from which builds, so the time survives every restart. It counts only
   when a different build runs now: an update that was refused or rolled back delays nothing.
 - **Never stuck.** A missing or damaged record, a time in the future (a clock that jumped) and a
   repair of the already selected build do not wait.
