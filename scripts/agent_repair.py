@@ -102,7 +102,49 @@ def held_candidates(rows: object) -> list[tuple[int, int, str, str]]:
     return sorted((c for c in candidates if counts[c[0]] == 1), key=lambda c: c[1])[:_MAX_SCAN]
 
 
-def handed_back(comments: list[dict], pr: int, head: str) -> bool:
+_SOURCE_REFUSALS = ("invalid test source: ", "unregistered browser qualification suites: ",
+                    "source history changes generated metadata:")
+
+
+def source_candidates(rows: object, *, now: float | None = None) -> list[tuple[int, int, str, str]]:
+    """Probe at most two exact PRs with no failed or pending hosted checks.
+
+    Eligibility here is only for reading comments; adoption requires a trusted
+    exact-head deterministic source refusal and the normal idle-owner fences.
+    """
+    from time import time
+
+    if not isinstance(rows, list):
+        return []
+    candidates, counts = [], {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        branch, head, pr = (row.get(key) for key in ("headRefName", "headRefOid", "number"))
+        ticket = _BRANCH.fullmatch(branch) if isinstance(branch, str) else None
+        if (ticket is None or not isinstance(head, str) or not SHA.fullmatch(head)
+                or type(pr) is not int or pr < 1):
+            continue
+        number = int(ticket[1])
+        if not pr_matches(row, branch, Request(pr, head, ())):
+            continue
+        counts[number] = counts.get(number, 0) + 1
+        checks = row.get("statusCheckRollup")
+        if not isinstance(checks, list) or not all(
+                isinstance(c, dict) and (
+                    (c.get("status") == "COMPLETED" and c.get("conclusion") == "SUCCESS")
+                    or (c.get("state") == "SUCCESS" and "conclusion" not in c))
+                for c in checks):
+            continue
+        candidates.append((number, pr, branch, head))
+    ordered = sorted((c for c in candidates if counts[c[0]] == 1), key=lambda c: c[1])
+    if len(ordered) <= 2:
+        return ordered
+    start = (int((time() if now is None else now) // 60) * 2) % len(ordered)
+    return [ordered[start], ordered[(start + 1) % len(ordered)]]
+
+
+def handed_back(comments: list[dict], pr: int, head: str, *, source_only=False) -> bool:
     """Only a trusted exact-head author-fix hand-back, not arbitrary PR chatter."""
     for comment in reversed(comments):
         if comment.get("author_association") not in {"OWNER", "MEMBER", "COLLABORATOR"}:
@@ -111,7 +153,9 @@ def handed_back(comments: list[dict], pr: int, head: str) -> bool:
         match = _HAND_BACK.match(body) if isinstance(body, str) else None
         if (match and int(match[1]) == pr and int(match[2]) >= 30 and match[3] == head
                 and "Handed back: any agent may adopt it." in body):
-            return True
+            reason = body[match.end():].strip().split("\n", 1)[0]
+            if not source_only or reason.startswith(_SOURCE_REFUSALS):
+                return True
     return False
 
 
@@ -128,9 +172,18 @@ def start_held_repair(agent) -> int | None:
     except (agent.td.DigestError, OSError, subprocess.SubprocessError) as exc:
         print(f"held PR discovery deferred: {exc}")
         return None
-    for ticket, pr, branch, head in held_candidates(rows):
+    red = held_candidates(rows)
+    source = source_candidates(rows)
+    # Retain the rotating red tail from the fair discovery policy; spend up
+    # to two of the existing comment probes on pre-publication failures.
+    budget = _MAX_SCAN - len(source)
+    if len(red) > budget:
+        red = red[:budget - 4] + red[-4:]
+    for ticket, pr, branch, head, source_only in (
+            [(*candidate, True) for candidate in source]
+            + [(*candidate, False) for candidate in red]):
         try:
-            if not handed_back(agent.issue_comments(ticket), pr, head):
+            if not handed_back(agent.issue_comments(ticket), pr, head, source_only=source_only):
                 continue
             expected = (pr, branch, head)
             if agent_adopt.inspect(agent, ticket, expected=expected) != expected:
