@@ -12,10 +12,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [lab]
+        part: [faketv, lab, ff]
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       SMOOTHCAST_TEST_CONTEXT: '1'
     steps:
@@ -34,6 +34,11 @@ jobs:
       - if: matrix.part == 'faketv'
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
-          python -m pytest -vv -rfEs --timeout=300 --tb=short tests/test_tv_progress_bar_e2e.py
+          python -m pytest -vv -rfEs --timeout=300 --tb=short tests/test_tv_progress_bar_e2e.py tests/test_hls_timeline.py tests/test_hls_token.py tests/test_http_server.py tests/test_fakecast_media_fetch.py tests/test_hls_port.py tests/test_hls_recovery.py tests/test_network_routes.py tests/test_streamer_reliability.py tests/test_hls_generation_identity.py
       - if: matrix.part == 'lab'
         run: python tmpci/lab.py
+      - if: matrix.part == 'ff'
+        run: python tmpci/routes.py && python tmpci/ff.py
+      - if: always() && matrix.part == 'ff'
+        run: |
+          for v in 12 13; do docker run --rm -v "$PWD/tmpci:/t:ro" debian:$v sh -c 'apt-get -qq update >/dev/null && apt-get -qq install -y ffmpeg python3 util-linux >/dev/null 2>&1; python3 /t/ff.py'; done

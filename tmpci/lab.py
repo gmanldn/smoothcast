@@ -26,11 +26,11 @@ def film(path, seconds, size="640x360", late=0, extra=()):
     return path
 
 
-def encoder(src, root, start, rate=True, pad=()):
+def encoder(src, root, start, rate=True, pad=(), codec=CODEC):
     first = int(start // 2)
     pace = ["-readrate", "1", "-readrate_initial_burst", "10"] if rate else []
     return subprocess.Popen(
-        ["ffmpeg", "-v", "error", "-ss", str(first * 2), *pace, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", *CODEC,
+        ["ffmpeg", "-v", "error", "-ss", str(first * 2), *pace, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", *codec,
          *KEYS, *pad, *AUDIO, *HLS, "-output_ts_offset", str(first * 2), "-hls_segment_filename",
          str(root / f"segment-{T}-%05d.ts"), str(root / f"movie-{T}.m3u8")], cwd=root)
 
@@ -58,41 +58,8 @@ class Lab(server.H):
             self._row[2] = code
         super().send_response(code, message)
 
-    def _text(self, body):
-        self.send_response(200)
-        self._send_cast_cors()
-        self.send_header("Content-Type", "application/vnd.apple.mpegurl")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
     def _answer(self, head, policy, cors):
-        v, zero, first = Lab.variant, self.path.endswith("-00000.ts"), policy.timeline.first
-        if v == "master" and self.path == f"/movie-{T}.m3u8":
-            return self._text((
-                "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,"
-                'CODECS="avc1.640029,mp4a.40.2",CLOSED-CAPTIONS=NONE\n' f"movie-{T}-fmp4.m3u8\n").encode())
-        if v == "gap" and self.path.endswith(".m3u8"):
-            rows, n = [], 0
-            for line in policy.timeline.playlist(T).decode().splitlines():
-                if line.startswith("segment-"):
-                    if n < first:
-                        rows.append("#EXT-X-GAP")
-                    n += 1
-                rows.append(line)
-            return self._text(("\n".join(rows) + "\n").encode())
-        if v == "real0" and zero:
-            data = Lab.zero.read_bytes()
-            self.send_response(200)
-            self._send_cast_cors()
-            self.send_header("Content-Type", "video/mp2t")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-            return None
-        if v == "alias0" and zero:
-            return self._serve_media(head, cors=cors, local=f"segment-{T}-00000.ts")
-        return super()._serve_timeline(head, policy, cors=cors)
+        super()._serve_timeline(head, policy, cors=cors)
 
 
 PAGE = """<video id=v muted playsinline width=320></video><script src="%s"></script><script>
@@ -111,17 +78,17 @@ window.go=(kind,url,at)=>{
 };</script>"""
 
 
-def trial(browser, kind, variant, src, zero, label, wait=45, seeks=True, START=START, pad=()):
+def trial(browser, kind, variant, src, zero, label, wait=45, seeks=True, START=START, pad=(), codec=None):
     root = Path(tempfile.mkdtemp())
     server.ROOT = root
-    timeline = hls_timeline.plan(TOTAL, START, 1.0)
+    timeline = hls_timeline.plan(TOTAL, START, 1.0, {"sound": True, "no-sound": False, "unknown": None}[variant])
     server.write_policy(root, server.AccessPolicy(token=T, timeline=timeline))
     Lab.variant, Lab.log, Lab.zero = variant, [], zero
     httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), Lab)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    ff = encoder(src, root, START, pad=pad)
+    ff = encoder(src, root, START, pad=pad, codec=codec or CODEC)
     page = browser.new_page()
-    out = {"player": kind, "variant": variant, "film": label, "start": START, "pad": " ".join(pad)}
+    out = {"player": kind, "variant": variant, "film": label, "start": START, "pad": " ".join(pad), "codec": " ".join(codec or ())}
     try:
         while not (root / f"segment-{T}-00002.ts").exists():
             time.sleep(0.05)
@@ -240,14 +207,19 @@ def main():
             "--disable-web-security", "--autoplay-policy=no-user-gesture-required",
             "--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests"])
         print("CHROME", browser.version)
-        head = ["-af", "aresample=async=1:first_pts=0"]
-        both = ["-af", "aresample=async=1:first_pts=0,apad", "-shortest"]
-        for variant in ("as-is", "master"):
-            for pad in (head, both):
-                trial(browser, "shaka", variant, late, zero, "sound-starts-at-5s", wait=20, seeks=False, START=0.0, pad=pad)
-        for variant, pad in (("as-is", ()), ("master", ()), ("master", both)):
-            trial(browser, "shaka", variant, early, zero, "sound-ends-at-406s", wait=20, seeks=False, pad=pad)
-        trial(browser, "shaka", "master", src, zero, "normal", wait=20, seeks=False, pad=both)
+        def pad(start):
+            return ["-af", f"aresample=async=1:first_pts=0,apad=whole_dur={TOTAL - start // 2 * 2:.3f}"]
+        trial(browser, "shaka", "sound", src, zero, "normal", pad=pad(START))
+        trial(browser, "mpl", "sound", src, zero, "normal", pad=pad(START))
+        trial(browser, "shaka", "sound", late, zero, "sound-starts-at-5s", seeks=False, START=0.0, pad=pad(0))
+        trial(browser, "shaka", "sound", early, zero, "sound-ends-at-406s", seeks=False, pad=pad(START))
+        trial(browser, "shaka", "no-sound", silent, zero, "no sound", pad=())
+        trial(browser, "mpl", "no-sound", silent, zero, "no sound", seeks=False)
+        trial(browser, "shaka", "unknown", src, zero, "normal", seeks=False, START=0.0)
+        trial(browser, "shaka", "unknown", src, zero, "normal", seeks=False)
+        for profile, level in (("main", "3.1"), ("baseline", "3.0"), ("high", "5.1")):
+            other = [*CODEC[:-3], profile, "-level:v", level]
+            trial(browser, "shaka", "sound", src, zero, "other codec string", wait=20, seeks=False, pad=pad(START), codec=other)
         browser.close()
 
 
