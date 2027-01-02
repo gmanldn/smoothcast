@@ -29,10 +29,14 @@ class StreamClock:
         self._lock = threading.Lock()
         self.clear()
 
-    def start(self, offset: float, duration: float, speed: float = 1.0, *, confirmed: bool = True) -> None:
+    def start(self, offset: float, duration: float, speed: float = 1.0, *, confirmed: bool = True,
+              origin: float | None = None) -> None:
+        """The encoder began at source second ``offset``. The TV's zero is there too, unless
+        it was given the film's full length: then ``origin`` is the film's start (#10670)."""
         offset = max(0.0, offset) if math.isfinite(offset) else 0.0
         with self._lock:
             self._offset = self._position = offset
+            self._origin = offset if origin is None else origin
             self._duration = duration if math.isfinite(duration) and duration > 0 else None
             self._speed = speed if math.isfinite(speed) and speed > 0 else 1.0
             self._display_base, self._display_at = offset, time.monotonic()
@@ -43,7 +47,7 @@ class StreamClock:
 
     def clear(self) -> None:
         with self._lock:
-            self._offset, self._speed = 0.0, 1.0
+            self._offset, self._origin, self._speed = 0.0, 0.0, 1.0
             self._position = self._duration = None
             self._display_base, self._display_at = None, time.monotonic()
             self._display_state, self._sample = "IDLE", None
@@ -136,7 +140,7 @@ class StreamClock:
                 self._set_display_state(state)
                 return
             position = playback_state.absolute_encoded_position(
-                self._offset, seconds, self._duration or 0.0, speed=self._speed)
+                self._origin, seconds, self._duration or 0.0, speed=self._speed)
             if position is not None:
                 # A buffering receiver can briefly reset its transport clock.
                 # A backward sample must not rewind either anchor until a
@@ -237,6 +241,22 @@ class StreamClock:
 
     def stream_time(self, source: float) -> float | None:
         """Receiver seconds for source second ``source``, if the HLS stream contains it."""
+        source = _valid_source_seconds(source)
+        if source is None:
+            return None
+        with self._lock:
+            elapsed = (source - self._origin) / self._speed
+        return elapsed if math.isfinite(elapsed) and elapsed >= 0 else None
+
+    def reported(self, info: dict | None) -> float | None:
+        """The source second in one TV report as it stands, before any smoothing."""
+        seconds = _valid_source_seconds((info or {}).get("current_time"))
+        with self._lock:
+            return None if seconds is None else playback_state.absolute_encoded_position(
+                self._origin, seconds, self._duration or 0.0, speed=self._speed)
+
+    def encoder_time(self, source: float) -> float | None:
+        """Seconds into the encoder's own output for ``source``; None before its start."""
         source = _valid_source_seconds(source)
         if source is None:
             return None

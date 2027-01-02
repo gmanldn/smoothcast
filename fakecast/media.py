@@ -61,7 +61,8 @@ class HlsFetcher:
     """Fetch a finite HLS presentation from a loopback HTTP server only."""
 
     def __init__(self, *, timeout: float = 2.0, segment_delay: float = 0.0,
-                 cancelled: threading.Event | None = None, follow: bool = False) -> None:
+                 cancelled: threading.Event | None = None, follow: bool = False,
+                 start: float = 0.0, on_playlist=None) -> None:
         if not 0.1 <= timeout <= 10:
             raise ValueError("timeout must be between 0.1 and 10 seconds")
         if not 0 <= segment_delay <= 30:
@@ -70,6 +71,7 @@ class HlsFetcher:
         self.segment_delay = segment_delay
         self.cancelled = cancelled
         self.follow = follow
+        self.start, self.on_playlist = start, on_playlist
         self.requests: list[dict[str, object]] = []
         self.cors_origins: list[str | None] = []
         self.bytes_received = 0
@@ -264,9 +266,15 @@ class HlsFetcher:
         """Fetch each playlist segment and report buffered playback progress.
 
         With ``follow`` a live playlist is re-read for new segments until it ends,
-        as a real player does; otherwise only the first reading is played.
+        as a real player does; otherwise only the first reading is played. A complete
+        playlist is joined at ``start``; ``on_playlist`` hears the seconds listed and
+        whether that is the whole length.
         """
         segments, ended = self._playlist(url)
+        if self.on_playlist is not None:
+            self.on_playlist(sum(segment.duration for segment in segments), ended)
+        while ended and len(segments) > 1 and self.duration + segments[0].duration <= self.start:
+            self.duration += segments.pop(0).duration
         played: set[tuple[str, tuple[int, int] | None]] = set()
         while True:
             for segment in segments:

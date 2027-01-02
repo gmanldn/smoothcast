@@ -1,0 +1,70 @@
+"""#10670: the TV is given the film's real length, so its own bar runs once from start to end.
+
+A real daemon, encoder and HLS server on loopback; the fake TV reports the stream type it
+was sent and the length listed by the playlist it read, which is what a TV draws from."""
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from test_headless_e2e_fakecast import LOAD_WAIT, Service, until
+
+pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("headless_fakecast_journey")]
+LENGTH = 130.0
+
+
+def film(path):
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=24", "-f", "lavfi",
+         "-i", "sine", "-t", str(LENGTH), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(path)],
+        check=True, timeout=60)
+    return path
+
+
+def tv_says(service) -> dict:
+    return service.receiver._media_status()
+
+
+def drag_the_tvs_bar(tv, second: float) -> None:
+    """The TV's remote: the player drops what it was fetching and waits for that place."""
+    with tv._lock:
+        tv._fetch_cancelled.set()
+        tv._media_state, tv._current_time = "BUFFERING", second
+    tv.emit_media_status(tv._media_status())
+
+
+def test_the_tvs_bar_spans_the_film_and_can_be_dragged_past_what_is_encoded():
+    service = Service()
+    try:
+        service.receiver.report_stream = True
+        service.receiver.slow_segments(2.0)  # real time
+        clip = film(service.sandbox.media / "film.mkv")
+        service.spawn()
+        assert service.ready(), service.stderr()
+        service.play(clip)
+        assert until(lambda: tv_says(service)["playerState"] == "PLAYING", LOAD_WAIT), service.failure()
+
+        media = tv_says(service)["media"]
+        assert media["streamType"] == "BUFFERED"
+        assert media["duration"] == pytest.approx(LENGTH, abs=0.5)
+
+        drag_the_tvs_bar(service.receiver, 100.0)
+        assert until(lambda: len(service.calls("LOAD")) == 2, LOAD_WAIT), service.failure()
+        assert service.calls("LOAD")[1]["currentTime"] == pytest.approx(100.0, abs=1.0)
+        assert until(lambda: tv_says(service)["playerState"] == "PLAYING", LOAD_WAIT), service.failure()
+        after = tv_says(service)  # the bar keeps its length and its place
+        assert after["media"]["duration"] == pytest.approx(LENGTH, abs=0.5)
+        assert 99.0 <= after["currentTime"] <= 125.0
+        where = service.api("status")["result"]["room"]["playback"]
+        assert where["status"] == "playing" and where["item"] == str(clip)
+
+        kept = []
+        def finished():
+            kept.append(len(list(service.sandbox.root.rglob("segment-*.ts"))))
+            return service.status()["room"]["playback"]["status"] == "idle"
+        assert until(finished, 60.0, step=0.5), (tv_says(service), service.failure())
+        assert not service.receiver.media_fetch_errors
+        assert max(kept) <= 26, "only the window is kept on disk"
+    finally:
+        service.close()
