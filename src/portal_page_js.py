@@ -456,6 +456,14 @@ async function rejoinAfterRestart(saved){
     if(csrf&&typeof scheduleRefresh==="function")scheduleRefresh();
   }
 }
+// Another tab of this browser may have taken the sign-in back first (#10860). This tab's reads
+// then go on working, but its token is from before the restart: read the session again.
+globalThis.scHostRestarted=d=>{
+  const epoch=d?.stream_epoch;
+  if(typeof epoch!=="string"||!epoch||!roomSnapshotEpoch||epoch===roomSnapshotEpoch||!csrf)return false;
+  if(!rejoining)void rejoinAfterRestart(rejoinName()).then(back=>{if(back===false)expireSession()});
+  return true;
+};
 // #8802: an update restart drops the session mid-search. True once rejoined.
 async function rejoinForSearch(session){
   for(let attempt=0;attempt<100;attempt++){
@@ -2365,6 +2373,7 @@ function optimisticTransport(action,value){
 }
 function applyStatus(d){
   if(!matchingBuild(d))return false;
+  if(globalThis.scHostRestarted?.(d))return true;
   if(!acceptRoomSnapshot(d))return true;
     const raw=d.state||{};
     if(!d.state||typeof d.state!=="object")return false;
@@ -6165,7 +6174,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;
         status.textContent="SmoothCast restarted. Rejoining and searching again…";paintMagnetSummary(status.textContent);
-        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){if(!stalePage||!await globalThis.scFindThrough?.())request(job.repeat);return}
+        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){if(!await globalThis.scFindThrough?.())request(job.repeat);return}
       }
       if(!current())return;
       if(err?.status===429){searchNote="Waiting for another search to finish…";applyKind()}

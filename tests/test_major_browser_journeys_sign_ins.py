@@ -47,7 +47,7 @@ class House:
         server, self.port = self.room.server, self.room.port
         kept = portal_sign_ins.SignIns(self.path, pin_required=self.pin, new_pin=portal.new_pin)
         server.pin, server.pin_required = kept.pin, self.pin
-        portal_sign_ins.attach(server, kept)
+        kept.attach(server)
         server.link_readiness_provider = self.searches
         server.library_search_stream = lambda text, limit: iter(
             [("results", {"groups": [], "pending_origins": []}), ("done", {})])
