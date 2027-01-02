@@ -198,7 +198,7 @@ class AudioSettings:
     strip_mid: float = 0.0
     strip_top: float = 0.0
     strip_trim: float = 0.0
-    compressor_preset: str = "legacy"
+    compressor_preset: str = "dialogue_spikes"  # == dialogue_compressor.DEFAULT_PRESET (tested)
     compressor_custom: tuple = ()  # (name, value) pairs; read only when preset is "custom" (#6225)
     eq_preset: str = "flat"        # parametric_eq preset name or "custom" (#6224)
     eq_bypass: bool = False
@@ -242,7 +242,7 @@ class AudioSettings:
                    compressor_preset=(cfg.get("compressor_preset")
                                       if cfg.get("compressor_preset") in (
                                           "legacy", dialogue_compressor.CUSTOM, *dialogue_compressor.PRESETS)
-                                      else "legacy"),
+                                      else dialogue_compressor.DEFAULT_PRESET),
                    compressor_custom=tuple(dialogue_compressor.custom_from_config(cfg).items()))
 
 

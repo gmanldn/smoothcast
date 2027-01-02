@@ -274,8 +274,8 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
     "compressor_preset": {
         "group": "Audio", "title": "Compressor preset",
-        "description": "Choose a dynamics preset for films, speech, late-night listening or gentle music processing. Applies only to Dialogue on the Cast encoder.",
-        "kind": "choice", "default": "legacy", "web_only": True,
+        "description": "Dialogue and spikes keeps adverts and action near the level of speech. Choose another preset for films, speech, late-night listening or gentle music processing. Applies only to Dialogue on the Cast encoder.",
+        "kind": "choice", "default": dialogue_compressor.DEFAULT_PRESET, "web_only": True,
         "choices": (("Original multiband", "legacy"), *(
             (label, name) for name, (label, _values) in dialogue_compressor.PRESETS.items()),
             ("Custom", dialogue_compressor.CUSTOM)),
@@ -286,10 +286,11 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "description": "Custom compressor value"
                        + (f" in {unit}" if unit else " (0 dry to 1 fully compressed)")
                        + f", {low:g} to {high:g}; used when the compressor preset is Custom.",
-        "kind": "number", "default": default, "web_only": True,
+        "kind": "number", "web_only": True,
+        "default": dialogue_compressor.settings_for(dialogue_compressor.DEFAULT_PRESET)[name],
         "min": low, "max": high, "step": 0.1, **({"unit": unit} if unit else {}),
         "apply_timing": "Applies to the next cast or encoder restart.",
-    } for name, (low, high, default) in dialogue_compressor.RANGES.items()
+    } for name, (low, high, _neutral) in dialogue_compressor.RANGES.items()
         for unit in (dialogue_compressor.UNITS[name],)},
     "audio_gain": {
         "group": "Audio",

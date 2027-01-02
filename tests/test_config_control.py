@@ -249,6 +249,30 @@ def test_acquisition_defaults_migrate_legacy_flags_and_keep_new_admin_overrides(
     assert all(explicit[k] is False for k in keys)
 
 
+def test_retired_compressor_defaults_move_once_and_user_choices_survive(tmp_path):
+    """#10598: every old save wrote "legacy" and neutral values, so they were not a choice."""
+    import dialogue_compressor as dc
+    defaults = real_defaults()
+    neutral = {dc.config_key(name): bounds[2] for name, bounds in dc.RANGES.items()}
+    tuned = {dc.config_key(name): value for name, value in dc.settings_for(dc.DEFAULT_PRESET).items()}
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"schema_version": 1, "compressor_preset": "legacy", **neutral}), encoding="utf-8")
+    cfg = config_control.load_file(path, defaults)
+    assert cfg["compressor_preset"] == dc.DEFAULT_PRESET and tuned.items() <= cfg.items()
+    # Choosing the multiband again, or a neutral Custom, now sticks across save and reload.
+    cfg["compressor_preset"] = "legacy"
+    cfg.update(neutral)
+    assert config_control.save_file(path, cfg)
+    again = config_control.load_file(path, defaults)
+    assert again["compressor_preset"] == "legacy" and neutral.items() <= again.items()
+    # Named presets and edited Custom values are never moved.
+    edited = {**neutral, "compressor_ratio": 3.0, "compressor_threshold_db": -18.0}
+    for preset, values in (("warm", neutral), ("custom", edited)):
+        kept = config_control.sanitise_config({"compressor_preset": preset, **values}, defaults)
+        assert kept["compressor_preset"] == preset
+    assert edited.items() <= kept.items()
+
+
 def test_atomic_write_is_owner_only_durable_and_leaves_no_temp(tmp_path, monkeypatch):
     target = tmp_path / "config.json"
     target.write_text("{}", encoding="utf-8")

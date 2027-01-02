@@ -36,7 +36,7 @@ def test_malformed_and_out_of_range_values_are_clamped():
 def test_profiles_and_presets_build_a_compressor_then_gain_then_limiter():
     args = dc.profile_args("dialogue")
     assert args[0].startswith("acompressor=") and args[-1] == dc.LIMITER
-    assert dc.profile_args("night")[0].startswith("acompressor=threshold=-32.0dB")
+    assert dc.profile_args("night")[0].startswith("acompressor=threshold=-30.0dB")
     assert dc.settings_for("warm")["mix"] == 0.8
     gain_only = dc.filter_args({"output_gain_db": 3})
     assert gain_only == ["volume=3.0dB", dc.LIMITER]
@@ -113,9 +113,9 @@ def test_custom_fixture_roundtrips_through_config_settings_and_filter():
     args = dc.filter_args(values)
     assert "threshold=-18.0dB:ratio=3.00:attack=10.0:release=120.0" in args[0]
     assert "mix=1.00" in args[0]
-    # The fixture is not a forced default: defaults stay neutral and legacy.
-    assert config_defaults.DEFAULTS["compressor_preset"] == "legacy"
-    assert dc.is_neutral(settings.AudioSettings().compressor_values() or {})
+    # The fixture is not a forced default: the shipped preset is.
+    assert config_defaults.DEFAULTS["compressor_preset"] == dc.DEFAULT_PRESET
+    assert settings.AudioSettings().compressor_values() == dc.settings_for(dc.DEFAULT_PRESET)
 
 
 def test_custom_settings_clamp_malformed_values_and_named_presets_ignore_them():
@@ -128,13 +128,16 @@ def test_custom_settings_clamp_malformed_values_and_named_presets_ignore_them():
     assert values["attack_ms"] == 20.0
     named = settings.AudioSettings.from_config({"compressor_preset": "warm", "compressor_ratio": 9})
     assert named.compressor_values() == dc.settings_for("warm")
-    assert settings.AudioSettings.from_config({"compressor_preset": "bogus"}).compressor_values() is None
+    assert settings.AudioSettings.from_config({"compressor_preset": "legacy"}).compressor_values() is None
+    assert (settings.AudioSettings.from_config({"compressor_preset": "bogus"}).compressor_values()
+            == dc.settings_for(dc.DEFAULT_PRESET))
 
 
 def test_catalog_exposes_every_custom_value_with_units_and_ranges():
     import settings_catalog
-    for name, (low, high, default) in dc.RANGES.items():
+    shipped = dc.settings_for(dc.DEFAULT_PRESET)  # Custom starts from the default preset
+    for name, (low, high, _neutral) in dc.RANGES.items():
         entry = settings_catalog.HOST_CONTROLS[dc.config_key(name)]
-        assert (entry["min"], entry["max"], entry["default"]) == (low, high, default)
+        assert (entry["min"], entry["max"], entry["default"]) == (low, high, shipped[name])
         assert entry.get("unit", "") == dc.UNITS[name]
     assert ("Custom", "custom") in settings_catalog.HOST_CONTROLS["compressor_preset"]["choices"]

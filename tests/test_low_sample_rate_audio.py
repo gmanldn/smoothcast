@@ -22,9 +22,10 @@ def test_ffmpeg_runs_the_compressor_on_low_rate_audio(profile, rate):
     assert done.returncode == 0, done.stderr
 
 
-@pytest.mark.parametrize("profile", ["dialogue", "night"])
-def test_only_known_low_rates_are_resampled(profile):
-    chain = streamer.audio_filters(profile, 3.0)
+def test_only_known_low_rates_are_resampled():
+    night = streamer.audio_filters("night", 3.0)  # one band has no crossover to protect
+    assert streamer._rate_safe(night, 8000) == night
+    chain = streamer.audio_filters("dialogue", 3.0)
     assert streamer._rate_safe(chain, 44100) == chain
     assert streamer._rate_safe(chain, 48000) == chain
     assert streamer._rate_safe(chain, 0) == chain

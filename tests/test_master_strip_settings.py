@@ -216,7 +216,8 @@ def test_custom_compressor_reaches_the_dialogue_chain():
     assert chain.count(tone_knobs.LIMITER) == 1 and chain[-1] == tone_knobs.LIMITER
     assert streamer.dialogue_preset(None) is None
     import settings
-    assert streamer.dialogue_preset(settings.AudioSettings()) is None
+    legacy = settings.AudioSettings.from_config({"compressor_preset": "legacy"})
+    assert streamer.dialogue_preset(legacy) is None
 
 
 def test_eq_filters_flat_bypass_and_none_are_empty_and_eq_adds_no_limiter():

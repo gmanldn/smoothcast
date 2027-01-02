@@ -99,14 +99,17 @@ def test_monitor_chain_carries_the_supplied_compressor():
 
 
 def test_catalogued_compressor_presets_select_real_dsp_and_keep_legacy_default():
+    """Historical test ID; the default is now the spike-taming preset and legacy stays selectable."""
     import config_defaults
     import dialogue_compressor
     import settings
     import settings_catalog
 
     key = "compressor_preset"
-    assert config_defaults.DEFAULTS[key] == "legacy"
-    assert streamer.dialogue_preset(settings.AudioSettings.from_config({})) is None
+    shipped = dialogue_compressor.settings_for(dialogue_compressor.DEFAULT_PRESET)
+    assert config_defaults.DEFAULTS[key] == dialogue_compressor.DEFAULT_PRESET
+    assert streamer.dialogue_preset(settings.AudioSettings.from_config({})) == shipped
+    assert streamer.dialogue_preset(settings.AudioSettings.from_config({key: "legacy"})) is None
     for name in dialogue_compressor.PRESETS:
         assert settings_catalog.validate_host_setting(key, name) == (key, name)
         audio = settings.AudioSettings.from_config({key: name})
@@ -114,7 +117,7 @@ def test_catalogued_compressor_presets_select_real_dsp_and_keep_legacy_default()
         chain = streamer.audio_filters("dialogue", compressor=streamer.dialogue_preset(audio))
         assert chain[0].startswith("acompressor=")
         assert chain[-1] == audio_chain.LIMITER
-    assert streamer.dialogue_preset(settings.AudioSettings.from_config({key: "invalid"})) is None
+    assert streamer.dialogue_preset(settings.AudioSettings.from_config({key: "invalid"})) == shipped
 
 
 def test_saved_compressor_preset_roundtrip_and_invalid_snapshot():
@@ -127,11 +130,14 @@ def test_saved_compressor_preset_roundtrip_and_invalid_snapshot():
     assert streamer.state_master_strip(restored).compressor_preset == "warm"
     assert streamer.dialogue_preset(streamer.state_master_strip(restored)) is not None
     broken = streamer._checked_state({**raw, "compressor_preset": "volume=100dB"})
-    assert streamer.dialogue_preset(streamer.state_master_strip(broken)) is None
+    assert streamer.state_master_strip(broken).compressor_preset == "dialogue_spikes"
+    # A cast started before presets existed keeps the multiband sound it was playing.
+    old = streamer._checked_state({key: value for key, value in raw.items() if key != "compressor_preset"})
+    assert streamer.dialogue_preset(streamer.state_master_strip(old)) is None
 
 
 @pytest.mark.parametrize("name,min_contrast,max_contrast", [
-    ("broadcast", 12, 16), ("warm", 4, 8), ("cinema", 3, 7),
+    ("dialogue_spikes", 18, 22), ("broadcast", 12, 16), ("warm", 4, 8), ("cinema", 3, 7),
     ("late_night", 20, 24), ("spoken_word", 14, 18), ("music_gentle", 0.5, 3),
 ])
 def test_named_compressor_presets_measurably_reduce_loud_quiet_contrast(name, min_contrast, max_contrast):

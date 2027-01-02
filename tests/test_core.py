@@ -115,8 +115,7 @@ class StreamerTests(unittest.TestCase):
         self.assertEqual(dialogue[0].count("|"), 2)          # three bands
         self.assertIn("alimiter=", dialogue[1])
         night = streamer.audio_filters("night")
-        self.assertIn("mcompand=", night[0])
-        self.assertIn("-32/", night[0])                       # stronger threshold than dialogue
+        self.assertIn("acompressor=threshold=-30.0dB:ratio=8.00", night[0])  # one stereo-linked band
         self.assertNotEqual(night[0], dialogue[0])
         self.assertEqual(streamer.audio_filters("unknown"), [])
 
@@ -465,7 +464,7 @@ class MultibandChainTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_bands_are_gentle_and_slow(self):
-        for profile in ("dialogue", "night"):
+        for profile in ("dialogue",):
             for band in streamer.AUDIO_FILTERS[profile][0].split("'")[1].split(" | "):
                 attack, release = (float(x) for x in band.split(" ", 1)[0].split(","))
                 self.assertGreaterEqual(release, 0.15)        # no fast release pumping

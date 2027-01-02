@@ -367,6 +367,8 @@ def test_preset_navigation_and_ab_drive_the_real_setting(tab):
     assert selector.input_value() == "warm"
     page.locator("#audioPresetPrev").click()
     page.locator("#audioPresetPrev").click()
+    assert selector.input_value() == "dialogue_spikes"
+    page.locator("#audioPresetPrev").click()
     assert selector.input_value() == "legacy"
     page.locator("#audioPresetPrev").click()
     assert selector.input_value() == "custom"  # wraps to the last option, the saved Custom preset (#6225)
