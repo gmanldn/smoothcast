@@ -14,6 +14,7 @@ commit is newest" is ours. Run it on a disposable Debian 13 as an ordinary user 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
@@ -73,7 +74,7 @@ class Unattended(App):
         return str((reply.get("link_setup") or {}).get("message", ""))
 
     def log(self) -> str:
-        found = [self.errors, *self.sandbox.root.rglob("core.log"), *self.sandbox.root.rglob("smoothcast*.log")]
+        found = [self.errors, *self.sandbox.root.rglob("core.log"), *self.sandbox.root.rglob("errors.log"), *self.sandbox.root.rglob("smoothcast*.log")]
         return "\n".join(path.read_text(encoding="utf-8", errors="replace")[-1500:] for path in found if path.is_file())
 
     def download(self, when: str) -> None:
@@ -282,12 +283,24 @@ class Source(Unattended):
     def update(self) -> float:
         """A new commit is on develop. Nobody runs the updater: the service finds it, prepares it and starts again."""
         self.publish(self.commit)
-        began = time.monotonic()
+        began, said = time.monotonic(), ""
         while self.build() != self.commit:
-            need(time.monotonic() - began < 1500, f"the update did not arrive, running {self.build()}: {self.log()}")
-            time.sleep(5)
+            if (now := self.updates()) != said and now:
+                said = now
+                step("  the service says: " + said)
+            need(time.monotonic() - began < 1500, f"the update did not arrive, running {self.build()}: {said} {self.log()}")
+            time.sleep(20)
         self.enter()
         return round(time.monotonic() - began, 1)
+
+    def updates(self) -> str:
+        """What the service says about the waiting update, or nothing while it starts again."""
+        try:
+            _status, reply, _ = self.room.request("GET", "/api/update")
+        except (OSError, http.client.HTTPException, ValueError):
+            return ""
+        return json.dumps({key: reply.get(key) for key in (
+            "state", "message", "bounce_blocked", "prepare_blocked", "casting", "discovery_failed")})
 
     def copies(self) -> dict[str, tuple]:
         """Our own programs in this profile: the place, and facts that change when one is fetched again."""
