@@ -365,7 +365,7 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
     stages = []
 
     def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-                 retune=None, started=None):
+                 retune=None, started=None, peers=None):
         calls.append((tool, args))
         if "--bt-metadata-only=true" in args:
             assert args[-1] == source.url
@@ -404,7 +404,7 @@ def test_youtube_adapter_uses_canonical_video_not_playlist_or_user_options(monke
     stages = []
 
     def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
-                 retune=None, started=None):
+                 retune=None, started=None, peers=None):
         calls.append((tool, args))
         assert args[-1] == YOUTUBE
         assert "--ignore-config" in args and "--no-playlist" in args and "--no-cookies" in args

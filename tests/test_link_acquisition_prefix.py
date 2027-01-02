@@ -206,7 +206,7 @@ def test_the_prefix_is_read_from_the_control_file_aria2_writes(tmp_path, monkeyp
     relative = Path("movie.mp4") if folder is None else Path(folder, "movie.mp4")
 
     def run(_tool, args, directory, _cancelled, _progress, _deadline, watch=None, needed=0,
-            retune=None, started=None):
+            retune=None, started=None, peers=None):
         if "--bt-metadata-only=true" in args:
             (directory / (identity + ".torrent")).write_bytes(b"d4:info" + info + b"e")
             return
