@@ -25,7 +25,7 @@ jobs:
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {fetch-depth: 0, ref: 'f32b25f76d1d45e8c9f411524a462044792caee7'}
+        with: {fetch-depth: 0, ref: '64f7361a2f82c7121b12358562ec23db67d00706'}
       - run: git rev-parse HEAD
       - if: matrix.old
         run: git checkout $(git merge-base HEAD origin/develop) -- src && git status --short | head -20
