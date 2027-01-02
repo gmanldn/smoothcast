@@ -235,7 +235,7 @@ def test_the_first_result_is_in_view_on_a_phone_and_the_page_is_quiet():
     with _find(390, MIXED) as (page, _):
         _search(page)
         first = page.locator(FILMS).first.bounding_box()
-        assert first["y"] + first["height"] <= 844, first
+        assert first["y"] + first["height"] <= page.viewport_size["height"], first
         expect(page.locator(".find-kind-chip")).to_be_hidden()
         expect(page.locator("#magnetAvailability")).to_be_hidden()
         note = page.locator("#findDownloadNote")
