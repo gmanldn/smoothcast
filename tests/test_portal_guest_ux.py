@@ -520,6 +520,9 @@ const reply=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>bod
   calls=0;waited.length=0;replies=[reply(401,{ok:false})];
   assert.equal(await restoreSession(),false,"a real 401 shows the panel at once");
   assert.equal(calls,1);assert.deepEqual(waited,[]);
+  calls=0;entered.length=0;replies=[reply(401,{renewed:true}),reply(200,{ok:true,csrf:"c",participant:"Gill"})];
+  assert.equal(await restoreSession(),true,"another tab was just given the new cookie: ask again");
+  assert.equal(calls,2);assert.deepEqual(entered,["Gill"]);waited.length=0;
   calls=0;replies=Array(20).fill("down");
   assert.equal(await restoreSession(),null,"a server that stays down is not a membership denial");
   assert.equal(calls,5,"bounded: no request storm");

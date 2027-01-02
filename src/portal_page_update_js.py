@@ -322,7 +322,7 @@ JS = r"""(function(){
   };
   window.scFindSettled=source=>{if(!stalePage)asked?.from.delete(source)};
   // What a search says while its page is out of date; empty means show the real error.
-  window.scFindHeld=()=>!stalePage&&!leaving?"":!leaving&&reloadBlocked()?
+  window.scFindHeld=()=>!stalePage&&!leaving?"":window.scKeptRefused?.()?"SmoothCast was updated. Refresh this page to search again.":!leaving&&reloadBlocked()?
     "SmoothCast was updated. This page refreshes by itself when your playback, transfer or unsaved changes are finished.":
     "Waiting for this page to refresh…";
   window.scResumeFind=()=>{

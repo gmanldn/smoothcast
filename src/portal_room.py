@@ -20,6 +20,7 @@ MAX_PARTICIPANTS = 32
 MAX_DORMANT_PARTICIPANTS = 128
 PRESENCE_RETENTION_SECONDS = 8 * 60 * 60
 MAX_NAME = 40
+MAX_LABEL = MAX_NAME + 7  # a name with the longest mark that tells two people apart, " (1a2b)"
 DEFAULT_ROOM_NAME = "Your room"
 MAX_EVENTS = 200
 MAX_TITLE = 60
@@ -102,18 +103,26 @@ class PortalRoom:
             self.seq += 1
             return True
 
-    def join(self, name: object, now: float | None = None) -> Participant:
+    def label(self, participant_id: str) -> str | None:
+        """The name someone goes by now, without counting as activity."""
+        with self._lock:
+            person = self.participants.get(participant_id) or self._dormant.get(participant_id)
+            return None if person is None else person.name
+
+    def join(self, name: object, now: float | None = None, *, returning: bool = False) -> Participant:
         now = self.clock() if now is None else now
         with self._lock:
             if len(self.participants) >= MAX_PARTICIPANTS:
                 raise RoomError(403, "This room is full")
             participant = Participant(
-                id=secrets.token_hex(16), name=self._unique_name(name),
+                id=secrets.token_hex(16),
+                name=self._unique_name(name, most=MAX_LABEL if returning else MAX_NAME),
                 color=COLORS[len(self.participants) % len(COLORS)],
                 joined_at=self.wall_clock(), last_seen=now, joined_order=now,
             )
             self.participants[participant.id] = participant
-            self._event("joined", participant.id, {"name": participant.name}, now)
+            self._event("joined", participant.id,
+                        {"name": participant.name, **({"reconnected": True} if returning else {})}, now)
             return participant
 
     def leave(self, participant_id: str, now: float | None = None) -> None:
@@ -270,9 +279,9 @@ class PortalRoom:
                              for event in list(self.events)[-20:]],
             }
 
-    def _unique_name(self, name: object, *, exclude_id: str = "") -> str:
+    def _unique_name(self, name: object, *, exclude_id: str = "", most: int = MAX_NAME) -> str:
         base = " ".join(str(name or "").split())
-        base = "".join(char for char in base if char.isprintable())[:MAX_NAME] or "Guest"
+        base = "".join(char for char in base if char.isprintable())[:most] or "Guest"
         used = {participant.name.casefold() for participant in
                 (*self.participants.values(), *self._dormant.values())
                 if participant.id != exclude_id}

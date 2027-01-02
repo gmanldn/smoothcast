@@ -313,3 +313,59 @@ scFindConnection(true);pass(2000);see(sent);
     assert changed == _both("open film")
     assert session == changed + _both("new words")
     assert disabled == session + _both("new words")
+
+
+@NODE
+def test_after_a_restart_an_interrupted_search_goes_on_once_under_the_new_token():
+    """#10860: the sign-in is kept but its token is new. One search for each source, whoever notices first."""
+    away, back, later, quiet = _node("""
+let library=0;window.scFindLibraryRecovered=()=>library++;
+type("open film");smartFind();scFindConnection(false);scFindSource("magnet","failed");  // YouTube never answered
+csrf="";scFindPaint();see(line.textContent);
+csrf="next";scFindSessionMoved("room","next");pass(60000);see(sent);
+scFindConnection(true);scFindConnection(true);pass(1);see(sent);
+scFindSource("magnet","failed");scFindSource("youtube","done",1);scFindConnection(true);pass(60000);see([sent.length,library]);
+""")
+    assert away == ""
+    assert back == _both("open film"), "not before the room is back"
+    assert later == _both("open film") * 2
+    assert quiet == [4, 1]
+
+
+@NODE
+def test_a_search_that_rejoined_by_itself_is_not_repeated_by_the_reconnect():
+    by_itself, finished, refused = _node("""
+type("open film");smartFind();scFindSource("youtube","done",2);
+csrf="next";scFindSessionMoved("room","next");
+sent.push("magnet:itself");scFindSource("magnet","searching");      // #8802: its own script asks again first
+pass(60000);scFindConnection(false);scFindConnection(true);pass(60000);see(sent);
+scFindSource("magnet","done",1);scFindConnection(true);pass(60000);see(sent.length);
+smartFind();const before=sent.length;scFindSource("magnet","failed");pass(60000);see(sent.length-before);
+""")
+    assert by_itself == [*_both("open film"), "magnet:itself"]
+    assert finished == 3 and refused == 0, "an ordinary failure is not repeated"
+
+
+@NODE
+def test_without_a_disconnect_the_new_token_still_repeats_once():
+    once, changed = _node("""
+type("open film");smartFind();csrf="next";scFindSessionMoved("room","next");pass(60000);see(sent);
+csrf="third";scFindSessionMoved("next","third");type("new words");document.activeElement=null;pass(60000);see(sent);
+""")
+    assert once == _both("open film") * 2
+    assert changed[:4] == once and not [words for words in changed[4:] if words.endswith("open film")]
+
+
+@NODE
+def test_a_page_that_an_update_left_open_does_not_wait_for_the_room():
+    held, typed, back = _node("""
+type("open film");smartFind();scFindConnection(false);scFindSource("magnet","failed");scFindSource("youtube","failed");
+stalePage=true;window.scKeptPage=()=>true;
+for(const name of states)scFindSource(name,"idle");
+see(line.textContent);
+type("new words");pass(1100);see(sent);
+scFindConnection(true);pass(60000);see(sent);
+""")
+    assert "reconnecting" not in held
+    assert typed == _both("open film") + _both("new words")
+    assert back == typed, "only one of the two ways back searches"

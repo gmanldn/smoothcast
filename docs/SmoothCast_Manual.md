@@ -87,7 +87,7 @@ Sources: README.md; setup/README.md; docs/PLATFORM_STATUS.md
 
 #### Join in one step
 
-The host shares a link such as `smoothcast-lounge.local`, the stable `smoothcast.local` entry name, or a QR code that contains only the address. If the room is not on the default web port, the page you reach through `smoothcast.local` redirects to it. Being on the home Wi-Fi is the invitation: joining is open by default and asks for a display name once. If people you do not trust use your Wi-Fi, switch on the six-digit **House PIN** in Preferences.
+The host shares a link such as `smoothcast-lounge.local`, the stable `smoothcast.local` entry name, or a QR code that contains only the address. If the room is not on the default web port, the page you reach through `smoothcast.local` redirects to it. Being on the home Wi-Fi is the invitation: joining is open by default and asks for a display name once. If people you do not trust use your Wi-Fi, switch on the six-digit **House PIN** in Preferences. The PIN stays the same until someone changes it with **Sign everyone out**, or switches it off. People who joined stay signed in when SmoothCast restarts or updates, for up to eight hours after they joined. After SmoothCast was off for more than 15 minutes, everyone signs in again.
 
 #### Build Up Next together
 
@@ -407,7 +407,7 @@ Before a new cast replaces the one that is playing, SmoothCast checks FFmpeg, th
 
 #### Recovery screen
 
-If the web room itself cannot reach the host, the recovery screen says what happened and for how long, offers the direct numeric address, and offers restart and repair options for the service. It never starts playback or restores guest sessions; guests rejoin on the current settings.
+If the web room itself cannot reach the host, the recovery screen says what happened and for how long, offers the direct numeric address, and offers restart and repair options for the service. It never starts playback. Browsers that were signed in get back in by themselves, on the current settings.
 
 #### Recovery in one tap
 
@@ -676,7 +676,8 @@ The headless room scans Cast and DLNA independently of any open browser. The sca
 | Session lifetime | 8 hours |
 | Sessions / named participants | 128 / 32 |
 | Roster inactivity | 45 seconds |
-| House PIN | 6 digits; 5 attempts per 60 s, then a 60 s lockout |
+| House PIN | 6 digits; 5 attempts per 60 s, then a 60 s lockout; kept over a restart |
+| Staying signed in | 8 hours after joining, at most 128 browsers; ends with a new PIN, when the host removes the guest, or after 15 minutes without SmoothCast |
 | Read requests, per participant | burst 16, refill 4 per second |
 | Mutations, per participant | burst 12, refill 6 per second |
 | Upload requests, per participant | burst 40, refill 20 per second |

@@ -137,7 +137,7 @@ function enterRoom(seat) {
       try {
         const session = await roomFetch("GET", "/api/session");
         if (!list.isConnected || stopped) return;
-        if (!session.csrf) throw new Error("Join SmoothCast on this phone first.");
+        if (!session.csrf || session.limited) throw new Error("Join SmoothCast on this phone first.");
         const id = pending.get(screen.id) || Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
         pending.set(screen.id, id);
         await roomFetch("POST", "/api/screens/" + encodeURIComponent(screen.id) + "/command",

@@ -12,6 +12,11 @@ import portal_room_lock
 MAX_ID = 64
 
 
+def _unsaved(server) -> dict:
+    from portal_sign_ins import unsaved_notice  # first use: keep it off the start-up import path
+    return unsaved_notice(server)
+
+
 def respond(handler, body: dict) -> None:
     """Answer ``POST /api/room/access`` for the host session; guests get 403."""
     server = handler.server
@@ -34,7 +39,8 @@ def respond(handler, body: dict) -> None:
         if target == participant_id:
             handler._error(400, "You cannot remove yourself. Use Sign everyone out instead.")
             return
-        return handler._send(200, {"ok": True, "removed": server.revoke_participant(target) > 0})
+        return handler._send(200, {"ok": True, "removed": server.revoke_participant(target) > 0,
+                                   **_unsaved(server)})
     if op == "sign_out_all":
         if body.get("confirmed") is not True:
             handler._error(400, "Confirm before signing everyone out.")
@@ -48,7 +54,7 @@ def respond(handler, body: dict) -> None:
         if callable(rotated):
             rotated(pin)  # keep the host object's copy of the PIN in step
         # The reply never carries the new PIN: this session has just been signed out too.
-        return handler._send(200, {"ok": True, "signed_out": True})
+        return handler._send(200, {"ok": True, "signed_out": True, **_unsaved(server)})
     handler._error(400, "Unknown room access action.")
 
 
@@ -78,7 +84,7 @@ async function remove(person,button){
   button.disabled=true;
   try{
     const d=await post("/api/room/access",{op:"remove",participant_id:person.id});
-    status.textContent=d.removed?person.name+" was removed; playback continues.":"That guest has already left.";
+    status.textContent=d.removed?person.name+" was removed; playback continues.":"That guest has already left.";if(d.unsaved)status.textContent+=" "+d.unsaved;
   }catch(error){status.textContent=error.message||"Could not remove that guest.";button.disabled=false}
 }
 function render(){
@@ -102,7 +108,8 @@ all.addEventListener("click",async()=>{
   if(!confirm("Sign everyone out? Every connected browser, including this one, is signed out and the House PIN changes. Playback continues."))return;
   all.disabled=true;
   try{
-    await post("/api/room/access",{op:"sign_out_all",confirmed:true});
+    const d=await post("/api/room/access",{op:"sign_out_all",confirmed:true});
+    if(d.unsaved){status.textContent="Everyone was signed out. "+d.unsaved+" Then reload this page.";return}
     status.textContent="Everyone was signed out. Reloading…";setTimeout(()=>location.reload(),1200);
   }catch(error){status.textContent=error.message||"Could not sign everyone out.";all.disabled=false}
 });

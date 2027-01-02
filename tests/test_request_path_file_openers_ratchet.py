@@ -48,6 +48,8 @@ ALLOWED = {
     ("portal_upload_mp4.py", "open"): 2,  # incremental index scan + tail-index layout probe (#7784) of the upload partial
     # Sampled fingerprint moved here unchanged from portal_uploads (#5543): O_NOFOLLOW,
     # O_BINARY, regular fstat; the path is the upload manager's own stored file.
+    ("portal_sign_ins.py", "open"): 1,       # the room's own saved sign-ins, a fixed path, O_NOFOLLOW (#10860)
+    ("portal_sign_ins.py", "fdopen"): 1,
     ("portal_upload_identity.py", "fdopen"): 1,
     ("portal_upload_identity.py", "open"): 1,
     # Digest of the rendition cache's own entry or a host-fetched output being adopted;

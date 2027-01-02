@@ -44,6 +44,10 @@ PREFIX = "/superquiz"
 MAX_BODY = 16 * 1024
 MAX_QUESTIONS_BODY = 768 * 1024   # the page's seen list is bounded to 640 KiB
 _ROOM = re.compile(r"/api/rooms/([A-Za-z0-9]{1,12})(?:/([a-z]+))?")
+_POSTS = frozenset({"/api/questions", "/api/rooms", "/api/presence", "/api/presence/leave", "/api/sources",
+                    "/api/daily"})
+_ROOM_POSTS = frozenset({"answer", "close", "invite", "join", "leave", "next", "react", "ready", "remove", "replay",
+                         "reveal", "start"})
 BODY_SECONDS = 10.0               # total time a request body may take to arrive
 MAX_TRACKED_PEERS = 512
 # kind: (burst, tokens per second), per peer; far above what one device's page sends
@@ -525,6 +529,15 @@ def _post(handler, rest: str) -> None:
     _fail(handler, "Not found", 404)
 
 
+def is_post(path: str) -> bool:
+    """Whether *path*, exactly as it was asked for, is one of the quiz's own changing routes."""
+    if not path.startswith(PREFIX + "/"):
+        return False
+    rest = path[len(PREFIX):]
+    match = _ROOM.fullmatch(rest)
+    return rest in _POSTS or (match is not None and match.group(2) in _ROOM_POSTS)
+
+
 def route(handler, method: str, path: str) -> bool:
     """Serve ``/superquiz`` and everything beneath it; False for any other path."""
     if path == PREFIX:
@@ -538,7 +551,10 @@ def route(handler, method: str, path: str) -> bool:
     if method == "GET":
         _get(handler, rest)
     elif method == "POST":
-        _post(handler, rest)
+        if is_post(path):       # a route that is not listed there answers nobody
+            _post(handler, rest)
+        else:
+            _fail(handler, "Not found", 404)
     else:
         return False
     return True

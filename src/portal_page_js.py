@@ -141,7 +141,7 @@ $("roomLinkCopy").addEventListener("click",async()=>{
 // "repeat" marks a search the page repeats by itself after a reload: it may never cause another one (#3155).
 // "signal" lets a caller without a deadline here cancel its own request.
 async function post(path,body,repeat=false,signal=null){
-  if(stalePage)throw Error(STALE_PAGE_COPY);
+  if(stalePage&&!globalThis.scKeptPage?.(path))throw Error(STALE_PAGE_COPY);
   // A missing action response must not indefinitely block every room control.
   const joining=path==="/api/login";
   const updating=path==="/api/update";
@@ -186,7 +186,7 @@ async function postWhenAllowed(path,body,stillWanted){
   }
 }
 async function postMagnetStream(body,signal,onSource,repeat=false){
-  if(stalePage)throw Error(STALE_PAGE_COPY);
+  if(stalePage&&!globalThis.scKeptPage?.("/api/search/magnets/stream"))throw Error(STALE_PAGE_COPY);
   const response=await fetch("/api/search/magnets/stream",{
     method:"POST",credentials:"same-origin",signal,
     headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},
@@ -329,12 +329,19 @@ $("loginForm").addEventListener("submit",async e=>{
 // Only an authoritative 401 can resolve to Join Room. Offline, malformed
 // and transient HTTP responses keep the readiness barrier and retry.
 const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
-let lastRestoreEpoch="",lastRestoreExpired=false,restoreInFlight=false,restoreTimer=null,restoreLoginRetries=0;
+let lastRestoreEpoch="",lastRestoreExpired=false,lastRestoreRevoked=false,restoreInFlight=false,restoreTimer=null,restoreLoginRetries=0;
 async function fetchSession(){
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),5000);
   try{
-    const response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-    return {response,data:await response.json()};
+    // The build tells the host that this page may have its full session back after a restart (#10860).
+    const ask=()=>fetch("/api/session",{credentials:"same-origin",cache:"no-store",headers:{...clientHeaders},signal:controller.signal});
+    let response=await ask(),data=await response.json();
+    // Another tab of this browser was given the new cookie a moment ago: ask again with it.
+    for(let again=0;again<2&&response.status===401&&data?.renewed===true;again++){
+      await new Promise(resolve=>setTimeout(resolve,300));
+      response=await ask();data=await response.json();
+    }
+    return {response,data};
   }finally{clearTimeout(deadline)}
 }
 (()=>{
@@ -344,9 +351,9 @@ async function fetchSession(){
       try{
         const {response,data}=await fetchSession();
         if(data&&reloadForChangedBuild(data))return true;
-        if(response.status===401&&data){
+        if(response.status===401&&data&&data.renewed!==true){
           lastRestoreEpoch=typeof data.stream_epoch==="string"?data.stream_epoch:"";
-          lastRestoreExpired=data.revoked===false;
+          lastRestoreExpired=data.revoked===false;lastRestoreRevoked=data.revoked===true;
           return false;
         }
         if(response.ok&&data?.ok&&data.csrf&&data.participant){
@@ -388,7 +395,8 @@ async function fetchSession(){
       if(!PIN_REQUIRED&&saved&&epoch&&!lastRestoreEpoch){
         restoreTimer=setTimeout(restore,4000);return;
       }
-      if(!PIN_REQUIRED&&saved&&(!epoch||lastRestoreExpired||(lastRestoreEpoch&&epoch!==lastRestoreEpoch))){
+      // Someone the host removed stays out after a restart too, until they join again themselves.
+      if(!PIN_REQUIRED&&saved&&!lastRestoreRevoked&&(!epoch||lastRestoreExpired||(lastRestoreEpoch&&epoch!==lastRestoreEpoch))){
         try{
           const d=await post("/api/login",{pin:"",name:saved});
           if(matchingBuild(d))enterRoom(d);
@@ -428,16 +436,18 @@ async function rejoinAfterRestart(saved){
   try{
     const {response:probe,data:info}=await fetchSession();
     if(reloadForChangedBuild(info))return true;
-    if(probe.ok&&info?.ok&&info.csrf&&info.participant){enterRoom(info);if(info.csrf!==held)window.dispatchEvent?.(new Event("sc-rejoined"));return true}
-    if(probe.status!==401||typeof info?.stream_epoch!=="string"||!info.stream_epoch){csrf=held;return null}
+    if(probe.ok&&info?.ok&&info.csrf&&info.participant){enterRoom(info);globalThis.scFindSessionMoved?.(held,info.csrf);if(info.csrf!==held)window.dispatchEvent?.(new Event("sc-rejoined"));return true}
+    // "renewed": another tab just got this browser's new cookie. Joining again now would take it away.
+    if(probe.status!==401||info?.renewed===true||typeof info?.stream_epoch!=="string"||!info.stream_epoch){csrf=held;return null}
     // A valid cookie can survive a control-plane transition even in a PIN room.
     // A new login, however, is only allowed by the existing open-room rule.
     // A same-run 401 is an idle or lifetime expiry unless the host revoked this cookie; only
     // revocation (or a PIN) may keep the visitor out of an open room (#7029).
-    if(PIN_REQUIRED||!saved||!roomSnapshotEpoch||(info.stream_epoch===roomSnapshotEpoch&&info.revoked!==false)){csrf=held;return false}
+    if(PIN_REQUIRED||!saved||info.revoked===true||!roomSnapshotEpoch||(info.stream_epoch===roomSnapshotEpoch&&info.revoked!==false)){csrf=held;return false}
     const d=await post("/api/login",{pin:"",name:saved});
     if(!matchingBuild(d))return true;
     enterRoom(d);
+    globalThis.scFindSessionMoved?.(held,d.csrf);
     statusFailures=0; // the room is back: no leftover 30 s backoff
     window.dispatchEvent?.(new Event("sc-rejoined"));
     return true;
@@ -448,6 +458,18 @@ async function rejoinAfterRestart(saved){
     if(csrf&&typeof scheduleRefresh==="function")scheduleRefresh();
   }
 }
+// Another tab of this browser may have taken the sign-in back first (#10860). This tab's reads
+// then go on working, but its token is from before the restart: read the session again.
+globalThis.scHostRestarted=d=>{
+  const epoch=d?.stream_epoch;
+  if(typeof epoch!=="string"||!epoch||!roomSnapshotEpoch||epoch===roomSnapshotEpoch)return false;
+  // A second answer during the rejoin must not pass for this tab's own room: if that rejoin then
+  // finds no session, the tab would keep its old token for good.
+  if(rejoining)return true;
+  if(!csrf)return false;
+  void rejoinAfterRestart(rejoinName()).then(back=>{if(back===false)expireSession()});
+  return true;
+};
 // #8802: an update restart drops the session mid-search. True once rejoined.
 async function rejoinForSearch(session){
   for(let attempt=0;attempt<100;attempt++){
@@ -2371,6 +2393,7 @@ function optimisticTransport(action,value){
 }
 function applyStatus(d){
   if(!matchingBuild(d))return false;
+  if(globalThis.scHostRestarted?.(d))return true;
   if(!acceptRoomSnapshot(d))return true;
     const raw=d.state||{};
     if(!d.state||typeof d.state!=="object")return false;
@@ -4693,7 +4716,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const input=$("findInput"),out=$("findResults"),status=$("findStatus");
   const empty=$("findEmpty"),reset=$("findReset");
   if(!input||!out||!status)return;
-  let timer=null,source=null,controller=null,searchGeneration=0,libraryInterrupted=null;
+  let timer=null,source=null,controller=null,searchGeneration=0,libraryInterrupted=null,librarySession="";
   const clock=s=>{s=Math.round(Number(s)||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
   const LABELS={films:"Films",shows:"Shows",episodes:"Episodes",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
   function where(copies){
@@ -4978,6 +5001,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const current=()=>generation===searchGeneration&&csrf===session;
     const interrupted=()=>{libraryInterrupted={session,typed,kind,availableOnly};};
     if(!session)return;
+    librarySession=session;
     if(reset)reset.hidden=!kind&&!availableOnly;
     if(typeof syncClear==="function")syncClear();
     if(empty)empty.hidden=Boolean(typed||kind);
@@ -5013,6 +5037,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
 
   let kind="",availableOnly=false;
+  // The same sign-in under a new token (#10860): a search still open, or interrupted, may go on once.
+  window.scFindLibraryMoved=(from,to)=>{
+    if((source||controller)&&librarySession===from){stop();libraryInterrupted={session:to,typed:input.value.trim(),kind,availableOnly}}
+    else if(libraryInterrupted?.session===from)libraryInterrupted={...libraryInterrupted,session:to};
+  };
   window.scFindLibraryRecovered=()=>{
     const old=libraryInterrupted;libraryInterrupted=null;
     if(old&&csrf&&old.session===csrf&&old.typed===input.value.trim()&&old.kind===kind&&old.availableOnly===availableOnly&&!stalePage&&!document.hidden&&location.hash==="#findPanel")void run();
@@ -5307,7 +5336,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(await globalThis.scFindTurn?.(err,page,()=>current===generation&&csrf===session)){pending=page;return}
       if(current!==generation||csrf!==session)return;
       if(!offset)globalThis.scFindSource?.("youtube","failed");
-      const held=globalThis.scFindHeld?.();if(held){say(held);return}
+      const held=globalThis.scFindHeld?.();if(held){say(held);void globalThis.scFindThrough?.();return}
       say((err.message||"YouTube search unavailable.")+(offset?" Results already shown are kept.":""));
       if(offset)showMore("Retry more YouTube results");
     }}
@@ -6169,6 +6198,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
       status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":linkWaitsForWorker("magnet")?"No download worker yet: what you add waits in Up Next. Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
+      if(globalThis.scKeptPage?.())status.textContent=lastStatus=status.textContent+" "+globalThis.scFindHeld();
       if(!shown&&magnetSetupNeeded)status.textContent=response.discovery_error+(magnetCoverageText?" "+magnetCoverageText:"");
       applyKind();
       }finally{restore()}
@@ -6176,7 +6206,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;
         status.textContent="SmoothCast restarted. Rejoining and searching again…";paintMagnetSummary(status.textContent);
-        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request(job.repeat);return}
+        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){if(!await globalThis.scFindThrough?.())request(job.repeat);return}
       }
       if(!current())return;
       if(err?.status===429){searchNote="Waiting for another search to finish…";applyKind()}
@@ -6185,7 +6215,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       globalThis.scFindSource?.("magnet","failed");
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
-      const held=globalThis.scFindHeld?.();if(held){searchNote=held;status.textContent=held;applyKind();return}
+      const held=globalThis.scFindHeld?.();if(held){searchNote=held;status.textContent=held;applyKind();void globalThis.scFindThrough?.();return}
       searchNote="";magnetIncomplete=true;
       const message=err.message||"Magnet search unavailable.";
       magnetCoverageText=message.includes("open films are switched off")?magnetCoverageNote({webtorrent:"switched_off"}):"";
@@ -6444,8 +6474,9 @@ from portal_find_sources_js import JS as FIND_SOURCES_JS
 
 JS += FIND_SOURCES_JS  # #10133
 
-from portal_find_online_js import JS as FIND_ONLINE_JS
+from portal_find_online_js import JS as FIND_ONLINE_JS, KEPT_JS as FIND_KEPT_JS
 
+JS += FIND_KEPT_JS  # #10860
 JS += FIND_ONLINE_JS  # #10772, after the scripts whose searches it starts
 
 from portal_find_sections_js import JS as FIND_SECTIONS_JS
