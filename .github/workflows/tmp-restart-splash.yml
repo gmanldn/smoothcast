@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        part: [before, restart, existing]
+        part: [compare, restart, existing]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,13 +27,18 @@ jobs:
           python -m playwright install --with-deps chromium
           python -m pip install pillow
           python scripts/ci/ensure_ffmpeg.py || sudo apt-get install -y -q ffmpeg
-      - name: The refused press, with the page code from before this change
-        if: matrix.part == 'before'
+      - name: The projects test eight times, on develop and here
+        if: matrix.part == 'compare'
         env:
           SMOOTHCAST_BROWSER_SMOKE: "1"
         run: |
-          git checkout -q 730942fec -- src
-          python -m pytest -v -rA -p no:cacheprovider tests/test_major_browser_journeys_restart_splash.py -k refused_just_before --junitxml=out.xml
+          T=tests/test_portal_mix_projects_ui.py::test_two_projects_reopen_after_the_portal_server_restarts
+          here=$(git rev-parse HEAD)
+          for side in "$(git merge-base HEAD origin/develop)" "$here"; do
+            git checkout -q "$side"; echo "SIDE $side"
+            for round in 1 2 3 4 5 6 7 8; do python -m pytest -q -rA -p no:cacheprovider $T 2>&1 | grep -E "^(PASSED|FAILED|SKIPPED)" | cut -c1-200; done
+          done
+          git checkout -q "$here"; echo '<t><testcase name="compare"/></t>' > out.xml
       - name: Real restart behind an open page
         if: matrix.part == 'restart'
         env:
