@@ -89,8 +89,6 @@ Which language did the ancient Romans speak?|Latin|Greek|Etruscan|Aramaic
 In which writing direction is Arabic read?|Right to left|Left to right|Top to bottom|Bottom to top
 What is the German word for thank you?|Danke|Bitte|Hallo|Tschüss
 What is the Spanish word for water?|Agua|Acqua|Eau|Wasser
-What is the French word for cat?|Chat|Chien|Cheval|Canard
-What does the German word "Hund" mean?|Dog|Cat|Horse|House
 What is a word that means the opposite of another called?|Antonym|Synonym|Homonym|Acronym
 What is a word with the same meaning as another called?|Synonym|Antonym|Homophone|Palindrome
 What is a word made by rearranging the letters of another called?|Anagram|Acronym|Pun|Rebus

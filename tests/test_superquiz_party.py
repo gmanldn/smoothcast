@@ -1,4 +1,5 @@
 """Party rounds use the ordinary catalogue and room scoring pipeline."""
+from collections import Counter
 import os
 import unittest
 from unittest.mock import patch
@@ -17,6 +18,16 @@ class PartyTests(unittest.TestCase):
             choices = [q["answer"], *q["incorrect_answers"]]
             self.assertEqual(len({s.strip().casefold() for s in choices if s.strip()}), 4)
             self.assertTrue(q["explanation"])
+
+    def test_world_traditions_is_deep_enough_and_names_its_source(self):
+        levels = Counter(q["difficulty"] for q in superquiz_catalogue.QUESTIONS if q["category"] == "World Traditions")
+        self.assertGreaterEqual(min(levels[level] for level in party.LEVELS), 20)
+        lines = [line for line in party._HERITAGE.splitlines() if line and not line.startswith("#")]
+        self.assertEqual(len(lines), 48)
+        for line in lines:
+            self.assertRegex(line, r"^([^|]+\|){6}\d{5}$")   # question, four choices, explanation, UNESCO entry
+            question, answer = line.split("|")[:2]
+            self.assertNotIn(answer.casefold(), question.casefold())
 
     def test_climb_and_replay(self):
         first = quiz.get_questions(party.LADDER, 12)
