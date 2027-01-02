@@ -56,7 +56,8 @@ def test_a_missing_or_malformed_score_is_absent_not_guessed(rating):
 @pytest.mark.parametrize("change", [
     {"kind": "film", "provider": "Apple", "season": None, "episode": None},
     {"kind": "music", "provider": "Apple", "season": None, "episode": None},
-    {"kind": "film", "provider": "Wikidata", "provider_id": None, "season": None, "episode": None},
+    {"kind": "film", "provider": "Wikidata", "provider_id": None, "imdb_id": "tt1234567",
+     "season": None, "episode": None},
 ])
 def test_no_other_source_or_kind_can_carry_a_score(change):
     record = external_identify.metadata(EPISODE_QUERY, _catalogue({"average": 8.1}))
@@ -135,7 +136,7 @@ const monitorText=(id,text)=>{$(id).textContent=text};
 const tvmaze={label:"TVmaze",href:"https://www.tvmaze.com/shows/55"},links=$("nowLinks");
 const show=(rich,industry_links=[tvmaze])=>{
   renderNowIdentity({active:true,media_kind:"video",rich_metadata:rich,industry_links},"Example Series");
-  return links.children.map(a=>a.textContent).filter(text=>!text.startsWith("IMDb search"))};
+  return links.children.map(a=>a.textContent).filter(text=>!/ search ↗$/.test(text))};
 for(const kind of ["series","episode"])assert.deepEqual(show({kind,series_score:8}),["TVmaze series 8.0/10 ↗"]);
 const link=links.children.find(a=>a.textContent.startsWith("TVmaze"));
 assert.equal(link.href,tvmaze.href);assert.equal(link.rel,"noopener noreferrer");
@@ -182,7 +183,10 @@ def test_the_score_fits_a_phone_reaches_the_keyboard_and_never_moves_the_page():
         fits:document.documentElement.scrollWidth<=document.documentElement.clientWidth}; }"""
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+            try:
+                browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+            except Exception as exc:  # noqa: BLE001
+                pytest.skip(f"Chromium is not installed: {exc}")
             page = browser.new_context(viewport={"width": 320, "height": 800}, service_workers="block").new_page()
             asked = []
 
