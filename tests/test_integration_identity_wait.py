@@ -571,14 +571,16 @@ def test_unknown_identity_observation_does_not_lift_hosted_hold(monkeypatch):
         assert q.hold_lifted({"hosted": {}}, CANDIDATE) == (state == "pass")
 
 
-def test_required_check_result_distinguishes_pending_from_green_and_fences_head(monkeypatch):
+@pytest.mark.parametrize("bucket,changed,expected", [
+    ("pending", False, None), ("pass", True, None),
+    ("pass", False, []), ("fail", False, ["lint"]),
+])
+def test_required_check_result_distinguishes_pending_from_green_and_fences_head(monkeypatch, bucket, changed, expected):
     import json
     import subprocess
 
-    for bucket, changed, expected in (("pending", False, None), ("pass", True, None),
-                                      ("pass", False, []), ("fail", False, ["lint"])):
-        heads = iter((CANDIDATE, BASE if changed else CANDIDATE))
-        monkeypatch.setattr(q, "inspect", lambda _: {"headRefOid": next(heads)})
-        monkeypatch.setattr(q.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(
-            a, 0, json.dumps([{"name": "lint", "bucket": bucket}]), ""))
-        assert q.required_check_result(7, CANDIDATE) == expected
+    heads = iter((CANDIDATE, BASE if changed else CANDIDATE))
+    monkeypatch.setattr(q, "inspect", lambda _: {"headRefOid": next(heads)})
+    monkeypatch.setattr(q.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(
+        a, 0, json.dumps([{"name": "lint", "bucket": bucket}]), ""))
+    assert q.required_check_result(7, CANDIDATE) == expected
