@@ -43,13 +43,14 @@ def listed(text: str) -> list[str]:
     return [s for line in text.splitlines() if (s := line.strip()) and not s.startswith("#")]
 
 
-def run_tests(tree: Path, files: list[str]) -> tuple[int, str, dict[str, tuple[str, ...]]]:
+def run_tests(tree: Path, files: list[str], *, extra: tuple[str, ...] = (),
+              limit: float = RUN_TIMEOUT) -> tuple[int, str, dict[str, tuple[str, ...]]]:
     """(exit code, output, red id -> signature) of *files* run inside *tree*."""
     env = {**os.environ, "PYTHONHASHSEED": "0", "COLUMNS": "200"}
     done = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider",
-         "--continue-on-collection-errors", *files],
-        cwd=tree, capture_output=True, text=True, errors="replace", env=env, timeout=RUN_TIMEOUT)
+         "--continue-on-collection-errors", *extra, *files],
+        cwd=tree, capture_output=True, text=True, errors="replace", env=env, timeout=limit)
     output = done.stdout + done.stderr
     red = attribution.red_signatures(output, (str(tree.resolve()), str(tree)))
     red.update({name: () for name in _FILE_ERROR.findall(output)})
@@ -109,10 +110,10 @@ def check(root: Path, base: str, *, runner=run_tests) -> int:
     return UNVERIFIED
 
 
-def _verdict(root: Path, base: str, files: list[str], runner) -> int:
+def _verdict(root: Path, base: str, files: list[str], runner, hit: str = "ratchet hit") -> int:
     code, output, head_red = runner(root, files)
     if code == 0:
-        print(f"ratchets green ({len(files)} files)")
+        print(f"{hit.split()[0]}s green ({len(files)} files)")
         return 0
     print(output[-20000:])
     if not head_red:
@@ -132,7 +133,7 @@ def _verdict(root: Path, base: str, files: list[str], runner) -> int:
     for test in sorted(set(head_red) - set(fresh)):
         print(f"already red on develop, not holding: {test}")
     for test in fresh:
-        print(f"NEW ratchet hit, holding the PR: {test}")
+        print(f"NEW {hit}, holding the PR: {test}")
     if fresh:
         print("Fix: python3 -m pytest -q " + " ".join(sorted({t.split('::')[0] for t in fresh})))
     return int(bool(fresh))

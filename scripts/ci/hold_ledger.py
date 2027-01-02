@@ -27,7 +27,7 @@ HOSTED_SETTLED = 4     # identical red runs of one source before a hosted hold c
 # author-only refusals. A push, or a rerun that is no longer red, is still retried at once.
 MAX_ENTRIES = 256
 _SHA = re.compile(r"[0-9a-f]{40}")
-_NEW_HIT = re.compile(r"NEW ratchet hit, holding the PR: (\S+)")
+_NEW_HIT = re.compile(r"NEW (?:ratchet hit|TV-test failure), holding the PR: (\S+)")
 _WEAK_HIT = re.compile(r"^(tests/[\w./-]+\.py):\d+: \[[\w-]+\] ")
 _STAMP = re.compile(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ?")
 

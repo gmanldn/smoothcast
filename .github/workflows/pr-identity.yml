@@ -161,3 +161,15 @@ jobs:
           python -m venv "$RUNNER_TEMP/types"
           "$RUNNER_TEMP/types/bin/python" -m pip install -q 'mypy==2.3.1'
           "$RUNNER_TEMP/types/bin/python" scripts/ci/pr_types.py --base "$(git rev-parse HEAD^1)"
+      # A PR that touches the code that talks to or watches the TV also runs its tests (#10658), here
+      # because the coordinator already waits for this job. Every other PR skips the last step.
+      - name: Does this PR touch the code that talks to the TV?
+        id: tv
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/pr_tv_tests.py --base "$(git rev-parse HEAD^1)" --touched >> "$GITHUB_OUTPUT"
+      - name: Hold the PR on a new TV-test failure
+        if: ${{ !cancelled() && steps.tv.outputs.run == 'true' }}
+        run: |
+          python -m venv "$RUNNER_TEMP/tv"
+          "$RUNNER_TEMP/tv/bin/python" -m pip install -q -e '.[dev]'
+          "$RUNNER_TEMP/tv/bin/python" scripts/ci/pr_tv_tests.py --base "$(git rev-parse HEAD^1)"
