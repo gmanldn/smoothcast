@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [faketv, lab, ff]
+        part: [lab, ff]
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -38,7 +38,7 @@ jobs:
       - if: matrix.part == 'lab'
         run: python tmpci/lab.py
       - if: matrix.part == 'ff'
-        run: python tmpci/routes.py && python tmpci/ff.py
+        run: python tmpci/ff.py
       - if: always() && matrix.part == 'ff'
         run: |
           for v in 12 13; do docker run --rm -v "$PWD/tmpci:/t:ro" debian:$v sh -c 'apt-get -qq update >/dev/null && apt-get -qq install -y ffmpeg python3 util-linux >/dev/null 2>&1; python3 /t/ff.py'; done

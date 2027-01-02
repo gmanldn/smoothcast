@@ -169,27 +169,35 @@ def cost():
 
 
 def marks(root):
-    """Seconds of each flash and beep in the finished stream."""
+    """Seconds of each flash and beep in the finished stream, from the decoder's own clock."""
     joined = root / "all.ts"
     with joined.open("wb") as out:
         for f in sorted(root.glob("s*.ts")):
             out.write(f.read_bytes())
-    pts = sorted(float(q["pts_time"]) for q in probe(joined, "-select_streams", "v", "-show_entries", "packet=pts_time")["packets"])
-    grey = sh("ffmpeg", "-v", "error", "-i", joined, "-map", "0:v", "-fps_mode" if VERSION >= (5, 1) else "-vsync", "passthrough",
-              "-vf", "scale=1:1:flags=area,format=gray", "-f", "rawvideo", "-", capture_output=True).stdout
-    flashes = [pts[i] for i in range(min(len(grey), len(pts))) if grey[i] > 128 and (i == 0 or grey[i - 1] <= 128)]
-    packets = probe(joined, "-select_streams", "a", "-show_entries", "packet=pts_time:stream=sample_rate")
-    rate, apts = int(packets["streams"][0]["sample_rate"]), [float(q["pts_time"]) for q in packets["packets"]]
-    pcm = array("h", sh("ffmpeg", "-v", "error", "-i", joined, "-map", "0:a", "-ac", 1, "-f", "s16le", "-", capture_output=True).stdout)
-    beeps, quiet = [], rate
-    for i, v in enumerate(pcm):
-        if abs(v) > 3000:
-            if quiet > rate // 4:
-                beeps.append(apts[0] + i / rate)
-            quiet = 0
-        else:
-            quiet += 1
-    return flashes, beeps, {"aac_gap_s": round(apts[-1] - apts[0] - 1024 / rate * (len(apts) - 1), 3)}
+    log = sh("ffmpeg", "-hide_banner", "-copyts", "-i", joined, "-map", "0:v", "-vf", "showinfo", "-f", "null", "-", capture_output=True, text=True).stderr
+    flashes, before = [], False
+    for t, y in re.findall(r"pts_time:\s*([\d.]+).*?mean:\[(\d+)", log):
+        bright = int(y) > 128
+        if bright and not before:
+            flashes.append(float(t))
+        before = bright
+    log = sh("ffmpeg", "-hide_banner", "-copyts", "-i", joined, "-map", "0:a", "-af", "ashowinfo", "-f", "null", "-", capture_output=True, text=True).stderr
+    frames = [(float(t), int(n)) for t, n in re.findall(r"pts_time:\s*([\d.]+).*?nb_samples:(\d+)", log)]
+    rate = int(re.search(r"rate:(\d+)", log).group(1))
+    pcm = array("h", sh("ffmpeg", "-v", "error", "-copyts", "-i", joined, "-map", "0:a", "-ac", 1, "-f", "s16le", "-", capture_output=True).stdout)
+    beeps, quiet, at, jump = [], rate, 0, 0.0
+    for n, (t, count) in enumerate(frames):
+        if n:
+            jump = max(jump, abs(t - frames[n - 1][0] - frames[n - 1][1] / rate))
+        for i in range(at, min(at + count, len(pcm))):
+            if abs(pcm[i]) > 3000:
+                if quiet > rate // 4:
+                    beeps.append(t + (i - at) / rate)
+                quiet = 0
+            else:
+                quiet += 1
+        at += count
+    return flashes, beeps, {"largest_jump_in_sound_clock_s": round(jump, 3)}
 
 
 def sync():
@@ -203,7 +211,7 @@ def sync():
         for speed in (1.0, 1.25):
             for start in (0, 14.0, 24.0, 40.0):
                 row = {}
-                for mode in ("none", "whole"):
+                for mode in ("none", "shortest"):
                     root, _ = encode(src, start, 60.0, mode, speed=speed)
                     flashes, beeps, more = marks(root)
                     shutil.rmtree(root)
@@ -212,7 +220,43 @@ def sync():
                 say("SYNC", film=label, speed=speed, start=start, **row)
 
 
-for part in (endings, cost, sync, memory):
+def paced():
+    """Real-time pace, as in the app: start-up time, the last seconds, and a skip past the end of the sound."""
+    def watch(src, start, total, mode, seconds):
+        began = time.monotonic()
+        holder = {}
+        import threading
+        before = set(T.iterdir())
+        def go():
+            holder["r"] = encode(src, start, total, mode, seconds=seconds, pace=True, keep=24)
+        t = threading.Thread(target=go); t.start()
+        seen = {}
+        while t.is_alive():
+            new = [d for d in T.iterdir() if d not in before and d.is_dir()]
+            if new and (new[0] / "m.m3u8").exists():
+                n = (new[0] / "m.m3u8").read_text().count("#EXTINF")
+                for want in (2, 5, 8):
+                    if n >= want:
+                        seen.setdefault(f"{want}_segments_after_s", round(time.monotonic() - began, 1))
+            time.sleep(0.05)
+        root, facts = holder["r"]
+        facts.update(seen)
+        layout(root, facts, total)
+        shutil.rmtree(root)
+        return {k: facts[k] for k in facts if k not in ("hung", "promised", "first")}
+    hd = make("hd2.mkv", 60, video=("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24"))
+    for _ in range(2):
+        for mode in ("none", "fill", "shortest"):
+            say("PACE normal film, first 20 s", mode=mode, **watch(hd, 30, 60.0, mode, 20))
+    tail = make("tail.mkv", 30, slen=26.5)
+    for mode in ("none", "shortest"):
+        say("PACE sound ends 3.5 s before the picture, to the end", mode=mode, **watch(tail, 10, 30.0, mode, 60))
+    gone = make("gone.mkv", 60, slen=20)
+    for mode in ("none", "shortest"):
+        say("PACE skip to 30 s, 10 s after the sound ended, to the end", mode=mode, **watch(gone, 30, 60.0, mode, 60))
+
+
+for part in (sync, paced):
     try:
         part()
     except Exception as e:  # noqa: BLE001

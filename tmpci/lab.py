@@ -78,7 +78,7 @@ window.go=(kind,url,at)=>{
 };</script>"""
 
 
-def trial(browser, kind, variant, src, zero, label, wait=45, seeks=True, START=START, pad=(), codec=None):
+def trial(browser, kind, variant, src, zero, label, wait=45, seeks=True, START=START, pad=(), codec=None, goal=8):
     root = Path(tempfile.mkdtemp())
     server.ROOT = root
     timeline = hls_timeline.plan(TOTAL, START, 1.0, {"sound": True, "no-sound": False, "unknown": None}[variant])
@@ -101,7 +101,7 @@ def trial(browser, kind, variant, src, zero, label, wait=45, seeks=True, START=S
         began, played = time.monotonic(), None
         while time.monotonic() - began < wait:
             s = page.evaluate("say()")
-            if s["t"] > START + 8 and s["state"] >= 3:
+            if s["t"] > START + goal and s["state"] >= 3:
                 played = round(time.monotonic() - began, 1)
                 break
             if any(e.startswith("load") for e in s["errs"]):
@@ -198,6 +198,9 @@ def main():
     late = film(tmp / "late.mkv", TOTAL, late=5)
     early = tmp / "early.mkv"
     run("ffmpeg", "-v", "error", "-i", src, "-t", "406", "-i", src, "-map", "0:v", "-map", "1:a", "-c", "copy", early)
+    tail, gone = tmp / "tail.mkv", tmp / "gone.mkv"
+    for out, end in ((tail, "596.5"), (gone, "12")):
+        run("ffmpeg", "-v", "error", "-i", src, "-t", end, "-i", src, "-map", "0:v", "-map", "1:a", "-c", "copy", out)
     silent = tmp / "silent.mkv"
     run("ffmpeg", "-v", "error", "-i", src, "-an", "-c", "copy", silent)
     zero = tmp / "zero.ts"
@@ -207,19 +210,14 @@ def main():
             "--disable-web-security", "--autoplay-policy=no-user-gesture-required",
             "--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests"])
         print("CHROME", browser.version)
-        def pad(start):
-            return ["-af", f"aresample=async=1:first_pts=0,apad=whole_dur={TOTAL - start // 2 * 2:.3f}"]
-        trial(browser, "shaka", "sound", src, zero, "normal", pad=pad(START))
-        trial(browser, "mpl", "sound", src, zero, "normal", pad=pad(START))
-        trial(browser, "shaka", "sound", late, zero, "sound-starts-at-5s", seeks=False, START=0.0, pad=pad(0))
-        trial(browser, "shaka", "sound", early, zero, "sound-ends-at-406s", seeks=False, pad=pad(START))
-        trial(browser, "shaka", "no-sound", silent, zero, "no sound", pad=())
-        trial(browser, "mpl", "no-sound", silent, zero, "no sound", seeks=False)
-        trial(browser, "shaka", "unknown", src, zero, "normal", seeks=False, START=0.0)
-        trial(browser, "shaka", "unknown", src, zero, "normal", seeks=False)
-        for profile, level in (("main", "3.1"), ("baseline", "3.0"), ("high", "5.1")):
-            other = [*CODEC[:-3], profile, "-level:v", level]
-            trial(browser, "shaka", "sound", src, zero, "other codec string", wait=20, seeks=False, pad=pad(START), codec=other)
+        both = ["-af", "aresample=async=1:first_pts=0,apad", "-shortest"]
+        trial(browser, "shaka", "sound", src, zero, "normal", pad=both)
+        trial(browser, "shaka", "sound", late, zero, "sound-starts-at-5s", seeks=False, START=0.0, pad=both)
+        for pad in ((), both):
+            trial(browser, "shaka", "sound", tail, zero, "sound ends 3.5 s before the picture", seeks=False, START=588.0, pad=pad, goal=10.5, wait=40)
+        trial(browser, "shaka", "unknown", gone, zero, "sound ends at 12 s, plain list", seeks=False, START=0.0, goal=16, wait=40)
+        trial(browser, "shaka", "sound", gone, zero, "sound ends at 12 s", seeks=False, START=0.0, goal=16, wait=40, pad=both)
+        trial(browser, "shaka", "sound", gone, zero, "sound ended long before the skip", seeks=False, pad=both, wait=40)
         browser.close()
 
 
