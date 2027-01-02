@@ -2985,6 +2985,7 @@ class Session:
                     embedded_subtitle_index=embedded_subtitle_index,
                     audio_track_index=audio_track_index,
                     subtitle_delay_ms=subtitle_delay_ms,
+                    subtitle_preset=subtitle_preset,
                     audio_delay_ms=audio_delay_ms,
                     music_autogain=music_autogain,
                     master_strip=master_strip,
