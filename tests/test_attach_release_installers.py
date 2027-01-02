@@ -200,7 +200,7 @@ def test_an_interrupted_upload_can_be_finished(github, files):
     github.fail_after = None
     github.release["assets"].append(github.asset(files[-1].name, 1, None, state="starter"))
     attach.upload(github, tag=TAG, files=files)
-    assert len(github.release["assets"]) == 17
+    assert len(github.release["assets"]) == 19
 
 
 def test_nothing_is_uploaded_to_a_published_absent_ambiguous_or_conflicting_release(github, files):

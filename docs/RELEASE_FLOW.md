@@ -275,7 +275,7 @@ notes changed after the tag are not in it.
    `gh workflow run package-release.yml --ref develop -f tag=v2.9.0`
    It builds the Windows, Linux and macOS files. The three DEBs are the ones that
    `native-installer-candidate.yml` already tested from this commit.
-5. Check that every expected file is attached. This changes nothing, lists the 17 files
+5. Check that every expected file is attached. This changes nothing, lists the 19 files
    when all are there, and otherwise names what is missing:
    `python3 scripts/ci/attach_release_installers.py check --tag v2.9.0`
 6. Download them and check every checksum. Each line must end in `OK`:
