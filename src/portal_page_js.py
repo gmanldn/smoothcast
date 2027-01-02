@@ -523,7 +523,7 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
   const details=str(s.media_details)||(x?str(x.details):""),size=str(s.media_size).slice(0,40);
   const v={...s,levels:null,external_view:true,external_app:app,external_art:sameOrigin?art:"",external_provenance:x?str(x.duration_provenance):"",
     active:true,preparing:false,title,receiver:receiver||s.receiver,media_kind:null,media_details:details.slice(0,480),media_size:size==="Size unavailable"?"":size,
-    rich_metadata:rich,industry_links:links,can_preview:false,preview_id:null,cover_id:typeof s.cover_id==="string"?s.cover_id:null,cover_title:str(s.cover_title)||rawTitle,
+    rich_metadata:rich,details_reason:x?str(x.details_reason):"",industry_links:links,can_preview:false,preview_id:null,cover_id:typeof s.cover_id==="string"?s.cover_id:null,cover_title:str(s.cover_title)||rawTitle,
     cover_year:s.cover_year||(rich&&rich.year)||(x&&Number.isInteger(x.year)&&x.year>=1920&&x.year<=2049?x.year:null)||null,queue_playing_id:null};
   if(!x)return {...v,state:"EXTERNAL",state_label:"External · "+(app||"another app"),position:0,duration:0,length_label:"",can_play_pause:false,can_stop:false,can_seek:false};
   const paused=x.paused===true,duration=num(x.duration),position=num(x.position),volume=num(x.volume);
@@ -594,7 +594,14 @@ function renderNowIdentity(s,titleCopy){
     const waiting=s.v===1&&links.length>0;
     linkBox.hidden=waiting||!links.length;if(waiting)linkBox.dataset.waiting="1";else delete linkBox.dataset.waiting}
   const detailNode=$("nowDetails"),description=s.active&&s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
-  const synopsis=$("nowSynopsis"),synopsisText=description.slice(0,500);
+  // #10755: where a description or picture is missing, say why in plain words; an unknown reason stays silent.
+  const off="online look-up is switched off in Settings.",several="more than one title matches this name.",quiet="the online catalogue did not answer.";
+  const why={__proto__:null,ambiguous:several,lookup_off:off,provider_failed:quiet};
+  const noText=s.active&&!description&&why[s.details_reason]?"No description: "+why[s.details_reason]:"";
+  const noArt=s.active&&s.artwork_reason==="image_failed"?"No artwork: the picture could not be loaded.":
+    s.active&&why[s.artwork_reason]?"No artwork: "+why[s.artwork_reason]:"";
+  const artWhy=$("nowArtworkWhy");if(artWhy){if(artWhy.textContent!==noArt)artWhy.textContent=noArt;artWhy.hidden=!noArt}
+  const synopsis=$("nowSynopsis"),synopsisText=description.slice(0,500)||noText;
   if(synopsis){if(synopsis.textContent!==synopsisText)synopsis.textContent=synopsisText;synopsis.hidden=!synopsisText}
   if(detailNode)detailNode.title=description?description.slice(0,500):"Known source, duration or media details. Missing evidence is not guessed.";
   const f=$("nowFilename"),t=$("nowTech");

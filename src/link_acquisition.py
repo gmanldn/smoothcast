@@ -1138,6 +1138,8 @@ def catalogue_title_metadata(query: tuple, cancelled, *, provider=None) -> dict 
                 provenance["imdb_id"] = "Wikidata"
         return record if not cancelled() else None
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        import lookup_reason
+        lookup_reason.note(lookup_reason.PROVIDER_FAILED)
         return None
     finally:
         _TITLE_DURATION_SLOT.release()

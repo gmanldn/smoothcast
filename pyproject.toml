@@ -398,6 +398,7 @@ py-modules = [
     "local_playback",
     "local_probe_harvest",
     "log_jsonl",
+    "lookup_reason",
     "loudness",
     "low_end_policy",
     "lyric_tags",

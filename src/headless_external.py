@@ -282,6 +282,9 @@ class ExternalPlayback:
         self._sender.revoke()
         self._sender_catalogue_key = None
         self._sender_catalogue_record = None
+        self._sender_catalogue_reason: str | None = None
+        self._details_reason: str | None = None
+        self._reason_waiting = False  # a new reason goes out with the next read, not by itself
         self._sender_catalogue_memory_epoch = None
         self._sender_catalogue_retry_at = 0.0
         self._sender_catalogue_expires_at = 0.0
@@ -474,7 +477,7 @@ class ExternalPlayback:
             attempt = self._sender_catalogue_inflight = object()
             self._sender_catalogue_key = identity
             if not same:
-                self._sender_catalogue_record = None
+                self._sender_catalogue_record = self._sender_catalogue_reason = None
                 self._sender_catalogue_memory_epoch = None
                 self._sender_catalogue_expires_at = 0.0
             self._sender_catalogue_retry_at = self._clock() + 60
@@ -487,6 +490,7 @@ class ExternalPlayback:
                         or not self._sender_catalogue_enabled())
 
         result = [None, None]
+        seen = []
 
         def work():
             if cancelled():
@@ -502,8 +506,11 @@ class ExternalPlayback:
             def lookup(title_query, is_cancelled):
                 return catalogue_title_metadata(title_query, is_cancelled, provider=self.provider())
 
-            result[0] = resolve_public_catalogue(query, cache=cache, lookup=lookup,
-                                                 cancelled=cancelled, network=True)
+            import lookup_reason
+            with lookup_reason.watching() as watch:
+                result[0] = resolve_public_catalogue(query, cache=cache, lookup=lookup,
+                                                     cancelled=cancelled, network=True)
+            seen.append(watch.reason)
 
         def done():
             with self._lock:
@@ -514,8 +521,10 @@ class ExternalPlayback:
                     return
                 if result[1] is not None and result[1] != self.sender_confirmed_epoch():
                     return
-                previous = self._sender_catalogue_record
+                previous, previous_reason = self._sender_catalogue_record, self._sender_catalogue_reason
                 self._sender_catalogue_record = result[0]
+                self._sender_catalogue_reason = seen[0] if seen and not result[0] else None
+                self._reason_waiting = self._reason_waiting or previous_reason != self._sender_catalogue_reason
                 self._sender_catalogue_memory_epoch = result[1]
                 if result[0]:
                     retry, expiry = self._sender_catalogue_deadlines(result[0], cache, result[1] is not None)
@@ -714,11 +723,12 @@ class ExternalPlayback:
             self._label = observation.label(
                 info, self._total, self._provenance, catalogue_runtime=self._mirror_catalogue_runtime)
             after = self.snapshot()
+            reason_waiting, self._reason_waiting = self._reason_waiting, False
         # A paused/buffering receiver can seek from another controller. Unlike
         # playing, paused observations are not periodically pushed to the portal.
         stationary_seek = (state != "PLAYING" and before is not None
                            and after is not None and before["position"] != after["position"])
-        return bridge_changed or _stable(before) != _stable(after) or stationary_seek
+        return bridge_changed or _stable(before) != _stable(after) or stationary_seek or reason_waiting
 
     def _lookup(self, info: dict, receiver: str):
         """The desktop's ``observe_window`` without a window: never blocks on a provider."""
@@ -775,6 +785,9 @@ class ExternalPlayback:
                 rich = dict(metadata.rich_metadata)
                 rich_changed = rich != self._rich_metadata or rich_changed
                 self._rich_metadata = rich
+            reason = observer.absent_reason()
+            self._reason_waiting = self._reason_waiting or reason != self._details_reason
+            self._details_reason = reason
             total, provenance = playback_state.external_display_duration(
                 info, metadata, generation=generation)
             position = tracker.value()
@@ -959,6 +972,13 @@ class ExternalPlayback:
                         and (source_position is None or source_position <= estimate)):
                     view.update(duration=estimate, duration_catalogue_estimate=True,
                                 duration_label=playback_state.external_length_label({"duration": estimate}) + " (estimated)")
+            if view["catalogue_identity"] and not view["rich_metadata"] and not view["identified"]:
+                import lookup_reason
+                reason = (lookup_reason.LOOKUP_OFF if not self._sender_catalogue_enabled()
+                          else self._sender_catalogue_reason if source is not None
+                          else self._observer.absent_reason() if self._observer is not None else None)
+                if reason is not None:
+                    view["details_reason"] = reason
             view["needs_identity"] = self.needs_identity()
             view["identity_hint"] = _identity_hint(info) if view["needs_identity"] else None
             return view

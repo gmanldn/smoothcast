@@ -57,6 +57,29 @@ class HeadlessMetadataMixin:
             links.append({"label": "TVmaze", "href": f"https://www.tvmaze.com/shows/{rich['provider_id']}"})
         doc["industry_links"] = links
 
+    def _publish_lookup_reasons(self, doc, item, cover, external, art):
+        """Say why details or artwork are absent, for a title the catalogues could have answered."""
+        import lookup_reason
+        from external_identity import external_title_query
+        from settings import ExternalLookupSettings
+
+        off = not ExternalLookupSettings.from_config(self.cfg).title
+        ended, artwork = art.missing() if art is not None and cover is not None else (cover is None, None)
+        details = searchable = None
+        if isinstance(external, dict):
+            details, searchable = external.get("details_reason"), external.get("catalogue_identity")
+        elif isinstance(cover, portal_cover.Cover) and not cover.audio:
+            name = getattr(self, "_portal_queue_display_names", {}).get(item) or cover.path.name
+            searchable = cover.query or external_title_query({"title": name})
+            observer = getattr(self, "_owned_metadata_observer", None)
+            if off and searchable:
+                details = lookup_reason.LOOKUP_OFF
+            elif observer is not None and not doc.get("rich_metadata"):
+                details = observer.absent_reason()
+        if off and searchable:
+            artwork = lookup_reason.LOOKUP_OFF
+        lookup_reason.publish(doc, details=details, artwork=artwork if ended else None)
+
     def _owned_cover(self, path, name, audio, embedded):
         from external_identity import external_title_query
         from settings import ExternalLookupSettings

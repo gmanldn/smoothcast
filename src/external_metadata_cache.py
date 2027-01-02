@@ -12,6 +12,7 @@ import time
 
 import cache_privacy
 import external_metadata_merge as merge
+import lookup_reason
 import sqlite_busy
 from media_identity import identity_key, programme_key
 from external_identify import MIN_IDENTITY_CONFIDENCE, canonical_identity
@@ -202,6 +203,7 @@ def _read_or_lookup_catalogue(query, cache, lookup, cancelled, previous):
     try:
         rich = clean_record(lookup(query, cancelled))
     except (OSError, ValueError, TimeoutError):
+        lookup_reason.note(lookup_reason.PROVIDER_FAILED)
         rich = None
     if cancelled():
         return None
@@ -419,6 +421,8 @@ class MetadataCache:
                 upgraded["refresh_required"] = True
                 return upgraded
             return self.get_identity(upgraded["identity_id"])
+        if row[1] is None:
+            lookup_reason.note(lookup_reason.AMBIGUOUS)  # two works have answered to this title
         return _with_times(*row[1:], now=now, expected_identity=row[0]) if row[1] is not None else None
 
     @staticmethod

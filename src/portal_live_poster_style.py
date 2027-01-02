@@ -25,6 +25,8 @@ gap:4px;padding:12px;text-align:center;color:#eef3fa;background:linear-gradient(
 #livePoster .lp-card strong{font-size:1.05rem;overflow-wrap:anywhere}
 #livePoster .lp-card strong:empty{display:none}
 #livePoster .lp-card span{font-size:.8rem;color:#bac8da}
+#livePoster .lp-why{position:relative;z-index:1;font-size:.74rem;line-height:1.3;color:#bac8da}
+#livePoster .lp-why[hidden],#playback[data-mirror="true"] #livePoster .lp-why{display:none}
 #livePoster figcaption{position:absolute;left:8px;bottom:8px;display:flex;gap:6px;align-items:center;
 padding:3px 9px;border-radius:var(--sc-radius-pill);background:rgba(8,12,18,.7);color:#eef3fa;font-size:.74rem;
 font-variant-numeric:tabular-nums}

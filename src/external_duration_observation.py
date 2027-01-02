@@ -47,6 +47,7 @@ class Observation:
         self.metadata_cache = metadata_cache
         self._key = None
         self.generation = 0
+        self._absent: tuple[int, str | None] = (0, None)
         # One superseded provider call may still be unwinding. Reserve a second
         # bounded slot so the current stream need not wait for that network I/O.
         self._resolver = DurationResolver(self._lookup, start, generation_aware=True,
@@ -124,8 +125,12 @@ class Observation:
             return catalogue_title_metadata(title_query, is_cancelled, provider=base)
 
         from external_metadata_cache import resolve_public_catalogue
-        rich = resolve_public_catalogue(query, cache=self.metadata_cache,
-                                        lookup=lookup_metadata, cancelled=cancelled, network=network)
+        import lookup_reason  # with the first lookup, not at startup
+        with lookup_reason.watching() as seen:
+            rich = resolve_public_catalogue(query, cache=self.metadata_cache,
+                                            lookup=lookup_metadata, cancelled=cancelled, network=network)
+        if not cancelled():
+            self._absent = generation, None if rich else seen.reason
         if (not _valid_duration(seconds) and isinstance(rich, dict)
                 and _valid_duration(rich.get("runtime"))):
             seconds = rich["runtime"]
@@ -166,6 +171,11 @@ class Observation:
         if (not _valid_duration(seconds) and not rich) or cancelled():
             return None
         return ExternalDuration(identity, generation, seconds if _valid_duration(seconds) else 0.0, rich)
+
+    def absent_reason(self):
+        """Why the current title has no catalogue details, from the closed set, or None."""
+        generation, reason = self._absent
+        return reason if self._key is not None and generation == self.generation else None
 
     def reset(self):
         if self._key is not None:
