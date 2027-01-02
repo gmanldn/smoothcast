@@ -108,3 +108,33 @@ assert.match(hostLinkReadiness({link_worker_blocked:"all"}),/YouTube — Not ava
 """
     subprocess.run(["node", "-"], input=harness + js + checks,
                    text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_torrent_settings_separate_configuration_search_and_worker_readiness():
+    page = portal._HTML
+    assert 'id="torrentRuntimeStatus" class="source-state" role="status"' in page
+    js = js_slice.functions(page, "sourceList", "sourceSummaryText", "torrentRuntimeText", "renderTorrentReadiness")
+    harness = """
+const assert=require("node:assert/strict");
+const line={textContent:"",dataset:{}},$=id=>id==="torrentRuntimeStatus"?line:null;
+const linkWorkerExplanation=()=> "Missing aria2c. Check Maintenance.";
+"""
+    checks = """
+const setup=sourceSummaryText({sites:2,addons:1,trackers:20,dht:true});
+assert(setup.includes("Search sources configured: 2 torrent sites"));
+assert(setup.includes("Peer discovery configured: 20 trackers"));
+assert(!setup.includes("Nothing is missing"));
+renderTorrentReadiness({magnet_search_available:true,link_capabilities:{magnet:false}});
+assert(line.textContent.includes("Title search: Available. Download worker: Unavailable."));
+assert(line.textContent.includes("aria2c"));assert.equal(line.dataset.tone,"bad");
+renderTorrentReadiness({magnet_search_available:true,link_capabilities:{magnet:true}});
+assert.equal(line.dataset.tone,"good");assert(!line.textContent.includes("aria2c"));
+renderTorrentReadiness(null);assert(line.textContent.includes("unknown"));assert.equal(line.dataset.tone,"idle");
+renderTorrentReadiness({});assert(line.textContent.includes("Not yet confirmed"));assert.equal(line.dataset.tone,"idle");
+renderTorrentReadiness({magnet_search_available:true,link_capabilities:{magnet:true},link_storage_available:false});
+assert(line.textContent.includes("Storage unavailable"));assert.equal(line.dataset.tone,"bad");
+"""
+    subprocess.run(["node", "-"], input=harness + js + checks, text=True, check=True, timeout=30)
+    assert "globalThis.scTorrentReadiness?.(state)" in page
+    assert "globalThis.scTorrentReadiness?.(null)" in page

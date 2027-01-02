@@ -21,6 +21,7 @@ _PANEL = """
 <section id="magnetSettingsPanel" class="preference-map" hidden aria-labelledby="magnetSettingsHeading">
 <h4 id="magnetSettingsHeading">Torrent sources and trackers</h4>
 <p id="sourceSummary" role="status"></p>
+<p id="torrentRuntimeStatus" class="source-state" role="status">Waiting for current room status…</p>
 <p class="field-hint">Only searching for and downloading torrents uses this page. A file you upload, or one that is already downloaded, needs none of it.</p>
 <section class="source-group" aria-labelledby="sourceGroupHeading">
 <h5 id="sourceGroupHeading">Where results come from</h5>
@@ -68,7 +69,7 @@ _PANEL = """
 <!--SC_FIND_EXTRAS-->
 </details>
 <p class="field-hint">Prowlarr and add-ons are saved as you change them. Everything else on this page is saved with this button.</p>
-<div class="queue-actions"><button type="submit" id="magnetSettingsSave" title="Why use it: apply this draft to future searches and downloads.">Save changes</button><button type="button" class="secondary" id="magnetSettingsDefaults" title="Why use it: return these options to their starting values; review before saving.">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh" title="Why use it: read the latest tracker measurements without losing unsaved changes.">Refresh status</button></div>
+<div class="queue-actions"><button type="submit" id="magnetSettingsSave" title="Why use it: apply this draft to future searches and downloads.">Save changes</button><button type="button" class="secondary" id="magnetSettingsDefaults" title="Why use it: return these options to their starting values; review before saving.">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh" title="Why use it: refresh connected source status and tracker measurements without losing unsaved changes.">Refresh status</button></div>
 <p id="magnetSettingsStatus" role="status" aria-live="polite"></p>
 </form></section>"""
 
@@ -82,23 +83,38 @@ _SOURCES_SCRIPT = r"""let sourcePolicy=null;
 function sourceList(parts){return parts.length>1?parts.slice(0,-1).join(", ")+" and "+parts[parts.length-1]:parts[0]||""}
 function sourceSummaryText(have){
   // What is set up, then what is missing and what that means.
-  const count=(n,one,many)=>n+" "+(n===1?one:many),ready=[],missing=[];
-  if(have.sites)ready.push(count(have.sites,"torrent site","torrent sites"));
-  if(have.addons)ready.push(count(have.addons,"add-on that lists torrents","add-ons that list torrents"));
-  if(have.films)ready.push("the four open films");
-  if(have.trackers)ready.push(count(have.trackers,"tracker","trackers"));
-  if(have.dht)ready.push("DHT");
+  const count=(n,one,many)=>n+" "+(n===1?one:many),sources=[],peers=[],missing=[];
+  if(have.sites)sources.push(count(have.sites,"torrent site","torrent sites"));
+  if(have.addons)sources.push(count(have.addons,"add-on that lists torrents","add-ons that list torrents"));
+  if(have.films)sources.push("the four open films");
+  if(have.trackers)peers.push(count(have.trackers,"tracker","trackers"));
+  if(have.dht)peers.push("DHT");
   if(!have.addons&&!have.sites)missing.push("somewhere to search. Connect Prowlarr, or add an add-on that lists torrents. "+(have.films?"Until then Find lists only the four open films.":"Until then Find lists no torrents."));
   if(!have.trackers&&!have.dht)missing.push("a way to find people. Add trackers or turn DHT on, or downloads may never start.");
-  if(have.search===false)missing.push("the search helper on this computer, so nothing here can be searched yet.");
-  else if(have.download===false)missing.push("the download helper on this computer, so results can be listed but not played.");
-  return "Set up: "+(sourceList(ready)||"nothing yet")+". "+(missing.length?"Missing: "+missing.join(" Also missing: "):"Nothing is missing.");
+  return "Search sources configured: "+(sourceList(sources)||"none")+". Peer discovery configured: "+(sourceList(peers)||"none")+". "+(missing.length?"Missing: "+missing.join(" Also missing: "):"Test sources to confirm that they answer.");
 }
+function torrentRuntimeText(state, explanation=""){
+  if(!state)return "Connection interrupted — live search and download readiness are unknown. Configuration below is last known.";
+  const search=state.magnet_search_available===true?"Available":state.magnet_search_available===false?"Unavailable":"Not yet confirmed";
+  const capable=state.link_capabilities?.magnet;
+  const worker=state.link_storage_available===false?"Storage unavailable":capable===true?"Ready":capable===false?"Unavailable":"Not yet confirmed";
+  return "Title search: "+search+". Download worker: "+worker+"."+((worker==="Unavailable"||worker==="Storage unavailable")&&explanation?" "+explanation:"");
+}
+function renderTorrentReadiness(state){
+  const line=$("torrentRuntimeStatus");if(!line)return;
+  const why=state?.link_storage_available===false?"Check download storage on the host.":
+    state?.link_capabilities?.magnet===false?linkWorkerExplanation("magnet"):"";
+  const text=torrentRuntimeText(state,why);
+  if(line.textContent!==text)line.textContent=text;
+  line.dataset.tone=state?.magnet_search_available===false||state?.link_storage_available===false||state?.link_capabilities?.magnet===false?"bad":
+    state?.magnet_search_available===true&&state?.link_capabilities?.magnet===true?"good":"idle";
+}
+window.scTorrentReadiness=renderTorrentReadiness;
 function paintSources(){
   if(!sourcePolicy||!addonShown||!indexerShown)return;
   const p=sourcePolicy,trackers=p.trackers.length,answering=magnetOwnerReport.filter(row=>row.health==="returning"||row.health==="responding").length;
   const text=sourceSummaryText({addons:addonShown.addons.filter(a=>a.on&&a.streams).length,sites:Number(indexerShown.in_use)||0,
-    films:p.webtorrent,trackers,dht:p.dht,search:linkCapabilities.magnet_search,download:linkCapabilities.magnet});
+    films:p.webtorrent,trackers,dht:p.dht});
   if($("sourceSummary").textContent!==text)$("sourceSummary").textContent=text;
   $("sourceSummary").dataset.tone=text.includes("Missing:")?"bad":"good";
   $("trackerState").textContent=trackers?trackers+" in use. "+(answering?answering+" answered when last measured.":"None measured as answering yet."):"None in use.";
@@ -189,11 +205,21 @@ $("magnetSettingsRefresh").addEventListener("click",async()=>{
   if(!csrf||stalePage||lastRoom?.can_rename!==true||magnetSettingsLoading)return;
   const session=csrf,button=$("magnetSettingsRefresh"),status=$("magnetSettingsStatus");
   button.disabled=true;magnetSettingsLoading=true;
+  const addonBefore=addonShown,indexerBefore=indexerShown,policyBefore=sourcePolicy;
   try{
     const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
     const data=await response.json();
     if(!response.ok)throw Error(data.error||"Tracker status unavailable.");
-    if(session===csrf&&lastRoom?.can_rename===true){if(Array.isArray(data.owner_trackers)){magnetOwnerReport=data.owner_trackers;paintMagnetTrackers();paintSources()}if(data.find_daily)paintUpstreamTrackers(data.find_daily);status.textContent="Tracker status refreshed. Unsaved settings preserved."}
+    if(session===csrf&&lastRoom?.can_rename===true){
+      // Refresh read-only source reports, never the user's draft fields or an
+      // older response over a source change that completed while reading.
+      if(data.policy&&sourcePolicy===policyBefore)sourcePolicy=data.policy;
+      if(data.addons&&!addonBusy&&addonShown===addonBefore)paintAddons(data.addons);
+      if(data.indexers&&!indexerBusy&&indexerShown===indexerBefore)paintIndexers(data.indexers);
+      if(Array.isArray(data.owner_trackers)){magnetOwnerReport=data.owner_trackers;paintMagnetTrackers()}
+      paintSources();if(data.find_daily)paintUpstreamTrackers(data.find_daily);
+      status.textContent="Source and tracker status refreshed. Unsaved settings preserved.";
+    }
   }catch(error){if(session===csrf)status.textContent=error.message||"Could not refresh tracker status."}
   finally{button.disabled=false;magnetSettingsLoading=false}
 });
