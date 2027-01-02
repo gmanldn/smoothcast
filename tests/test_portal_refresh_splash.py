@@ -630,7 +630,7 @@ const assert=require("node:assert/strict");
 let uploading=false,casting=false,draft=false,preview=false,retained=false;
 let reloads=0,saves=0,splashes=0,request="request-1";
 const token="a".repeat(32),store=new Map([["sc_launcher_tab",token]]);
-const file={files:[]},dialog={open:false},nodes={videoFile:file,queueAddDialog:dialog,
+const file={files:[]},nodes={videoFile:file,
   openLocal:{get hidden(){return !retained}},
   openLocalVideo:{getAttribute(){return retained?"blob:local-film":null}}};
 const document={getElementById:id=>nodes[id],addEventListener(){},hidden:false};
@@ -650,7 +650,7 @@ async function fetch(){return {ok:true,json:async()=>({launch_refresh:request})}
   assert.equal(reloads,0);assert.equal(store.has("sc_launcher_refresh"),false);
   for(const set of [
     v=>{retained=v},v=>{preview=v},v=>{uploading=v},v=>{casting=v},
-    v=>{draft=v},v=>{dialog.open=v},v=>{file.files=v?[{}]:[]}
+    v=>{draft=v},v=>{file.files=v?[{}]:[]}
   ]){
     retained=false;set(true);await pulse();set(false);
     assert.equal(reloads,0);assert.equal(store.has("sc_launcher_refresh"),false);

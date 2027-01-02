@@ -1,0 +1,106 @@
+"""Find: search online after a pause in typing, and say truthfully how that is going (#10772).
+
+The words go out through the same ``sc-find-external`` event as SmartFind, so the source
+choices, limits and cancellation are shared. One line says what is being searched, what was
+found and how to start it; the library line never reads as a failed search before that is over.
+"""
+
+JS = r"""
+(()=>{
+  const input=$("findInput"),line=$("findOnlineStatus"),library=$("findStatus");
+  if(!input||!line)return;
+  const PAUSE_MS=1000,NAMES=["magnet","youtube"],LABEL={magnet:"magnets",youtube:"YouTube"};
+  // Library filters such as artist:name, links, mail addresses, file paths and torrent hashes stay at home.
+  const FILTER=/[\w-]+:(?=\S)/;
+  const LINK=/(?:^|\s)(?:www\.\S|[^\s\/]+\.[a-z]{2,}[\/?#])|^\S+@\S+\.\S+$|^(?:[\/\\]|~\/)|^(?:[a-f0-9]{40}|[a-z2-7]{32})$/i;
+  const sources=new Map(),inFlight=new Map();  // what each source is doing for the words in the box
+  let timer=null,composing=false,bySelf=false,said="";
+  const words=()=>input.value.trim();
+  const online=q=>q.length>=3&&!FILTER.test(q)&&!LINK.test(q);
+  const wanted=()=>NAMES.filter(name=>!window.findSourceOff?.(name));
+  const ready=name=>name==="youtube"?!!(linkCapabilities.youtube_search??linkCapabilities.youtube):!!linkCapabilities.magnet_search;
+  const asked=name=>{const source=sources.get(name);return source&&source.session===csrf?source:null};
+  // A source this computer cannot search is no reason to wait, and its refusal is no unfinished search.
+  const usable=()=>wanted().filter(name=>ready(name)||["searching","done"].includes(asked(name)?.state));
+  const list=names=>names.join(" and ");
+  function overall(){
+    const q=words(),use=usable();
+    if(!q||!csrf)return "";
+    if(q.length<3)return "Type 3 or more letters to search online too.";
+    if(!online(q)&&!use.some(asked))return "";
+    if(!wanted().length)return "Online search is switched off in this browser. The information button turns it on.";
+    if(!use.length)return "Online search is not available on the SmoothCast computer.";
+    const idle=use.filter(name=>!asked(name)),at=state=>use.filter(name=>asked(name)?.state===state);
+    if(idle.length===use.length)return timer?"Searching online in a moment…":"Press SmartFind to search online.";
+    const searching=at("searching"),failed=at("failed"),done=at("done"),held=failed.length?window.scFindHeld?.():"";
+    if(held)return held;
+    const rows=done.filter(name=>asked(name).count),none=done.filter(name=>!asked(name).count);
+    if(none.length===use.length)return "Nothing found online. Try another title.";
+    const parts=[];
+    if(rows.length)parts.push("Found "+list(rows.map(name=>{const n=asked(name).count;
+      return n+(name==="youtube"?" YouTube":" magnet")+(n===1?" result":" results")}))+".");
+    if(none.length)parts.push("Nothing from "+list(none.map(name=>LABEL[name]))+".");
+    if(failed.length)parts.push("Search of "+list(failed.map(name=>LABEL[name]))+" did not finish.");
+    if(searching.length)parts.push((parts.length?"Still searching ":"Searching ")+list(searching.map(name=>LABEL[name]))+"…");
+    else if(failed.length)parts.push("Press SmartFind to try again.");
+    else if(idle.length)parts.push("Press SmartFind to search "+list(idle.map(name=>LABEL[name]))+" too.");
+    return parts.join(" ");
+  }
+  // "No match" is said only once nothing online is left to ask, still running or already found.
+  function notInLibrary(){
+    const q=words(),use=usable(),started=use.filter(asked);
+    const over=started.length?started.length===use.length&&started.every(name=>asked(name).state==="done"&&!asked(name).count):
+      q.length>=3&&(!online(q)||!use.length);
+    return over?"No shared library matches "+JSON.stringify(q)+".":"Not in your shared libraries.";
+  }
+  function paint(){
+    const next=overall(),same=said&&library?.textContent===said,home=same?notInLibrary():said;
+    if(line.textContent===next&&home===said)return;
+    const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+    try{line.textContent=next;line.hidden=!next;if(same)library.textContent=said=home}finally{restore()}
+  }
+  const canStart=q=>!!csrf&&!stalePage&&!composing&&online(q)&&linkCapabilities.auto_search===true&&wanted().some(ready);
+  const wait=()=>{clearTimeout(timer);timer=null};
+  function typed(event){
+    wait();
+    const q=words();
+    // Only words typed here: a restored or suggested title changes the box without the cursor in it.
+    if(!event?.isComposing&&document.activeElement===input&&canStart(q)&&!wanted().some(asked))
+      timer=setTimeout(()=>{timer=null;bySelf=true;try{if(words()===q&&canStart(q))input.dispatchEvent(new Event("sc-find-external"))}finally{bySelf=false}paint()},PAUSE_MS);
+    paint();
+  }
+  window.scFindNotInLibrary=()=>said=notInLibrary();
+  window.scFindPaint=paint;
+  // A space at the end changes no words. SmartFind takes over a search that had just started by itself
+  // for these words; pressing it again after that starts afresh.
+  window.scFindKeep=(name,event)=>{
+    const source=asked(name);
+    if(!source||source.q!==words())return false;
+    if(event?.type==="input")return true;
+    if(!source.bySelf||source.state!=="searching"||!["sc-find-submit","sc-find-external"].includes(event?.type))return false;
+    if(event.type==="sc-find-external")source.bySelf=false;
+    return true;
+  };
+  window.scFindSource=(name,state,count=0)=>{
+    if(state==="idle"){sources.delete(name);inFlight.get(name)?.abort();inFlight.delete(name)}
+    else{wait();sources.set(name,{state,count,q:words(),session:csrf,bySelf})}
+    paint();
+  };
+  // A request made with this signal ends when its words no longer count, which frees the host's one slot.
+  window.scFindSignal=name=>{const request=new AbortController();inFlight.set(name,request);return request.signal};
+  // The host runs one search of each kind at a time. Wait for a turn instead of failing.
+  window.scFindTurn=async(error,job,current)=>{
+    if(error?.status!==429||(job.turns=(job.turns||0)+1)>8)return false;
+    const until=Date.now()+Math.max(1500,(error.retryAfter||0)*1000);
+    while(current()&&Date.now()<until)await new Promise(done=>setTimeout(done,150));
+    return current();
+  };
+  input.addEventListener("input",typed);
+  input.addEventListener("compositionstart",()=>{composing=true;wait();paint()});
+  input.addEventListener("compositionend",()=>{composing=false;typed()});
+  input.addEventListener("sc-find-submit",()=>{wait();paint()});
+  input.addEventListener("sc-find-source-off",paint);
+  window.addEventListener("sc-rejoined",paint);
+  paint();
+})();
+"""

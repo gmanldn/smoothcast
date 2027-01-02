@@ -505,22 +505,29 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                   return {styles, heights, wasDisabled, disabledAppearance, category};
                 }""")
                 first = result["styles"][0]
-                # #7509: all five entry actions (identify included) share one invitation style.
+                # #7509: all five entry actions (identify included) share one style. Since #10652 it is
+                # the quiet one: the paste box's Add above them is the bright button.
                 assert all(style == first for style in result["styles"]), result
-                assert "linear-gradient" in first[0] and first[3] == "2px" and first[5] != "none"
+                assert first[0] == "none" and first[3] == "2px" and first[5] == "none"
                 assert all(height >= 44 for height in result["heights"])
                 resting_glow = result["disabledAppearance"][0]
                 assert result["wasDisabled"] and _blue_glow(resting_glow), result
                 assert result["disabledAppearance"][1:] == ["1", "rgb(40, 93, 140)", "none"]
-                assert "rgb(36, 227, 237)" in first[0] and "rgb(80, 173, 255)" in first[0]
-                assert first[1] == "rgb(7, 27, 45)"
                 disabled_blue = ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)", resting_glow, "1", "12px"]
+                quiet = {"#uploadCastNow", "#openLocalNow", "#homeChooseScreen", "#homeAddToggle", "#identifyExternal"}
                 assert len(result["category"]) == 14
                 for control in result["category"]:
                     assert control["count"] == 1 and control["hook"] == "true", control
                     assert control["weight"] == "800" and control["family"] == control["inherited"], control
                     assert control["size"] == pytest.approx(control["expectedSize"], abs=0.02), control
                     paint = control["enabled"]
+                    if control["selector"] in quiet:
+                        assert paint[0] == "none" and paint[3:] == ["none", "1", "12px"], control
+                        assert paint[1] not in ("rgba(0, 0, 0, 0)", disabled_blue[1]), control
+                        if control["disabled"] is not None:    # greyed out looks like every other button
+                            assert control["disabled"] == disabled_blue, control
+                        assert control["restored"] == paint, control
+                        continue
                     assert "linear-gradient(135deg" in paint[0], control
                     assert "rgb(36, 227, 237)" in paint[0] and "rgb(80, 173, 255)" in paint[0], control
                     assert paint[2] == "rgb(7, 27, 45)" and paint[3] != "none", control
@@ -568,10 +575,10 @@ def test_queue_and_smart_upload_share_live_entry_style(viewport):
                   const disabledGlow = getComputedStyle(start).boxShadow;
                   const wasDisabled = start.disabled;
                   start.disabled = false;
-                  const ids = ['openUploadEntry','queueAddNext','openLinkAcquisition',
-                               'openFindEntry','queueShareFolder','smartUploadStart'];
+                  // Queue's other add routes are deliberately quiet beside its paste box (#10652).
+                  const ids = ['linkSubmit','smartUploadStart'];
                   const same = ids.every(id => JSON.stringify(style(document.getElementById(id))) ===
-                      JSON.stringify(style(document.getElementById('uploadCastNow'))));
+                      JSON.stringify(style(document.getElementById('liveLinkGo'))));
                   start.disabled = wasDisabled;
                   share.hidden = true;
                   return {same, disabledGlow, hiddenDisplay:getComputedStyle(share).display,
