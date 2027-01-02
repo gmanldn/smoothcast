@@ -361,8 +361,8 @@ class Check:
         from windows_other_account import ask
         frozen_runtime.packaged_launcher = lambda: str(self.launcher)
         control, stage = self.stage("open-film", {"film": True}), self.stage("film", {"film": True})
-        need(subprocess.run([str(self.launcher), *self.call()], cwd=control, capture_output=True, timeout=90, check=False).returncode == 0,
-             "the tool did not run")
+        done = subprocess.run([str(self.launcher), *self.call()], cwd=control, capture_output=True, timeout=90, check=False)
+        need(done.returncode == 0, f"the tool did not run: {done}")
         provider = links.CommandProvider(("youtube",), launcher=str(self.launcher))
         provider.tools, provider.capabilities = {"youtube": str(self.app / "yt-dlp.exe")}, lambda: {"youtube": True}
         film = provider.acquire(links.parse_link(VIDEO), stage, lambda *_: None, lambda *_: None, lambda: False)

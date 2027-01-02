@@ -146,9 +146,9 @@ def fill() -> None:
 
 
 def film() -> None:
-    """A finished file that everyone on this computer may open and change."""
+    """A finished file that everyone on this computer, and every container, may open and change."""
     kernel, security, found = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32"), ctypes.c_void_p()
-    security.ConvertStringSecurityDescriptorToSecurityDescriptorW(ctypes.c_wchar_p("D:P(A;;GA;;;WD)"), 1, ctypes.byref(found), None)
+    security.ConvertStringSecurityDescriptorToSecurityDescriptorW(ctypes.c_wchar_p("D:P(A;;GA;;;WD)(A;;GA;;;AC)"), 1, ctypes.byref(found), None)
 
     class Attributes(ctypes.Structure):
         _fields_ = [("size", ctypes.c_ulong), ("descriptor", ctypes.c_void_p), ("inherit", ctypes.c_int)]
