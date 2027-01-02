@@ -1,0 +1,86 @@
+name: Scratch memory limit 10331
+on:
+  push:
+    branches: [scratch/10331-memory-measure]
+permissions:
+  contents: read
+env:
+  SMOOTHCAST_TEST_PRIORITY: normal
+  CHOSEN: tests/test_media_probe_memory.py
+jobs:
+  tests:
+    name: Tests, ${{ matrix.code }}, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, ubuntu-24.04]
+        code: [develop, change]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install -q 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
+      - run: python scripts/ci/ensure_ffmpeg.py
+      - name: Put develop's code under the new tests
+        if: matrix.code == 'develop'
+        run: |
+          git checkout 364f7b9d4913e24e13a83c2bc6e54df78312ba94 -- src/media_tools.py
+          git rm -q --cached src/process_memory.py
+          git status --short
+      - name: The new and changed tests
+        run: python -m pytest -q tests/test_media_probe_memory.py -p no:cacheprovider --tb=short -rA --timeout=180 --durations=10
+      - name: Every other test of these parts
+        if: matrix.code == 'change'
+        run: python -m pytest -q tests/test_media_probe_slots.py tests/test_media_probe_runner_real.py tests/test_media_probe_runner_guards.py tests/test_portal_local_probe.py tests/test_media_tools.py tests/test_windows_portability_lint.py tests/test_import_budget.py tests/test_core_purity.py -p no:cacheprovider --tb=short -rfEs --timeout=180
+  static:
+    name: Lint and types
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install -q -e '.[dev]'
+      - run: python -m ruff check src/process_memory.py src/media_tools.py tests/test_media_probe_memory.py
+      - if: always()
+        run: python -m mypy
+      - if: always()
+        run: python scripts/ci/complexity_report.py --check
+  limits:
+    name: What limits memory, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022, macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install -q -e .
+      - shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then gcc -O1 -o grow.exe scratch10331/grow.c; python scratch10331/limits.py grow.exe
+          else cc -O1 -o grow scratch10331/grow.c; python scratch10331/limits.py ./grow; fi
+  films:
+    name: Ordinary large films, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python scripts/ci/ensure_ffmpeg.py
+      - run: python -m pip install -q -e .
+      - run: python scratch10331/films.py
