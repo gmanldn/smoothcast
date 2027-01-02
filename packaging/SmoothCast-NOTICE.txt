@@ -25,6 +25,8 @@ astring under the MIT License) and the libraries yt-dlp uses: Brotli (MIT),
 certifi (MPL-2.0), mutagen (GPL-2.0-or-later), PyCryptodome (BSD-2-Clause and
 public domain), Requests (Apache-2.0), urllib3 (MIT) and websockets
 (BSD-3-Clause). Source: https://github.com/yt-dlp
+The Ubuntu 24.04 package also includes QuickJS by Fabrice Bellard and Charlie
+Gordon (MIT). Its licence is in /usr/share/doc/smoothcast/QuickJS-LICENSE.
 The Windows packages include FFmpeg under the GNU General Public License,
 version 3 or later. Its licence, notices and source details are in the ffmpeg
 folder.

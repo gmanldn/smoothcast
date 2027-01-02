@@ -106,17 +106,21 @@ class Observation:
             seconds_source = "catalogue_metadata"
         if (seconds_source is None and _valid_duration(seconds)):
             seconds_source = "catalogue_duration"
+        # Projection of cached catalogue evidence must not renew its lifetime.
+        # A fresh direct provider result has no durable field timestamp yet.
+        runtime_stamp = (rich.get("field_observed_at", {}).get("runtime")
+                         if seconds_source == "catalogue_metadata" and isinstance(rich, dict) else None)
         if (cache is not None and isinstance(rich, dict)
                 and isinstance(rich.get("identity_id"), str)
                 and _valid_duration(seconds)
                 and seconds_source in {"catalogue_metadata", "catalogue_duration"}
                 and not cancelled()):
             # The provider estimate belongs to the resolved catalogue identity.
-            cache.put(rich["identity_id"], seconds)
+            cache.put(rich["identity_id"], seconds, observed_at=runtime_stamp)
         if (cache is not None and query and query[0] != "music" and _valid_duration(seconds)
                 and seconds_source in {"catalogue_metadata", "catalogue_duration"}
                 and not cancelled()):
-            cache.put_title(query, seconds)  # the title-keyed estimate stays reusable without the catalogue
+            cache.put_title(query, seconds, observed_at=runtime_stamp)
         if (not _valid_duration(seconds) and query and query[0] != "music"
                 and cache is not None and not cancelled()):
             seconds = cache.title_duration(query)

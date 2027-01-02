@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 
 from scripts.ci import rolling_installers as ri
-from scripts.ci.deb_link_worker import engines_for
+from scripts.ci.deb_link_worker import ENGINES
 from swarm_cases import CASES, problems  # the folder is on the path since the line above
 
 TARGETS = ("ubuntu-26.04", "ubuntu-24.04")
@@ -33,8 +33,7 @@ def require_target(report: dict, target: str, sha: str, digest: str) -> None:
     if any(value != "pass" or "refused_by_ubuntu" in name for name, value in steps.items()):
         raise ri.Refused(f"{label}: failed or refusal-only step")
     modes = report.get("link_check")
-    for mode in ("--setup-http", "--setup-peer"):
-        engines = engines_for(target, mode)
+    for mode, engines in ENGINES.items():
         setup = modes.get(mode) if isinstance(modes, dict) else None
         if not isinstance(setup, dict) or type(setup.get("exit")) is not int \
                 or setup["exit"] != 0 \

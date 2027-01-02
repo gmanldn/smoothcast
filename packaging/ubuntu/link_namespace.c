@@ -34,7 +34,8 @@
 #define MAX_RUNS 32 /* at once, for one user */
 #define PYTHON "/usr/bin/python3"
 
-static const char *const TOOLS[] = {"/usr/bin/aria2c", "/usr/bin/curl", "/usr/bin/ffprobe"};
+static const char *const TOOLS[] = {"/usr/bin/aria2c", "/usr/bin/curl", "/usr/bin/ffprobe",
+                                    "/usr/lib/smoothcast/yt-dlp"};
 
 static void refuse(const char *why) {
     fprintf(stderr, "link-namespace: refused: %s\n", why);
