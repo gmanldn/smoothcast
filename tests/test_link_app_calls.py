@@ -10,7 +10,7 @@ import hashlib
 import inspect
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import time
@@ -34,6 +34,8 @@ import link_sandbox_bwrap as bwrap
 import link_sandbox_peer as peer
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux launchers")
+YTDLP = "/usr/lib/smoothcast/yt-dlp"
+PACKAGED = {"yt-dlp": YTDLP}
 NAME, PAYLOAD = "film.mp4", b"SmoothCast synthetic torrent"
 INFO = (b"d6:lengthi%de4:name%d:%s12:piece lengthi16384e6:pieces20:%se"
         % (len(PAYLOAD), len(NAME), NAME.encode(), hashlib.sha1(PAYLOAD, usedforsecurity=False).digest()))
@@ -57,6 +59,12 @@ if tool.endswith("aria2c") and "--dir" in given:
     else:
         (folder / "{NAME}.aria2").write_bytes(b"half")
         time.sleep(30)
+elif tool.endswith("yt-dlp") and "--max-filesize" in args:
+    film = pathlib.Path("{NAME}")
+    if not film.with_suffix(".part").exists():
+        film.with_suffix(".part").write_bytes(b"half")
+        time.sleep(30)
+    film.write_bytes({PAYLOAD!r})
 elif tool.endswith("ffprobe"):
     print('{{"streams": [{{"codec_type": "video"}}]}}')
 """
@@ -83,7 +91,7 @@ def app(monkeypatch, tmp_path):
     def calls():
         """What the helper would hand the launcher: the same words, with the package's own tool."""
         made = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-        return [["/usr/bin/" + Path(tool).name, *args] for tool, *args in made]
+        return [[PACKAGED.get(Path(tool).name, "/usr/bin/" + Path(tool).name), *args] for tool, *args in made]
     return SimpleNamespace(provider=provider, policy=policy, calls=calls, stage=tmp_path)
 
 
@@ -110,6 +118,47 @@ def test_a_whole_magnet_download_is_accepted(app, monkeypatch, dht, trackers):
     assert refused(calls) == []
 
 
+@pytest.fixture(params=["", "/usr/bin/qjs", "/usr/lib/smoothcast/qjs"], ids=["no JavaScript", "system QuickJS", "own QuickJS"])
+def youtube(app, monkeypatch, request):
+    """The same, as the package runs it: its own yt-dlp beside the app."""
+    monkeypatch.setattr(links.frozen_runtime, "is_frozen", lambda: True)
+    monkeypatch.setattr(sys, "executable", str(app.stage / "bin" / "SmoothCast"))
+    real = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda path: request.param == str(path) if path.name == "qjs" else real(path))
+    own = request.param if "smoothcast" in request.param else None
+    monkeypatch.setattr(links.frozen_runtime, "bundled_program", lambda name: own if name == "qjs" else None)
+    app.provider.kinds = ("youtube",)
+    app.provider.tools = {"magnet": None, "youtube": str(app.stage / "bin" / "yt-dlp")}
+    return app
+
+
+def test_every_youtube_call_is_accepted(youtube, monkeypatch, request):
+    """Search and its further pages, one video (also for captions and length), and a whole download
+    with the restart at another speed limit."""
+    provider, now = youtube.provider, lambda: False
+    request_path = request.node.callspec.params["youtube"]
+    provider.search_youtube("-- --exec id; a 'film' \u00e9", now)
+    links._youtube_search_command(provider.launcher, provider.tools["youtube"], "film", now, depth=9999)
+    provider.youtube_duration("-Scfixture1", now)
+    monkeypatch.setattr(torrent_bandwidth, "RELAUNCH_MIN_S", 0.0)
+    job = youtube.stage / "job"
+    job.mkdir()
+    provider.playback_state = lambda: (
+        {"throughput_bps": 1_000_000, "buffer_s": 1.0, "playback_bps": 900_000}
+        if Path(NAME).with_suffix(".part").name in {path.name for path in job.iterdir()} else None)
+    done = provider.acquire(links.parse_link("https://youtu.be/-Scfixture1"), job, lambda _stage: None,
+                            lambda *_: None, now)
+    assert done.read_bytes() == PAYLOAD
+    calls = youtube.calls()
+    assert [Path(call[0]).name for call in calls] == ["yt-dlp"] * 5 + ["ffprobe"]
+    assert [word for word in ("--flat-playlist", "--limit-rate") for call in calls if word in call] == [
+        "--flat-playlist", "--flat-playlist", "--limit-rate"]
+    assert refused(calls) == []
+    for call in calls[:5]:
+        assert call[1:5] == ["--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes"]
+        assert ("quickjs:" + request_path in call) is bool(request_path)
+
+
 def test_every_kind_of_web_request_is_accepted(app, monkeypatch):
     fetch = {"limit": 9, "cancelled": lambda: False, "deadline": time.monotonic() + 60}
     options = [name for name, value in inspect.signature(links._https_fetch).parameters.items()
@@ -125,6 +174,7 @@ def test_every_kind_of_web_request_is_accepted(app, monkeypatch):
 
 
 def test_every_version_check_is_accepted(app, monkeypatch, capsys):
+    app.provider.tools["youtube"] = str(app.stage / "bin" / "yt-dlp")
     monkeypatch.setattr(links, "CommandProvider", lambda *a: app.provider)
     links.diagnostics_main(["--tools-only"])
     monkeypatch.setattr(probe, "is_verified", lambda *a: False)
@@ -168,12 +218,26 @@ def test_no_other_code_starts_a_launcher():
                             found.add(f"{path.stem}.{outer.name}")
     assert found == {"link_acquisition._https_fetch", "link_acquisition._run", "link_acquisition._verify_media",
                      "link_acquisition.diagnostics_main", "link_setup._qualify_builtin", "link_sandbox_probe._test_command",
-                     "link_acquisition._youtube_search_command"}  # yt-dlp: the helper does not have it
+                     "link_acquisition._youtube_search_command"}
 
 
-ARIA2 = next(call for call in deb_link_worker.local_calls(Path("/stage")) if call[0].endswith("aria2c"))
-PROBE = next(call for call in deb_link_worker.local_calls(Path("/stage")) if call[0].endswith("ffprobe"))
-FETCH = next(call for call in link_namespace_check.real_calls(Path("/stage")) if "--max-time" in call)
+ARIA2 = next(call for call in deb_link_worker.local_calls(PurePosixPath("/stage")) if call[0].endswith("aria2c"))
+PROBE = next(call for call in deb_link_worker.local_calls(PurePosixPath("/stage")) if call[0].endswith("ffprobe"))
+FETCH = next(call for call in link_namespace_check.real_calls(PurePosixPath("/stage")) if "--max-time" in call)
+SEARCH, VIDEO, FILM = ([YTDLP, *(word if isinstance(word, str) else {
+    "ytsearch": "ytsearch9:film", "https": "https://www.youtube.com/watch?v=scFixture01"}.get(word.pattern.split("[")[0].split(":")[0], "1000")
+    for word in call)] for call in bwrap.YTDLP_CALLS[:3])
+LIMITED = [*FILM[:5], "--limit-rate", "1000", *FILM[5:]]
+YT_ORDERS = [  # each makes yt-dlp run a program, or read or write something the app did not ask for
+    ["--exec", "id"], ["--exec=id"], ["--exec-before-download", "id"], ["--netrc-cmd", "id"], ["--netrc"],
+    ["--downloader", "/stage/x"], ["--external-downloader=/stage/x"], ["--downloader-args", "x:y"],
+    ["--ffmpeg-location", "/stage"], ["--use-postprocessor", "Exec"], ["--postprocessor-args", "x:y"],
+    ["--js-runtimes", "node:/stage/node"], ["--js-runtimes", "quickjs:/stage/qjs"],
+    ["--remote-components", "ejs:github"], ["--plugin-dirs", "/stage"], ["--config-locations", "/stage/c"],
+    ["--alias", "x", "--exec id"], ["--preset-alias", "mp3"], ["--batch-file", "/stage/list"], ["-a", "/stage/list"],
+    ["--load-info-json", "/stage/i"], ["--cookies", "/stage/c"], ["--cookies-from-browser", "firefox"],
+    ["--enable-file-urls"], ["--paths", "/stage"], ["--print-to-file", "x", "/stage/y"], ["--proxy", "http://x"],
+    ["--update"], ["--update-to", "x/y@z"], ["--cache-dir", "/stage"], ["--verbose"], ["--exe", "id"], ["-v"]]
 HOOK = "on-download-start=/stage/hook"
 
 
@@ -211,6 +275,24 @@ def changed(call, old, *new):
     [*PROBE[:1], "-o", "/stage/o", *PROBE[1:]], [*PROBE[:-1], "-f", "lavfi", PROBE[-1]], [*PROBE[:-1], "-i"],
     [*PROBE[:-1], "https://example.org/"], [PROBE[0], *PROBE[3:]], changed(PROBE, "file,pipe", "file,http,tcp"),
     [PROBE[0], "-version", "-i"], PROBE[:-1], [PROBE[0]],
+    # yt-dlp: each of those orders first, in the middle, last, and after the options end.
+    *([*call[:at], *words, *call[at:]] for call in (SEARCH, VIDEO, FILM, LIMITED) for words in YT_ORDERS
+      for at in (1, 7, len(call) - 2, len(call) - 1, len(call))),
+    # An off switch left out, shortened, repeated or moved.
+    *([*call[:at], *call[at + 1:]] for call in (SEARCH, VIDEO, FILM) for at in range(1, len(call))),
+    changed(FILM, "--ignore-config", "--ignore-conf"), changed(FILM, "--ignore-config", *["--ignore-config"] * 2),
+    [FILM[0], FILM[2], FILM[1], *FILM[3:]],
+    # Values in another form: a name that leaves the folder, other sites, a second line.
+    *(changed(FILM, "%(title).100B.%(ext)s", name) for name in ("/stage/x", "../x", "%(title)s", "%(title).100B.%(ext)s\n")),
+    *(changed(FILM, "!is_live", form) for form in ("is_live", "-")), changed(LIMITED, "1000", "1K"),
+    *([*call[:-1], url] for call in (VIDEO, FILM) for url in (
+        "https://example.org/x", "file:///etc/passwd", "http://www.youtube.com/watch?v=scFixture01", "--exec", "ytsearch9:film",
+        "https://www.youtube.com/watch?v=scFixture01\n", "https://www.youtube.com/watch?v=scFixture01&list=x",
+        "https://www.youtube.com/playlist?list=x")),
+    *([*SEARCH[:-1], text] for text in ("film", "ytsearch:film", "ytsearchall:film", "ytsearch99999:film", "ytsearch9:",
+                                        "ytsearch9:a\nb", "https://www.youtube.com/watch?v=scFixture01")),
+    [YTDLP], [YTDLP, "--version", "--exec"], [YTDLP, "--versio"], [YTDLP, "-U"], ["/usr/lib/smoothcast/../smoothcast/yt-dlp", "--version"],
+    ["/home/x/yt-dlp", *FILM[1:]], ["/usr/lib/smoothcast/SmoothCast", "--version"],
     # Other programs, however they are named.
     ["/usr/bin/yt-dlp", "--version"], ["/bin/sh", "-c", "id"], ["aria2c", "--version"], [sys.executable, "-c", "1"],
 ])
@@ -226,6 +308,37 @@ def test_anything_else_is_refused_before_a_program_starts(monkeypatch, capsys, t
     monkeypatch.setattr(bwrap.link_egress, "EgressProxy", lambda *a: pytest.fail("the network was opened"))
     assert bwrap.main(list(call)) == 2 == peer.main(list(call))
     assert capsys.readouterr().err.count("refused: not a call SmoothCast makes\n") == 2
+
+
+@pytest.mark.parametrize("call", [
+    ["/usr/bin/curl", "--version"], ["/usr/bin/curl", "--config", "x"], ["/home/someone/bin/yt-dlp", "--anything"], []])
+@pytest.mark.parametrize("failure", [OSError(24, "x"), PermissionError(), UnicodeDecodeError("ascii", b"x", 0, 1, "x")])
+def test_user_0_is_refused_when_its_start_cannot_be_read(monkeypatch, capsys, tmp_path, failure, call):
+    """Whatever the folder: the answer must not depend on where it was started (#10703)."""
+    real = Path.read_text
+
+    def read_text(path, *args, **kwargs):
+        if str(path) == "/proc/self/uid_map":
+            raise failure
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    assert bwrap.in_one_user_namespace() is False  # an ordinary account is never the helper's
+    assert not bwrap.foreign_call(call or ["x"])
+    for name in ("Popen", "run", "check_output"):
+        monkeypatch.setattr(subprocess, name, lambda *a, **k: pytest.fail("a program was started"))
+    monkeypatch.setattr(bwrap.link_egress, "EgressProxy", lambda *a: pytest.fail("the network was opened"))
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    assert bwrap.main(list(call)) == 2
+    assert capsys.readouterr().err == "link_sandbox_bwrap: refused: cannot tell how it was started\n"
+    if call:
+        assert peer.main(list(call)) == 2
+        assert capsys.readouterr().err == "Peer isolation refused: cannot tell how it was started\n"
+    with pytest.raises(bwrap.StartUnknown):
+        bwrap.staging_folder(["--staging", str(tmp_path), *call], tmp_path)
+    with pytest.raises(bwrap.StartUnknown):
+        bwrap.foreign_call(call or ["x"])
 
 
 @pytest.mark.parametrize("euid,nested", [(1000, False), (1000, True), (0, False)])

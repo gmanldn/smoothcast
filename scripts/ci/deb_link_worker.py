@@ -65,16 +65,9 @@ HELPER = "/usr/lib/smoothcast/link-namespace"
 # Hosted images may already have these; a user's computer may not.
 DOWNLOAD_ONLY = ("aria2", "bubblewrap", "quickjs", "slirp4netns")
 ENGINES = {"--setup-http": ("curl", "ffprobe", "yt-dlp"), "--setup-peer": ("aria2c", "curl", "ffprobe", "yt-dlp")}
-# Ubuntu's helper starts these launchers there, and it does not start yt-dlp.
-HELPED = {"ubuntu-26.04": ("--setup-peer",), "ubuntu-24.04": ("--setup-http", "--setup-peer")}
 PACKAGED = {"yt-dlp": "/usr/lib/smoothcast/yt-dlp"}  # the package's own; the rest are the system's (#10696)
 KERNEL_FACTS = ("kernel/osrelease", "kernel/apparmor_restrict_unprivileged_userns",
                 "kernel/unprivileged_userns_clone", "user/max_user_namespaces")
-
-
-def engines_for(target: str, mode: str) -> tuple[str, ...]:
-    """The tools this launcher must run on *target*."""
-    return tuple(name for name in ENGINES[mode] if name != "yt-dlp" or mode not in HELPED.get(target, ()))
 
 
 def package_names(field: str) -> list[str]:
@@ -116,7 +109,7 @@ def local_calls(folder: Path) -> list[list[str]]:
 class LinkWorker:
     def __init__(self, package: Path, work: Path, *, target: str = "debian-13", run: Run = run_command):
         self.package, self.run, self.work = package, run, work
-        self.target, self.steps = target, TARGET_STEPS[target]
+        self.steps = TARGET_STEPS[target]
         self.search_expected = target != "ubuntu-24.04"  # without the helper
         # The account's own home, as in real use: the launchers mask that folder.
         self.env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C.UTF-8",  # no sbin, as on a desktop
@@ -304,10 +297,10 @@ class LinkWorker:
                          str(staging), self.launcher, *args], env=self.env)
 
     def http_worker_qualified(self) -> None:
-        self.qualified("--setup-http", engines_for(self.target, "--setup-http"))
+        self.qualified("--setup-http", ENGINES["--setup-http"])
 
     def peer_worker_qualified(self) -> None:
-        self.qualified("--setup-peer", engines_for(self.target, "--setup-peer"))
+        self.qualified("--setup-peer", ENGINES["--setup-peer"])
 
     def local_files_through_peer_worker(self) -> None:
         if self.reports.get("--setup-peer", {}).get("isolation_verified") is not True:  # type: ignore[attr-defined]

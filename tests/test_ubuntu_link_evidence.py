@@ -21,8 +21,7 @@ def receipt(target):
     return {"schema": "smoothcast-deb-link-worker/1", "target": target, "commit": SHA,
             "sha256": DIGEST, "ok": True, "kernel": {gate.LIMIT: "1"},
             "steps": dict.fromkeys(gate.REQUIRED_STEPS, "pass"),
-            "link_check": {mode: setup(gate.engines_for(target if target in gate.TARGETS else gate.TARGETS[0], mode))
-                           for mode in ("--setup-http", "--setup-peer")},
+            "link_check": {mode: setup(engines) for mode, engines in gate.ENGINES.items()},
             "swarm": {"expected_sha256": DIGEST, "actual_sha256": DIGEST,
                       "queue_ready": True, "peer_payload_bytes": 4096},
             "swarm_cases": {case: proved(case) for case in gate.CASES}}
@@ -34,13 +33,24 @@ def test_positive_qualification_bound_to_package(target):
 
 
 def test_the_packages_ytdlp_is_required_wherever_its_launcher_needs_no_helper():
-    needs = {(target, mode) for target in ("debian-13", *gate.TARGETS) for mode in ("--setup-http", "--setup-peer")
-             if "yt-dlp" in gate.engines_for(target, mode)}
-    assert needs == {("debian-13", "--setup-http"), ("debian-13", "--setup-peer"), ("ubuntu-26.04", "--setup-http")}
+    """Retain the original policy check, now both Ubuntu launchers qualify yt-dlp."""
+    modes = ("--setup-http", "--setup-peer")
+    assert set(gate.ENGINES) == set(modes)
+    assert all("yt-dlp" in gate.ENGINES[mode] for mode in modes)
+    # The original no-helper case must still fail without positive engine evidence.
     report = receipt("ubuntu-26.04")
     del report["link_check"]["--setup-http"]["engines_via_launcher"]["yt-dlp"]
     with pytest.raises(Refused, match="engine missing"):
         gate.require_target(report, "ubuntu-26.04", SHA, DIGEST)
+
+
+@pytest.mark.parametrize("target", gate.TARGETS)
+@pytest.mark.parametrize("mode", ["--setup-http", "--setup-peer"])
+def test_the_packages_ytdlp_is_required_through_every_launcher(target, mode):
+    report = receipt(target)
+    del report["link_check"][mode]["engines_via_launcher"]["yt-dlp"]
+    with pytest.raises(Refused, match="engine missing"):
+        gate.require_target(report, target, SHA, DIGEST)
 
 
 @pytest.mark.parametrize("target", gate.TARGETS)
