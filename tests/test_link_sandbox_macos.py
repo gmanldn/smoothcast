@@ -15,6 +15,8 @@ import threading
 
 import pytest
 
+if os.name != "posix":
+    pytest.skip("the launcher uses UNIX process limits", allow_module_level=True)
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "packaging")]
 
@@ -26,8 +28,6 @@ import link_sandbox_macos as launcher
 import link_sandbox_probe as probe
 import link_setup
 import ytdlp_macos
-
-posix_only = pytest.mark.skipif(os.name != "posix", reason="UNIX sockets and owners")
 
 
 @pytest.fixture
@@ -92,7 +92,6 @@ def test_the_launcher_runs_only_the_packages_own_tools(package, tmp_path):
         launcher.inside_command(["isolation-test", "import os"], package)
 
 
-@posix_only
 def test_a_staging_folder_that_holds_more_is_refused(package, tmp_path, monkeypatch):
     home = tmp_path / "home"
     staging = home / "Library" / "job"
@@ -218,7 +217,6 @@ def test_any_other_helper_call_is_refused(words):
 
 
 # ---------------------------------------------------------------------------- yt-dlp's side of it
-@posix_only
 def test_ytdlp_gets_answers_from_the_supervisor_and_addresses_only_for_the_proxy(monkeypatch):
     ours, theirs = socket.socketpair()
     plain = ytdlp_macos._system_socket
