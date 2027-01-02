@@ -11,13 +11,11 @@ from dataclasses import dataclass, replace
 import hashlib
 import re
 import unicodedata
-from pathlib import Path
 
 import fingerprint
-import store
+from lyrics_timing_offsets import OFFSET_MAX_S, Offsets as Offsets, ManualTimingOffsets as ManualTimingOffsets
 
 MAX_LINES, MAX_LINE_CHARS, MAX_BYTES, MAX_WORDS = 5000, 500, 512 * 1024, 20000
-OFFSET_MAX_S = 5.0
 _TS = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _WORD = re.compile(r"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")
 _META = re.compile(r"^\[(ar|ti|al|by|offset|length|re|ve|au):(.*)\]$", re.I)
@@ -215,36 +213,3 @@ def verify_word_agreement(recording: str, lyrics: str, duration: float, primary:
     if max(onset, ending) > MAX_BOUNDARY_DISAGREEMENT + 1e-9:
         return WordAgreement("boundary_disagreement", max_onset_delta=onset, max_end_delta=ending)
     return WordAgreement("agreement", tuple(replace(w, text=t) for t, w in zip(authored, primary.words)), onset, ending)
-
-
-class Offsets:
-    """±5 s per-track sync nudge, stored per content_key."""
-
-    def __init__(self, path: Path | None = None) -> None:
-        self.path, self.d = (Path(path) if path else None), {}
-        if self.path:
-            try:
-                self.d = {k: float(v) for k, v in store.Store(self.path).read().items()}
-            except (OSError, ValueError, AttributeError, TypeError, OverflowError):
-                pass
-
-    def get(self, key: str) -> float:
-        return self.d.get(key, 0.0)
-
-    def set(self, key: str, seconds: float) -> float:
-        v = max(-OFFSET_MAX_S, min(OFFSET_MAX_S, float(seconds)))
-        if v == 0.0:
-            self.d.pop(key, None)
-        else:
-            self.d[key] = round(v, 2)
-        if len(self.d) > 5000:
-            self.d.pop(next(iter(self.d)))
-        self._save()
-        return self.d.get(key, 0.0)
-
-    def _save(self) -> None:
-        if not self.path:
-            return
-        # Store.write is atomic, owner-only and never raises on a full or
-        # read-only disk; a failed save must not crash the GTK handler.
-        store.Store(self.path).write(self.d)
