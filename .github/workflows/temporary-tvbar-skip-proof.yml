@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [faketv, lab]
+        part: [lab]
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30

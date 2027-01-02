@@ -26,12 +26,12 @@ def film(path, seconds, size="640x360", late=0, extra=()):
     return path
 
 
-def encoder(src, root, start, rate=True):
+def encoder(src, root, start, rate=True, pad=()):
     first = int(start // 2)
     pace = ["-readrate", "1", "-readrate_initial_burst", "10"] if rate else []
     return subprocess.Popen(
         ["ffmpeg", "-v", "error", "-ss", str(first * 2), *pace, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", *CODEC,
-         *KEYS, *AUDIO, *HLS, "-output_ts_offset", str(first * 2), "-hls_segment_filename",
+         *KEYS, *pad, *AUDIO, *HLS, "-output_ts_offset", str(first * 2), "-hls_segment_filename",
          str(root / f"segment-{T}-%05d.ts"), str(root / f"movie-{T}.m3u8")], cwd=root)
 
 
@@ -111,7 +111,7 @@ window.go=(kind,url,at)=>{
 };</script>"""
 
 
-def trial(browser, kind, variant, src, zero, label, wait=45, seeks=True, START=START):
+def trial(browser, kind, variant, src, zero, label, wait=45, seeks=True, START=START, pad=()):
     root = Path(tempfile.mkdtemp())
     server.ROOT = root
     timeline = hls_timeline.plan(TOTAL, START, 1.0)
@@ -119,9 +119,9 @@ def trial(browser, kind, variant, src, zero, label, wait=45, seeks=True, START=S
     Lab.variant, Lab.log, Lab.zero = variant, [], zero
     httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), Lab)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    ff = encoder(src, root, START)
+    ff = encoder(src, root, START, pad=pad)
     page = browser.new_page()
-    out = {"player": kind, "variant": variant, "film": label, "start": START}
+    out = {"player": kind, "variant": variant, "film": label, "start": START, "pad": " ".join(pad)}
     try:
         while not (root / f"segment-{T}-00002.ts").exists():
             time.sleep(0.05)
@@ -229,6 +229,8 @@ def main():
     tmp = Path(tempfile.mkdtemp())
     src = film(tmp / "film.mkv", TOTAL)
     late = film(tmp / "late.mkv", TOTAL, late=5)
+    early = tmp / "early.mkv"
+    run("ffmpeg", "-v", "error", "-i", src, "-t", "406", "-i", src, "-map", "0:v", "-map", "1:a", "-c", "copy", early)
     silent = tmp / "silent.mkv"
     run("ffmpeg", "-v", "error", "-i", src, "-an", "-c", "copy", silent)
     zero = tmp / "zero.ts"
@@ -238,11 +240,14 @@ def main():
             "--disable-web-security", "--autoplay-policy=no-user-gesture-required",
             "--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests"])
         print("CHROME", browser.version)
-        for variant in ("as-is", "master", "real0"):
-            trial(browser, "mpl", variant, src, zero, "normal")
+        head = ["-af", "aresample=async=1:first_pts=0"]
+        both = ["-af", "aresample=async=1:first_pts=0,apad", "-shortest"]
         for variant in ("as-is", "master"):
-            trial(browser, "shaka", variant, late, zero, "sound-starts-at-5s", wait=20, seeks=False, START=0.0)
-        trial(browser, "shaka", "master", silent, zero, "no sound, but the list promises sound", wait=20, seeks=False)
+            for pad in (head, both):
+                trial(browser, "shaka", variant, late, zero, "sound-starts-at-5s", wait=20, seeks=False, START=0.0, pad=pad)
+        for variant, pad in (("as-is", ()), ("master", ()), ("master", both)):
+            trial(browser, "shaka", variant, early, zero, "sound-ends-at-406s", wait=20, seeks=False, pad=pad)
+        trial(browser, "shaka", "master", src, zero, "normal", wait=20, seeks=False, pad=both)
         browser.close()
 
 
