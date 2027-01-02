@@ -107,15 +107,19 @@ def start(home, how):
     assert home.host.status()["state"] == "PLAYING" and not home.owner.external.active()
 
 
-def ends_while_unreachable(tv):
-    """The connection drops, and the film is over by the time we are back."""
-    tv._media_status = lambda *_args, **_kwargs: {}
-    ends_quietly(tv)
+def drop_connection(tv):
     with tv._lock:
         clients = list(tv._clients)
     for client in clients:
         with contextlib.suppress(OSError):
             client.shutdown(socket.SHUT_RDWR)
+
+
+def ends_while_unreachable(tv):
+    """The connection drops, and the film is over by the time we are back."""
+    tv._media_status = lambda *_args, **_kwargs: {}
+    ends_quietly(tv)
+    drop_connection(tv)
 
 
 @pytest.mark.parametrize("ends", [ends_quietly, ends_while_unreachable])
@@ -150,30 +154,50 @@ def test_one_empty_answer_while_the_film_plays_changes_nothing(home, monkeypatch
     assert home.owner._status.watch._no_media is None
 
 
+def test_a_dropped_connection_while_the_film_plays_changes_nothing(home):
+    """The library blanks its own status when the connection goes; that is not the TV's answer."""
+    start(home, "a guest's cast")
+    watch, seen = home.owner._status.watch, []
+    home.owner._status.observe_samples(lambda info, active: seen.append(active))
+    for _ in range(3):
+        with home.tv._lock:
+            before = set(home.tv._clients)
+        drop_connection(home.tv)
+        assert wait_for(lambda: set(home.tv._clients) - before, WAIT)
+        seen.clear()
+        assert wait_for(lambda: True in seen, WAIT)  # back, and it says PLAYING
+        assert watch._no_media is None
+    assert home.owner.room.snapshot()["playback"]["status"] == "playing"
+
+
 def test_no_media_while_a_new_film_is_prepared_is_not_an_end():
     """Preparing can outlast the limit; only a stream the TV confirmed can go missing."""
     now, events = [0.0], []
     watch = rw.ReceiverWatch(events.append, clock=lambda: now[0])
-    empty = {"app_id": "CC1AD845", "player_state": "UNKNOWN", "content_id": ""}
+
+    def empty():  # what the backend publishes for an answer without media
+        return {"app_id": "CC1AD845", "player_state": "UNKNOWN",
+                "media_absent": True, "status_stamp": now[0]}
+
     playing = {"app_id": "CC1AD845", "player_state": "PLAYING", "content_id": "http://tv/1.mp4"}
 
     def play(generation, url):
         watch.arm(FILM, generation=generation, require_content_identity=True)
         for _ in range(30):  # converting: nothing is loaded yet
             now[0] += 5
-            watch.feed(empty)
+            watch.feed(empty())
         watch.bind_content(url, generation=generation)
         for _ in range(30):  # loading: the TV has not shown it yet
             now[0] += 5
-            watch.feed(empty)
+            watch.feed(empty())
         watch.feed({**playing, "content_id": url})
 
     play(1, "http://tv/1.mp4")
     now[0] += 5
-    watch.feed(empty)
+    watch.feed(empty())
     play(2, "http://tv/2.mp4")  # a seek or the next film starts clean
     assert events == []
     for _ in range(4):
         now[0] += 5
-        watch.feed(empty)
+        watch.feed(empty())
     assert [(e.kind, e.generation) for e in events] == [(rw.LOST, 2)]
