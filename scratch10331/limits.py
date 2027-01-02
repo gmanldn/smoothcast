@@ -7,11 +7,12 @@ GROW, WORK = os.path.abspath(sys.argv[1]), pathlib.Path(tempfile.mkdtemp())
 MB, MOST = 1 << 20, 3000
 count = 0
 
-def grow(name, prefix=(), mode="small", after=None, pause=None, quiet=False, **kw):
+def grow(name, prefix=(), mode="small", after=None, pause=None, quiet=False, system=0, **kw):
     global count
     count += 1
     log = WORK / f"{count}.txt"
     args = [*prefix, GROW, mode, str(MOST), str(log), *([str(pause)] if pause else [])]
+    if system: args = media_tools.start_limited(args, system * MB)
     began = time.monotonic()
     try:
         proc = subprocess.Popen(args, stderr=subprocess.PIPE, **kw)
@@ -38,7 +39,7 @@ for mode in ("small", "medium", "large"):
     grow("no limit", mode=mode)
 for limit in (256, 1024):
     for mode in ("small", "medium", "large"):
-        grow(f"the app's limit_memory {limit} MB", mode=mode, after=app(limit))
+        grow(f"all the app does, {limit} MB", mode=mode, after=app(limit), system=limit)
 grow("limit 256 put on late, when 700 MB are in use", mode="medium", pause=700, after=lambda p: (time.sleep(1), app(256)(p))[1])
 
 if sys.platform == "darwin":
@@ -52,12 +53,12 @@ if sys.platform == "darwin":
     print(subprocess.run("man taskpolicy | col -b | grep -n -i -A4 -- '-m\\|memory'; /usr/sbin/taskpolicy 2>&1 | head -5", shell=True, capture_output=True, text=True).stdout)
     for mode in ("small", "large"):
         grow("taskpolicy -m 512", ["/usr/sbin/taskpolicy", "-m", "512"], mode)
-    system = ctypes.CDLL(None, use_errno=True)
+    libc = ctypes.CDLL(None, use_errno=True)
     def jetsam(proc):
-        r = system.memorystatus_control(6, proc.pid, ctypes.c_uint32(512), None, ctypes.c_size_t(0))
+        r = libc.memorystatus_control(6, proc.pid, ctypes.c_uint32(512), None, ctypes.c_size_t(0))
         return f"memorystatus_control={r} errno={os.strerror(ctypes.get_errno()) if r else '-'}"
     grow("memorystatus_control task limit 512 from outside", mode="medium", after=jetsam)
-    for busy in (0, 4, 16):
+    for busy in (0, 1, 4, 16):
         stop = threading.Event()
         def spin():
             n = 0
@@ -65,9 +66,9 @@ if sys.platform == "darwin":
         for _ in range(busy): threading.Thread(target=spin, daemon=True).start()
         for limit in (256, 1024):
             for mode in ("small", "large"):
-                got = [grow("", mode=mode, after=app(limit), quiet=True) for _ in range(20)]
-                got = sorted(g for g in got if g is not None)
-                print(f"WATCH limit {limit} MB, {mode}, {busy} busy threads in the app: 20 runs reached min {got[0]} median {got[len(got)//2]} max {got[-1]} MB", flush=True)
+                for what, system_too in (("look only", 0), ("all the app does", limit)):
+                    got = sorted(grow("", mode=mode, after=app(limit), quiet=True, system=system_too) for _ in range(20))
+                    print(f"WATCH {what:16} limit {limit} MB, {mode}, {busy} busy threads: 20 runs reached min {got[0]} median {got[len(got)//2]} max {got[-1]} MB", flush=True)
         stop.set(); time.sleep(.2)
     # what watching costs the app
     sleeper = subprocess.Popen(["/bin/sleep", "10"]); before = time.process_time()

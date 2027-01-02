@@ -15,9 +15,9 @@ int main(int argc, char **argv) {
     FILE *out = fopen(argv[3], "wb");
     size_t total = 0, next = 0;
     while ((long)(total >> 20) < most) {
-        char *p = malloc(piece);
+        char *volatile p = malloc(piece);  /* volatile: clang removes it otherwise */
         if (!p) { fseek(out, 0, SEEK_SET); fprintf(out, "%ld refused   ", (long)(total >> 20)); fclose(out); return 3; }
-        memset(p, 1, piece);
+        for (size_t i = 0; i < piece; i += 4096) ((volatile char *)p)[i] = 1;
         total += piece;
         if (total >= next) {
             fseek(out, 0, SEEK_SET); fprintf(out, "%ld running   ", (long)(total >> 20)); fflush(out);

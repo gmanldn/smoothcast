@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15, ubuntu-24.04]
+        os: [windows-2025, macos-15, macos-26, ubuntu-24.04]
         code: [develop, change]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -27,14 +27,32 @@ jobs:
       - name: Put develop's code under the new tests
         if: matrix.code == 'develop'
         run: |
-          git checkout 364f7b9d4913e24e13a83c2bc6e54df78312ba94 -- src/media_tools.py
-          git rm -q --cached src/process_memory.py
+          git checkout 7a7f71829c43c5d5f5ef8ee9fb7fe7682c326781 -- src/media_tools.py src/media_probe_runner.py src/portal_local_probe.py
           git status --short
       - name: The new and changed tests
         run: python -m pytest -q tests/test_media_probe_memory.py -p no:cacheprovider --tb=short -rA --timeout=180 --durations=10
       - name: Every other test of these parts
         if: matrix.code == 'change'
         run: python -m pytest -q tests/test_media_probe_slots.py tests/test_media_probe_runner_real.py tests/test_media_probe_runner_guards.py tests/test_portal_local_probe.py tests/test_media_tools.py tests/test_windows_portability_lint.py tests/test_import_budget.py tests/test_core_purity.py -p no:cacheprovider --tb=short -rfEs --timeout=180
+  budget:
+    name: Modules at start, macos-15
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install -q -e '.[dev]'
+      - name: Count them with develop's code and with the change
+        run: |
+          git worktree add -q ../develop 7a7f71829c43c5d5f5ef8ee9fb7fe7682c326781
+          for where in "$PWD/../develop" "$PWD"; do
+            (cd "$where/src" && python -B -X importtime -c 'import sc_core_daemon' 2>&1 | sed -n 's/^import time:.*| *//p' | sort -u > "$RUNNER_TEMP/$(basename "$where").txt")
+            (cd "$where" && python -c "import sys; sys.path.insert(0,'scripts/ci'); import import_budget as ib; r=ib.evaluate(ib.parse(ib.measure()), slack=3.0); print('$(basename "$where")', r['modules'], r['problems'])")
+          done
+          echo "modules only in one of them:"; diff "$RUNNER_TEMP"/develop.txt "$RUNNER_TEMP"/smoothcast.txt || true
+          grep -c process_memory "$RUNNER_TEMP"/smoothcast.txt || true
   static:
     name: Lint and types
     runs-on: ubuntu-24.04
@@ -55,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-2022, macos-15, macos-15-intel, macos-26]
+        os: [macos-15, macos-15-intel, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -68,14 +86,10 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then gcc -O1 -o grow.exe scratch10331/grow.c; python scratch10331/limits.py grow.exe
           else cc -O1 -o grow scratch10331/grow.c; python scratch10331/limits.py ./grow; fi
-  films:
-    name: Ordinary large films, ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, macos-15, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+  make:
+    name: Make the films
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -83,4 +97,25 @@ jobs:
         with: {python-version: '3.13'}
       - run: python scripts/ci/ensure_ffmpeg.py
       - run: python -m pip install -q -e .
-      - run: python scratch10331/films.py
+      - run: python scratch10331/films.py make films
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: films, path: films, retention-days: 1, if-no-files-found: error}
+  films:
+    name: Large films, ${{ matrix.os }}
+    needs: make
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, macos-26, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python scripts/ci/ensure_ffmpeg.py
+      - run: python -m pip install -q -e .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: films, path: films}
+      - run: python scratch10331/films.py check films
