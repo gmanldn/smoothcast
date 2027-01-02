@@ -11,6 +11,7 @@ import cast_first_paint
 import error_log
 import headless_discovery
 from headless_portal_metadata import HeadlessMetadataMixin
+import lookup_reason
 import portal_cover
 import server_films
 import task_runtime
@@ -124,6 +125,7 @@ class HeadlessPreviewMixin(HeadlessMetadataMixin):
             doc["cover_title"] = cover.title if cover else None
             doc["cover_year"] = cover.year if cover else None
         self._publish_owned_metadata(doc, item, published, cover, provider)
+        self._publish_lookup_reasons(doc, item, cover, external, art)
 
     @staticmethod
     def _resolve_external_cover(cover, provider, cancelled, knowledge=None):
@@ -131,6 +133,7 @@ class HeadlessPreviewMixin(HeadlessMetadataMixin):
             art = portal_cover.fetch_external(cover, provider, cancelled)
             if art is not None or cancelled():
                 return art
+            lookup_reason.note(lookup_reason.IMAGE_FAILED)
         if cover.query and not cancelled():
             from portal_catalogue_art import resolve_with_knowledge
             return resolve_with_knowledge(cover.query, provider, cancelled, knowledge)

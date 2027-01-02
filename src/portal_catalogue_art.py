@@ -16,6 +16,7 @@ import threading
 from urllib.parse import urlencode, urlsplit
 
 import catalogue_https
+import lookup_reason
 import portal_cover
 
 
@@ -72,6 +73,8 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None, qualified_film
                      if _normal(row.get("collectionName")) == _normal(album)]
         track_ids = {row.get("trackId") for row in exact
                      if type(row.get("trackId")) is int and 0 < row["trackId"] <= 2**53 - 1}
+        if len(track_ids) > 1:
+            lookup_reason.note(lookup_reason.AMBIGUOUS)
         if (not exact or any(type(row.get("trackId")) is not int
                              or not 0 < row["trackId"] <= 2**53 - 1 for row in exact)
                 or len(track_ids) != 1):
@@ -79,6 +82,8 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None, qualified_film
         urls = {image_url(row.get("artworkUrl100")) or image_url(row.get("artworkUrl60"))
                 or image_url(row.get("artworkUrl30")) for row in exact}
         urls.discard(None)
+        if len(urls) > 1:
+            lookup_reason.note(lookup_reason.AMBIGUOUS)
         if len(urls) != 1:
             return None
         return next(iter(urls)) if not cancelled() else None
@@ -108,6 +113,9 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None, qualified_film
                     or any(not isinstance(row, dict) or not isinstance(row.get("show"), dict)
                            or not _normal(row["show"].get("name")) for row in shows)
                     or any(_normal(row["show"].get("name")) == _normal(name) for row in shows)):
+                if any(isinstance(row, dict) and isinstance(row.get("show"), dict)
+                       and _normal(row["show"].get("name")) == _normal(name) for row in shows):
+                    lookup_reason.note(lookup_reason.AMBIGUOUS)  # a series also has this bare title
                 return None
         from link_acquisition import LinkError
         params = {"term": name, "media": "movie", "entity": "movie", "limit": 50}
@@ -142,6 +150,8 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None, qualified_film
                 if not matches:
                     continue  # complete storefront miss, not a conflicting match
                 years = {str(r.get("releaseDate", ""))[:4] for r in matches}
+                if len(years) > 1:
+                    lookup_reason.note(lookup_reason.AMBIGUOUS)
                 if len(years) != 1 or not re.fullmatch(r"(?:19[2-9]|20[0-4])\d", next(iter(years))):
                     return None
             # Missing artwork is not a contradictory image. Exact-work
@@ -150,6 +160,8 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None, qualified_film
             urls = {next((url for field in ("artworkUrl100", "artworkUrl60", "artworkUrl30")
                           if (url := image_url(r.get(field)))), None) for r in matches}
             urls.discard(None)
+            if len(urls) > 1:
+                lookup_reason.note(lookup_reason.AMBIGUOUS)
             if len(urls) > 1 or cancelled():
                 return None
             if kind == "programme":
@@ -187,6 +199,8 @@ def _episode_urls(query, fetch, cancelled):
              and _normal(r["show"].get("name")) == _normal(show_name)
              and type(r["show"].get("id")) is int and 0 < r["show"]["id"] <= 999999999
              and (not qualified or str(r["show"].get("premiered", ""))[:4] == qualified[2])]
+    if len(shows) > 1:
+        lookup_reason.note(lookup_reason.AMBIGUOUS)
     if len(shows) != 1 or cancelled():
         return ()
     show = shows[0]
@@ -379,7 +393,15 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
                                       portal_cover.MAX_ART_BYTES, cancelled, end,
                                       **({"user_agent": catalogue_https.USER_AGENT} if commons else {}))
             return _pinned_image(url, cancelled, end)
-        metadata = fetch or get
+        def metadata(url):
+            try:
+                reply = (fetch or get)(url)
+            except Exception:  # noqa: BLE001 - named for the page, then raised unchanged
+                lookup_reason.note_failed(url)
+                raise
+            if reply is None:
+                lookup_reason.note_failed(url)
+            return reply
         qualified = []
         if known_url:
             urls = (known_url,)
@@ -408,7 +430,7 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
 
         for url in urls:
             if cancelled() or time.monotonic() >= deadline:
-                return None
+                break
             result = acquire(url)
             if result is not None:
                 return result
@@ -416,8 +438,10 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
                 and not urls[0].startswith("https://upload.wikimedia.org/") and time.monotonic() < deadline):
             name, year = qualified[-1]
             alternative = film_image_url(name, year, metadata, cancelled)
-            if alternative:
-                return acquire(alternative)
+            result = acquire(alternative) if alternative else None
+            if result is not None:
+                return result
+        lookup_reason.note(lookup_reason.IMAGE_FAILED)  # a qualified picture exists but none loaded
         return None
     except Exception:  # noqa: BLE001 - optional metadata must never interrupt playback
         return None

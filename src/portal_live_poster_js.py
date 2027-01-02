@@ -21,11 +21,15 @@ fig.id="livePoster";fig.hidden=true;fig.dataset.kind="";fig.replaceChildren();
 fig.setAttribute("role","img");fig.setAttribute("aria-label","Preview");
 const layers=[document.createElement("canvas"),document.createElement("canvas")];
 const card=document.createElement("div"),cardTitle=document.createElement("strong"),cardNote=document.createElement("span");
-const caption=document.createElement("figcaption");
+const caption=document.createElement("figcaption"),cardWhy=document.createElement("small");
+// #10755: the closed reasons the room may give for a missing picture, in plain words.
+const WHY={__proto__:null,ambiguous:"Artwork: several titles match",lookup_off:"Artwork look-up is off",
+  provider_failed:"Artwork service did not answer",image_failed:"Artwork could not be loaded"};
+let why="",says="Preview",said="Preview";
 card.className="lp-card";
 const brand=document.getElementById("scIdleBrand")?.content?.cloneNode(true);
 if(brand)card.append(brand);
-card.append(cardTitle,cardNote);
+cardWhy.className="lp-why";cardWhy.hidden=true;card.append(cardTitle,cardNote,cardWhy);
 layers.forEach(c=>{c.setAttribute("aria-hidden","true");fig.appendChild(c)});fig.append(card,caption);
 let observed=false,key=null,frameToken=null,coverToken=null,csrf=null,headers={},wanted=null,coverFlight=null,
     frameFlight=null,coverRetry=null,frameRetry=null,settleTimer=null,front=0,coverTries=0,coverEpoch=0,coverMissing=false;
@@ -39,6 +43,12 @@ function lpMount(){
 }
 function lpClock(s){s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
   return h?h+":"+String(m).padStart(2,"0")+":"+String(x).padStart(2,"0"):m+":"+String(x).padStart(2,"0")}
+function lpSay(text){says=text;const label=text+(cardWhy.hidden?"":". "+cardWhy.textContent);if(said!==label){said=label;fig.setAttribute("aria-label",label)}}
+function lpWhy(){
+  const text=fig.dataset.kind==="placeholder"&&(!coverToken||coverMissing)&&WHY[why]||"";
+  if(cardWhy.textContent!==text)cardWhy.textContent=text;
+  cardWhy.hidden=!text;lpSay(says);
+}
 function lpKind(kind,label){
   fig.dataset.kind=kind;delete fig.dataset.exact;if(kind!=="art")delete fig.dataset.portrait;
   card.hidden=kind!=="placeholder";
@@ -47,7 +57,7 @@ function lpKind(kind,label){
   caption.hidden=false;
   caption.textContent=kind==="frame"?label:kind==="art"?"SmoothCast · cover art":"";
   caption.hidden=kind==="placeholder";
-  fig.setAttribute("aria-label",kind==="frame"?"Video frame at "+label:kind==="art"?"Cover art for "+(fig.dataset.title||cardTitle.textContent):"SmoothCast title card for "+cardTitle.textContent);
+  says=(kind==="frame"?"Video frame at "+label:kind==="art"?"Cover art for "+(fig.dataset.title||cardTitle.textContent):"SmoothCast title card for "+cardTitle.textContent);lpWhy();
 }
 function lpPaint(bitmap,maxWidth){
   const back=layers[1-front],w=Math.min(maxWidth,bitmap.width);
@@ -69,9 +79,9 @@ function lpPost(url,body,controller){
     headers:Object.assign({"Content-Type":"application/json","X-CSRF-Token":csrf},headers),body:JSON.stringify(body)});
 }
 function lpMissingCover(){
-  coverMissing=true;
+  coverMissing=true;lpWhy();
   if(fig.dataset.kind==="placeholder"&&cardNote.textContent.includes("Finding artwork…")){
-    cardNote.textContent=cardNote.textContent.replace("Finding artwork…","External media");fig.dataset.pending="false";fig.setAttribute("aria-label","SmoothCast title card for "+cardTitle.textContent);
+    cardNote.textContent=cardNote.textContent.replace("Finding artwork…","External media");fig.dataset.pending="false";lpSay("SmoothCast title card for "+cardTitle.textContent);
   }
 }
 async function lpFetchCover(){
@@ -169,11 +179,12 @@ window.scLivePoster={
     const nextCover=active&&typeof s.cover_id==="string"?s.cover_id:null;
     frameToken=active&&s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
     const external=!!(s&&(s.external_view||s.external)&&s.title);
+    why=(active||external)&&typeof s.artwork_reason==="string"?s.artwork_reason:"";
     const next=active?JSON.stringify([s.session_id||"",s.title||"",s.cover_title||"",s.cover_year||"",external,nextCover,frameToken]):
       external?"external:"+String(s.title):"idle";
     // A cached pre-auth paint or a renewed session must not strand a cover.
     // Session changes also revoke all in-flight work from the previous session.
-    if(next===key&&!sessionChanged)return; // status-only changes never repaint
+    if(next===key&&!sessionChanged){lpWhy();return} // status-only changes never repaint
     // Metadata enrichment does not revoke the same authenticated cover ID.
     // Preserve pending, painted and terminal-missing outcomes across enrichment.
     const keepCover=!!(nextCover&&nextCover===coverToken&&!sessionChanged&&
@@ -181,15 +192,15 @@ window.scLivePoster={
     key=next;coverToken=nextCover;fig.dataset.external=String(external);
     fig.dataset.idle=String(!active&&!external);fig.hidden=false;lpReset(s,keepCover,!sessionChanged&&!!csrf);
     if(fig.dataset.kind==="art")return; // Same authenticated cover: keep pixels and updated label.
-    if(!active&&!external){cardTitle.textContent="SmoothCast";cardNote.textContent="Ready to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","SmoothCast preview: ready to play")}
+    if(!active&&!external){cardTitle.textContent="SmoothCast";cardNote.textContent="Ready to play";caption.textContent="SmoothCast · preview";lpSay("SmoothCast preview: ready to play")}
     else if(external){
       cardTitle.textContent=fig.dataset.title||"External media";
       const pending=coverToken&&!coverMissing;fig.dataset.pending=String(!!pending);
       cardNote.textContent=[s.cover_year?String(s.cover_year):"",pending?"Finding artwork…":"External media"].filter(Boolean).join(" · ");
-      fig.setAttribute("aria-label",pending?"External source artwork pending":"SmoothCast title card for "+cardTitle.textContent);
+      lpSay(pending?"External source artwork pending":"SmoothCast title card for "+cardTitle.textContent);
     }
     else if(!cardNote.textContent)cardNote.textContent="SmoothCast";
-    caption.hidden=true;
+    caption.hidden=true;lpWhy();
     if(coverToken)void lpFetchCover();
   },
   // The user moved the scrubber to `position`: show the still there (latest wins, exact one settles).

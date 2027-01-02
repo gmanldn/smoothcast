@@ -12,6 +12,7 @@ import paths
 import store
 
 import command_trace
+import lookup_reason
 import jank_watchdog
 
 import collections
@@ -369,6 +370,8 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
         "reliability": recent_reliability(reliability),
         # Deliberately excludes paths, media titles, receiver names and payloads.
         "command_traces": command_trace.recent(),
+        # Why details or artwork are absent: fixed labels and counts only (#10755).
+        "lookup_reasons": lookup_reason.summary(),
         # Process-local, coarse counters only; never include the host-only flow rows.
         "network_flows": media_activity.shared.flows.aggregate_summary(time.monotonic()),
         # Main-loop jank: stall count and p99 lag when the detector is wired (#442).

@@ -17,6 +17,7 @@ from threading import Lock
 import time
 from typing import NamedTuple
 
+import lookup_reason
 from media_probe_slots import ProbeBusy
 from portal_cover_external import MAX_ART_BYTES as MAX_ART_BYTES, Art as Art, ExternalCover, _sniff
 
@@ -118,6 +119,7 @@ class CoverBridge:
         self._attempts = 0
         self._retry_at = 0.0
         self._admission_rejected = False
+        self._reason: str | None = None
 
     def publish(self, cover: Cover | ExternalCover | None, *, start=None, resolve=None,
                 retry_after: float = 0.0) -> str | None:
@@ -130,6 +132,7 @@ class CoverBridge:
                     return self._token
             else:
                 self._attempts = 0
+                self._reason = None  # a retry for the same media keeps its last reason
             self._attempts += 1
             self._retry_at = time.monotonic() + retry_after
             self._cover = cover
@@ -154,8 +157,9 @@ class CoverBridge:
         if not self.current(token):
             return
         try:
-            art = (resolve(cover, lambda: not self.current(token))
-                   if resolve is not None else self._resolve(cover))
+            with lookup_reason.watching() as seen:
+                art = (resolve(cover, lambda: not self.current(token))
+                       if resolve is not None else self._resolve(cover))
         except ProbeBusy:              # nobody looked: retry like work the scheduler refused
             with self._lock:
                 if token == self._token:
@@ -168,6 +172,13 @@ class CoverBridge:
         with self._lock:
             if token == self._token:
                 self._result = (token, art)
+                self._reason = seen.reason if art is None else None
+
+    def missing(self) -> tuple[bool, str | None]:
+        """Whether the current lookup ended without art, and the closed reason if one is known."""
+        with self._lock:
+            ended = self._cover is not None and self._result is not None and self._result[1] is None
+            return ended, self._reason
 
     def current(self, token) -> bool:
         with self._lock:

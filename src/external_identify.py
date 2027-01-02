@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import find_film_wikidata
 import find_query
+import lookup_reason
 
 from catalogue_fields import _display, _genres, _imdb, _normal, _summary, canonical_identity
 from external_identity import _EPISODE_MARKER
@@ -152,9 +153,12 @@ def valid_catalogue(url, result) -> bool:
 
 def _get(fetch, url):
     try:
-        return fetch(url)
+        result = fetch(url)
     except Exception:  # noqa: BLE001 - codeql[py/catch-base-exception] one catalogue failing must not hide the other
-        return None
+        result = None
+    if not valid_catalogue(url, result):
+        lookup_reason.note_failed(url)
+    return result
 
 
 def _films(name, year, fetch, cancelled, *, distinct=False, cast_ready=lambda: False) -> list[tuple[float, dict]]:
@@ -326,6 +330,8 @@ def _music_metadata(title, artist, album, fetch, cancelled):
         exact = [row for row in exact if _normal(row.get("collectionName")) == _normal(album)]
     ids = {row.get("trackId") for row in exact if type(row.get("trackId")) is int
            and 0 < row["trackId"] <= 2**53 - 1}
+    if len(ids) > 1:
+        lookup_reason.note(lookup_reason.AMBIGUOUS)
     if len(ids) != 1:
         return None
     track_id = next(iter(ids))
@@ -432,12 +438,15 @@ def identify(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> di
         try:
             fallback = film_fallback(name, first if kind == "film" else None, fetch, cancelled)
         except (OSError, ValueError, TimeoutError):
+            lookup_reason.note(lookup_reason.PROVIDER_FAILED)
             fallback = None
         if not isinstance(fallback, dict) or cancelled():
             return None
         fallback.update(confidence=0.99, match_basis="exact_title_year_unique")
         fallback["identity_id"] = canonical_identity(fallback)
         return fallback
+    if len(exact) > 1 or any(row.get("ambiguous") is True for _, row in exact):
+        lookup_reason.note(lookup_reason.AMBIGUOUS)
     if len(exact) != 1 or cancelled():
         return None
     candidate = exact[0][1]
