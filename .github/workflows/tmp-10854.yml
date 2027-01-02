@@ -1,0 +1,33 @@
+name: Temporary check (#10854)
+on:
+  push:
+    branches: ['sc/issue-10854-*']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    env:
+      SMOOTHCAST_TEST_CONTEXT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          python -m pip install -q 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-cov>=5' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
+      - name: The order that fails on develop, without and with the change
+        run: |
+          both() { python -m pytest -q --tb=line -p no:randomly tests/test_prowlarr.py tests/test_torrent_journey.py 2>&1 | tail -25; return "${PIPESTATUS[0]}"; }
+          cp tests/test_prowlarr.py "$RUNNER_TEMP/fixed.py"
+          sed -i 's/second_time(app, registry):   # noqa: F811/second_time(app):/' tests/test_prowlarr.py
+          git diff --stat
+          ! git diff --quiet
+          if both; then echo "WITHOUT: passes, so this is not the cause"; exit 1; else echo "WITHOUT: fails, as on develop"; fi
+          cp "$RUNNER_TEMP/fixed.py" tests/test_prowlarr.py
+          both && echo "WITH: passes"
