@@ -1,0 +1,39 @@
+name: temporary focused check 10890, Room panel
+on:
+  push:
+    branches: [ci/issue-10890-room-panel]
+permissions:
+  contents: read
+jobs:
+  room:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install 'setuptools>=77' 'pytest>=8,<10' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
+      - name: change
+        run: python -m pytest -rs tests/test_portal_room_panel.py tests/test_portal_host_welcome.py tests/test_portal_queue_first.py tests/test_room_name.py tests/test_portal_transfer_journey.py tests/test_portal_restart_recovery_8948.py tests/test_node_slice_helpers.py
+      - name: develop's test must fail for the missing window
+        run: |
+          git show "$(git merge-base origin/develop HEAD)":tests/test_portal_room_panel.py > tests/test_portal_room_panel.py
+          set +e; python -m pytest tests/test_portal_room_panel.py > old.txt 2>&1; code=$?; set -e
+          tail -n 40 old.txt; git checkout -- tests
+          test "$code" = 1 && grep -q "window is not defined" old.txt
+      - name: without the call to Find, and with a call for a busy room too, the new test must fail
+        run: |
+          call='  if(why!=="busy")window.scFindConnection?.(live);'
+          for other in '' '  window.scFindConnection?.(live);'; do
+            CALL="$call" OTHER="$other" python - <<'PY'
+          import os
+          path = "src/portal_page_js.py"
+          text = open(path, encoding="utf-8").read()
+          assert text.count(os.environ["CALL"]) == 1
+          open(path, "w", encoding="utf-8").write(text.replace(os.environ["CALL"], os.environ["OTHER"]))
+          PY
+            set +e; python -m pytest tests/test_portal_room_panel.py > mutant.txt 2>&1; code=$?; set -e
+            tail -n 25 mutant.txt; git checkout -- src
+            test "$code" = 1 && grep -q "1 failed" mutant.txt && grep -q "AssertionError" mutant.txt
+          done
