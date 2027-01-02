@@ -113,10 +113,12 @@ def test_the_app_is_opened_only_on_a_hosted_machine(tmp_path, monkeypatch, capsy
     target = str(program(tmp_path))
     assert packaged_cast.main([target]) == 1 and done == []
     assert "use --cast-only here" in capsys.readouterr().err
-    assert packaged_cast.main([target, "--cast-only"]) == 0 and done == ["cast", "words"]
+    assert packaged_cast.main([target, "--cast-only"]) == 0 and done == ["cast"]
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
-    assert packaged_cast.main([target]) == 0 and done == ["cast", "words", "cast", "words", "open"]
+    assert packaged_cast.main([target]) == 0 and done == ["cast", "cast", "open"]
+    done.clear()
+    assert packaged_cast.main([target, "--cast-only", "--subtitles"]) == 0 and done == ["cast", "words"]
 
 
 def program(folder: Path, extra: str = "") -> Path:

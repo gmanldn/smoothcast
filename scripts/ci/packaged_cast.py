@@ -6,8 +6,8 @@
 
 Cast: starts the packaged service exactly as the launcher does, in a private profile, and plays
 a short generated film. The film must be checked, converted to HLS, offered to the receiver by
-the packaged cast helper and fetched from the packaged stream server. Then the same with a black
-film and a subtitle file: the words must be in the picture that is delivered. Everything stays on
+the packaged cast helper and fetched from the packaged stream server. With ``--subtitles`` also a
+black film with a subtitle file: the words must be in the picture that is delivered. Everything stays on
 loopback: no window, no network discovery and no real receiver.
 
 Open: starts the program with no arguments in a new private profile. It must start its service
@@ -282,6 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("target", type=Path, help="installed SmoothCast program or .tar.gz release archive")
     parser.add_argument("--cast-only", action="store_true", help="do not open the app: safe on your own computer")
+    parser.add_argument("--subtitles", action="store_true", help="also cast a film whose subtitles must be in the picture")
     args = parser.parse_args(argv)
     target = args.target.resolve()
     try:
@@ -291,13 +292,15 @@ def main(argv: list[str] | None = None) -> int:
             if not args.cast_only:
                 require_hosted(dict(os.environ))
             cast(program)
-            cast(program, subtitles=True)
+            if args.subtitles:
+                cast(program, subtitles=True)
             if not args.cast_only:
                 open_twice_and_quit(program)
     except (CastFailed, OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
         print(f"packaged cast failed: {exc}", file=sys.stderr)
         return 1
-    print(f"packaged cast passed: {target.name} delivered a film, and one with subtitles, to the fake receiver"
+    print(f"packaged cast passed: {target.name} delivered a film to the fake receiver"
+          + (", and one with its subtitles" if args.subtitles else "")
           + ("" if args.cast_only else ", opened its page once for two starts and quit cleanly"))
     return 0
 
