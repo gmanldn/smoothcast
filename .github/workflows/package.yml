@@ -155,7 +155,7 @@ jobs:
           PATH="$PWD/build/macos-ffmpeg:$PATH" SMOOTHCAST_REAL_FFMPEG=1 .packaging-venv/bin/python -m pytest -q -rs \
             tests/test_dlna_subtitles.py tests/test_subtitle_delay_ffmpeg.py tests/test_subtitle_encoding.py \
             tests/test_subtitle_style.py tests/test_subtitle_delay.py tests/test_audio_delay_ffmpeg.py \
-            tests/test_hdr_tonemap.py tests/test_video_policy_ffmpeg.py
+            tests/test_subtitle_pictures.py tests/test_hdr_tonemap.py tests/test_video_policy_ffmpeg.py
           # Most Macs have no Homebrew certificates: hide them, and the app must still verify.
           mv "$(brew --prefix)/etc" "$(brew --prefix)/etc.hidden"
           dist/SmoothCast.app/Contents/MacOS/SmoothCastCLI --_smoothcast-trust-check
