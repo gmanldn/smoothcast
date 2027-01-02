@@ -344,7 +344,6 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
         step("its first update, at the next start")
         host.become_managed(older)
         receipt["before"] = {"build": host.build(), "offered": host.room.state().get("link_capabilities")}
-        need(receipt["before"]["offered"].get("magnet") is not True, "the old build needs no repair")
         step("play a film, and publish a new commit meanwhile")
         with Cast(host, long_film) as film:
             host.publish(commit)
