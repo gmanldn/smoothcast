@@ -169,13 +169,11 @@ const refused=(pane,path)=>{
     pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:pane}},path);
   return stored.has("sc_press_lost");
 };
-const active=on=>Object.defineProperty(globalThis,"navigator",{configurable:true,value:{userActivation:{isActive:on}}});
 """
 
 
 def test_a_press_refused_just_before_the_refresh_is_remembered_and_nothing_else_is():
     _run_checked(PRESS + r"""
-active(true);
 for(const pane of ["v1","CHANGED"])      // this pane unchanged, and changed: both refresh at once
   for(const path of ["/api/action","/api/settings","/api/settings/tmdb","/api/link-jobs","/api/link-jobs/cancel","/api/room/rename","/api/subtitles/open"])
     assert.equal(refused(pane,path),true,path);
@@ -185,12 +183,31 @@ for(const path of ["/api/search/youtube","/api/link-jobs/inspect","/api/find/wat
 assert.ok(reloads>before);               // those refresh as well, and say nothing
 stored.clear();stalePage=true;           // the page's own request was refused first; the refresh is on its way
 showUpdateNotice({code:"client_reload_required"},"/api/action");assert.equal(stored.has("sc_press_lost"),true);
-active(false);assert.equal(refused("v1","/api/action"),false); // the page's own request, not a press
-active(true);window.scHasDrafts=()=>true;
+window.scHasDrafts=()=>true;
 assert.equal(refused("v1","/api/action"),false);               // no refresh now: the error stays readable
 window.scHasDrafts=()=>false;
 stored.clear();stalePage=false;silentRoll=false;rollSilently();
 assert.equal(stored.has("sc_press_lost"),false);               // an ordinary quiet refresh
+""")
+
+
+def test_the_press_counts_from_when_it_was_sent_and_the_pages_own_requests_never_do():
+    """Starting a refresh makes the browser forget the press: then the answer came too late (#8352)."""
+    import js_slice
+    _run_checked(js_slice.functions(portal_page_js.JS, "post") + r"""
+const csrf="room",clientHeaders={},STALE_PAGE_COPY="stale",REPEAT_STALE_COPY="again",FAILED_REQUEST_COPY="failed";
+const clearTimeout=()=>{};
+const active=on=>Object.defineProperty(globalThis,"navigator",{configurable:true,value:{userActivation:{isActive:on}}});
+const answer=(async()=>({ok:false,status:409,json:async()=>({code:"client_reload_required",build:"new",client_schema:1,
+  pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:"v1"}})}));
+const fetch=async()=>{active(false);return answer()}; // the refresh begins while the press is on its way
+(async()=>{
+  blade="videoPanel";active(true);
+  await assert.rejects(post("/api/action",{}));assert.equal(stored.has("sc_press_lost"),true);
+  stored.clear();stalePage=false;silentRoll=false;active(false);
+  await assert.rejects(post("/api/action",{}));assert.equal(stored.has("sc_press_lost"),false); // no press
+  assert.ok(reloads>=2);
+})().catch(error=>{console.error(error);process.exitCode=1});
 """)
 
 

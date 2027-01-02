@@ -1,4 +1,4 @@
-# Temporary: the order of events around a refused press. Removed before review.
+# Temporary: focused evidence for #8352 on its own branch. Removed before review.
 name: Temporary restart splash
 on:
   push:
@@ -6,11 +6,14 @@ on:
 permissions:
   contents: read
 jobs:
-  trace:
+  focused:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      SMOOTHCAST_BROWSER_SMOKE: "1"
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [press, restart, existing]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -18,7 +21,50 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - run: |
-          python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' 'playwright>=1.49,<2'
+      - name: Install
+        run: |
+          python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' 'playwright>=1.49,<2' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'ruff==0.16.9' 'mypy==2.3.1' 'PyYAML>=6,<7' 'setuptools>=77'
           python -m playwright install --with-deps chromium
-      - run: python -u tests/tmp_press_trace.py
+          python -m pip install pillow
+          python scripts/ci/ensure_ffmpeg.py || sudo apt-get install -y -q ffmpeg
+      - name: Twelve refused presses, half in a slowed-down browser
+        if: matrix.part == 'press'
+        env:
+          SMOOTHCAST_BROWSER_SMOKE: "1"
+        run: |
+          python -u tests/tmp_press_trace.py | tee trace.txt
+          python -m pytest -q -p no:cacheprovider tests/test_portal_silent_roll.py --junitxml=out.xml
+          ! grep "LOST" trace.txt
+      - name: Real restart behind an open page
+        if: matrix.part == 'restart'
+        env:
+          SMOOTHCAST_BROWSER_SMOKE: "1"
+        run: python -m pytest -v -rA -p no:cacheprovider tests/test_major_browser_journeys_restart_splash.py --junitxml=out.xml
+      - name: Existing page contracts and browser journeys
+        if: matrix.part == 'existing'
+        env:
+          SMOOTHCAST_BROWSER_SMOKE: "1"
+        run: |
+          files=$(grep -lE "portal_page_js|portal_page_update_js|portal_page_build_js|portal_pane|portal\._HTML|scBoot|_page_template|/api/session|/api/events" tests/test_*.py | grep -vE "test_major_|_browser" | sort)
+          first=0; python -m pytest -q -n 4 -p no:cacheprovider $files || first=1
+          python -m pytest -q -rs -p no:cacheprovider --junitxml=out.xml tests/test_portal_refresh_browser.py \
+            tests/test_major_browser_journeys_update.py tests/test_major_browser_journeys_update_reload.py \
+            tests/test_major_browser_journeys_update_search.py tests/test_major_browser_journeys_find_refresh.py || first=1
+          exit $first
+      - name: Ruff, mypy and ratchets
+        if: always() && matrix.part == 'existing'
+        run: |
+          ruff check src scripts setup tests smoothcast setup.py && mypy
+          python scripts/ci/weak_test_delta.py --base "$(git merge-base HEAD origin/develop)" --head "$(git rev-parse HEAD)"
+          python scripts/ci/sync_pyproject.py --check
+          python -m pytest -q -p no:cacheprovider tests/test_actions_sha_pinning.py $(grep -v '^[[:space:]]*#' tests/static_ratchets.txt | grep -v '^[[:space:]]*$')
+      - name: Nothing was skipped
+        if: always()
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = list(ET.parse("out.xml").iter("testcase"))
+          skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
+          assert cases and not skipped, (len(cases), skipped)
+          print(len(cases), "cases, none skipped")
+          PY

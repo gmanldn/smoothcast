@@ -11,8 +11,7 @@ SCRIPT = r"""// #8352: the refresh can come before anyone reads that their press
 // lookup or the page's own work. When something unsent holds the refresh, the error stays.
 function noteLostPress(path){
   const changes=/^\/api\/(?:action|profile|import|receivers|subtitles\/open|room\/(?:rename|access)|settings(?:\/[a-z]+)?|link-jobs(?:\/(?:playback|cancel|retry|remove))?)$/;
-  const pressed=typeof navigator==="undefined"||navigator.userActivation?.isActive!==false;
-  if(!pressed||!changes.test(path)||reloadBlocked())return;
+  if(!changes.test(path)||reloadBlocked())return;
   try{sessionStorage.setItem("sc_press_lost","at:"+Date.now())}catch(_){}
 }
 // #8352: left by a press that the host refused just before this refresh. Read and removed once.
