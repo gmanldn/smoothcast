@@ -137,6 +137,26 @@ def test_show_more_reveals_fetched_rows_says_when_there_are_no_more_and_keeps_th
         assert asked == [0], "revealing fetched rows asks no source again"
 
 
+@pytest.mark.parametrize("width", WIDTHS)
+def test_many_films_never_push_a_series_of_the_same_name_out_of_the_first_rows(width):
+    found = [*_rows(1, 14, "film"), *_rows(21, 2, "show"), *_rows(31, 5, "other")]
+    with _find(width, found) as (page, _):
+        _search(page)
+        groups = {kind: page.locator(f"#magnetResults .find-group[data-kind={kind}]")
+                  for kind in ("film", "show", "other")}
+
+        def rows() -> dict[str, int]:
+            return {kind: group.locator(".queue-item:visible").count() for kind, group in groups.items()}
+
+        for kind, count in (("film", 14), ("show", 2), ("other", 5)):
+            expect(groups[kind].locator(".find-group-head")).to_be_visible()
+            expect(groups[kind].locator(".find-group-head")).to_contain_text(f"({count})")
+        assert rows() == {"film": 5, "show": 2, "other": 3}
+        page.get_by_role("button", name="Show 11 more magnet videos").click()
+        assert rows() == {"film": 14, "show": 2, "other": 5}
+        expect(page.locator("#magnetResultsPanel .find-more p")).to_have_text("End of results.")
+
+
 def test_youtube_asks_for_its_next_batch_and_gives_the_keyboard_its_place_back():
     with _find(390, _rows(1, 1, "film")) as (page, asked):
         _search(page)
