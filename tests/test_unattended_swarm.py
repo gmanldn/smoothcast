@@ -8,14 +8,46 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import unattended_swarm as proof  # noqa: E402
-
-TEXT = (ROOT / "scripts" / "ci" / "unattended_swarm.py").read_text(encoding="utf-8")
+import unattended_swarm as proof
 
 
-def test_nothing_in_the_proof_sets_downloads_up():
-    code = TEXT.split('"""', 2)[2]
-    assert not re.search(r"--link-check|--setup-peer|link_setup\"|portal_link_magnet|set_up\(", code.replace('.get("link_setup")', ""))
+def test_the_package_proof_sets_nothing_up_and_downloads_again_after_a_restart(monkeypatch, tmp_path):
+    done = []
+
+    class Seeder:
+        def __init__(self, _work, film):
+            self.film = film
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+    class App(proof.Unattended):
+        def __init__(self, _app, swarm):
+            self.swarm, self.receipts = swarm, []
+
+        def __exit__(self, *_exc):
+            return None
+
+        def set_up(self):
+            pytest.fail("nobody may set downloads up")
+
+        def start(self):
+            done.append("start")
+
+        def stop(self):
+            done.append("stop")
+
+        def download(self, when):
+            done.append((when, self.swarm.film))
+
+    monkeypatch.setattr(proof, "Swarm", Seeder)
+    monkeypatch.setattr(proof, "Unattended", App)
+    monkeypatch.setattr(proof, "films", lambda _work: ["first", "second"])
+    assert proof.installed_package("/usr/bin/smoothcast", tmp_path) == {"downloads": []}
+    assert done == ["start", ("after the install", "first"), "stop", "start", ("after a restart", "second")]
 
 
 class Host(proof.Unattended):
