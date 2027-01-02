@@ -351,7 +351,7 @@ async function fetchSession(){
       try{
         const {response,data}=await fetchSession();
         if(data&&reloadForChangedBuild(data))return true;
-        if(response.status===401&&data){
+        if(response.status===401&&data&&data.renewed!==true){
           lastRestoreEpoch=typeof data.stream_epoch==="string"?data.stream_epoch:"";
           lastRestoreExpired=data.revoked===false;lastRestoreRevoked=data.revoked===true;
           return false;
@@ -437,7 +437,8 @@ async function rejoinAfterRestart(saved){
     const {response:probe,data:info}=await fetchSession();
     if(reloadForChangedBuild(info))return true;
     if(probe.ok&&info?.ok&&info.csrf&&info.participant){enterRoom(info);globalThis.scFindSessionMoved?.(held,info.csrf);if(info.csrf!==held)window.dispatchEvent?.(new Event("sc-rejoined"));return true}
-    if(probe.status!==401||typeof info?.stream_epoch!=="string"||!info.stream_epoch){csrf=held;return null}
+    // "renewed": another tab just got this browser's new cookie. Joining again now would take it away.
+    if(probe.status!==401||info?.renewed===true||typeof info?.stream_epoch!=="string"||!info.stream_epoch){csrf=held;return null}
     // A valid cookie can survive a control-plane transition even in a PIN room.
     // A new login, however, is only allowed by the existing open-room rule.
     // A same-run 401 is an idle or lifetime expiry unless the host revoked this cookie; only
@@ -461,8 +462,12 @@ async function rejoinAfterRestart(saved){
 // then go on working, but its token is from before the restart: read the session again.
 globalThis.scHostRestarted=d=>{
   const epoch=d?.stream_epoch;
-  if(typeof epoch!=="string"||!epoch||!roomSnapshotEpoch||epoch===roomSnapshotEpoch||!csrf)return false;
-  if(!rejoining)void rejoinAfterRestart(rejoinName()).then(back=>{if(back===false)expireSession()});
+  if(typeof epoch!=="string"||!epoch||!roomSnapshotEpoch||epoch===roomSnapshotEpoch)return false;
+  // A second answer during the rejoin must not pass for this tab's own room: if that rejoin then
+  // finds no session, the tab would keep its old token for good.
+  if(rejoining)return true;
+  if(!csrf)return false;
+  void rejoinAfterRestart(rejoinName()).then(back=>{if(back===false)expireSession()});
   return true;
 };
 // #8802: an update restart drops the session mid-search. True once rejoined.

@@ -2106,20 +2106,24 @@ class _Handler(BaseHTTPRequestHandler):
         if kept is not None:
             kept.wake(self.server, token, client)
         resumed = self.server.resume_session(token)
-        if resumed is None:
+
+        def signed_out() -> None:
             # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
             return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
                                pane_builds=portal_pane_builds.pane_builds(),  # first answer after a restart (#8352)
                                stream_epoch=self.server.room_events.epoch,
                                revoked=self.server.was_revoked(token),
                                renewed=kept is not None and kept.was_replaced(self.server, token))
+        if resumed is None:
+            return signed_out()
         if self._throttle("read"):
             return
         if kept is not None and self.server.session_is_limited(token) and self._page_is_current():
-            token = kept.exchange(self.server, token, client)
-            resumed = self.server.resume_session(token)
-            if token is None or resumed is None:
-                return self._session_rejected(False)
+            fresh = kept.exchange(self.server, token, client)
+            resumed = self.server.resume_session(fresh)
+            if fresh is None or resumed is None:
+                return signed_out()     # another tab was given the new cookie while this one asked
+            token = fresh
             cookie = self._session_cookie(token, self.server.session_seconds_left(token))
         csrf, participant = resumed
         return self._send(200, {

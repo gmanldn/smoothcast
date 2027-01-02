@@ -38,6 +38,7 @@ BEAT_SECONDS = 5 * 60
 RETRY_SECONDS = 30                  # after an ending that could not be saved
 NAME_SECONDS = 5                    # a new name is saved this much later, with any that follow
 GAP_SECONDS = 15 * 60               # not running for longer: everyone signs in again
+RENEWED_SECONDS = 10                # this long a page with the exchanged cookie is told to ask again
 CLOCK_SLACK = 60                    # a small step of the computer's clock is not a gap
 # The only changing routes a limited session may use. A route added later is refused.
 LIMITED_ROUTES = frozenset({"/api/login", "/api/find/suggest", "/api/search/youtube",
@@ -167,7 +168,7 @@ class SignIns:
         self.lock = threading.RLock()
         self.waiting: OrderedDict[str, SignIn] = OrderedDict()
         self.removed: dict[str, float] = {}
-        self.replaced: OrderedDict[str, None] = OrderedDict()   # cookies exchanged for a new one
+        self.replaced: OrderedDict[str, float] = OrderedDict()  # cookies exchanged for a new one, and when
         self.unsaved = False        # an ended sign-in may still be in the file
         self._beat_at = monotonic()
         self._beating = threading.Event()
@@ -352,7 +353,7 @@ class SignIns:
                 session.csrf, session.limited = secrets.token_urlsafe(24), False
                 session.is_host, session.was_host = was_host, False
                 server._sessions[server._session_key(fresh)] = session
-                self.replaced[key] = None
+                self.replaced[key] = self._monotonic()
                 while len(self.replaced) > MAX_REMOVED:
                     self.replaced.popitem(last=False)
         if server.mesh_feed is not None:
@@ -362,8 +363,12 @@ class SignIns:
         return fresh
 
     def was_replaced(self, server, token: str | None) -> bool:
-        """Another tab of this browser just got the new cookie; asking again will use it."""
-        return bool(token) and server._session_key(token) in self.replaced
+        """Another tab of this browser just got the new cookie; asking again will use it.
+
+        Only for a short time: when the answer with the new cookie was lost, the page must sign in again.
+        """
+        at = self.replaced.get(server._session_key(token)) if token else None
+        return at is not None and self._monotonic() - at < RENEWED_SECONDS
 
 
 def unsaved_notice(server) -> dict:
