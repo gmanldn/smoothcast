@@ -36,3 +36,10 @@ jobs:
           ffmpeg -version | head -1
           python -m pip install -q -e '.[dev]'
           SMOOTHCAST_REAL_FFMPEG=1 python -m pytest -q -rs -p no:cacheprovider tests/test_subtitle_pictures.py
+      - if: always()
+        run: DIAG="$PWD/diag" SMOOTHCAST_REAL_FFMPEG=1 python -m pytest -q -s -p no:cacheprovider tests/test_zz_diag_temp.py -k test_diag | tee diag.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-${{ matrix.os }}
+          path: diag
