@@ -777,3 +777,29 @@ def test_the_room_looks_every_fifteen_minutes(monkeypatch):
     catalogue_maintenance.run(scope, lambda: room, said.append)
     assert looked == [0, 900, 1800]
     assert said == ["Looking for Prowlarr failed: RuntimeError"] * 7
+
+
+def test_posix_owner_lookup_refuses_windows_before_posix_import(monkeypatch):
+    import builtins
+    original_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "pwd":
+            pytest.fail("Windows must not import the POSIX account database")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(file_owner.sys, "platform", "win32")
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    with pytest.raises(OSError, match="POSIX owner lookup unavailable"):
+        file_owner._posix_owners("prowlarr")
+
+
+def test_windows_owner_check_uses_only_windows_identity(monkeypatch, tmp_path):
+    monkeypatch.setattr(file_owner.sys, "platform", "win32")
+    monkeypatch.setattr(file_owner, "_posix_owners", lambda *_: pytest.fail("POSIX account lookup"))
+    monkeypatch.setattr(file_owner, "_windows_user", lambda: "S-1-5-21-123")
+    monkeypatch.setattr(file_owner, "_windows_owner", lambda _: "S-1-5-21-123")
+    monkeypatch.setattr(file_owner, "_windows_folder_owner", lambda _: file_owner._SYSTEM)
+    assert file_owner.expected(0, tmp_path, "prowlarr")
+    monkeypatch.setattr(file_owner, "_windows_folder_owner", lambda _: "S-1-5-21-456")
+    assert not file_owner.expected(0, tmp_path, "prowlarr")
