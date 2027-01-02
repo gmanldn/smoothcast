@@ -204,7 +204,7 @@ def test_incomplete_parent_scan_never_guesses_loose_sidecar_ownership(tmp_path, 
         def __init__(self, folder):
             self._scan = original(folder)
             self._entries = self._scan
-            if Path(folder) == tmp_path:
+            if not isinstance(folder, int) and Path(folder) == tmp_path:  # clean-up scans an open folder by number
                 # See the Subs directory and first film, but not the second film.
                 rank = {"Subs": 0, "Film.mkv": 1, "Other.mkv": 2}
                 self._entries = iter(sorted(self._scan, key=lambda e: rank.get(e.name, 3)))
