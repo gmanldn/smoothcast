@@ -22,15 +22,27 @@ jobs:
       - run: |
           python -m pip install -q -e '.[dev]' pyyaml
           python -m pytest -q -p no:cacheprovider tests/test_macos_ffmpeg.py tests/test_media_tools.py tests/test_attach_release_installers.py tests/test_packaged_cast.py tests/test_packaged_link_worker.py tests/test_frozen_runtime.py tests/test_owner_ci_policy.py tests/test_ci_burst_policy.py tests/test_gtk_packaging_plan.py tests/test_macos_dmg.py tests/test_windows_ffmpeg_provenance.py
-  before:
+  after:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          command -v ffmpeg && exit 3
-          brew install -q python > /dev/null 2>&1 || true
-          "$(brew --prefix)/bin/python3" -m venv .packaging-venv
-          .packaging-venv/bin/python -m pip install -q -e '.[packaging]' pytest
-          .packaging-venv/bin/python scripts/build_release.py > build.log 2>&1 || { tail -40 build.log; exit 1; }
-          dist/SmoothCast.app/Contents/MacOS/SmoothCastCLI --_smoothcast-media-selftest
+      - name: The package job's own steps
+        env:
+          SMOOTHCAST_TEST_CONTEXT: '1'
+          SMOOTHCAST_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          ruby -ryaml -e 'YAML.load_file(".github/workflows/package.yml")["jobs"]["macos"]["steps"].select { |s| s["run"] }.each_with_index { |s, i| File.write("step#{i}.sh", s["run"]) }'
+          for file in step?.sh; do echo "== $file"; bash -eo pipefail "$file"; done
+      - name: Sizes
+        if: always()
+        run: |
+          stat -f '%z %N' build/macos-ffmpeg/* dist/smoothcast-* || true
+          (cd build/macos-ffmpeg && zip -q -9 /tmp/f.zip ffmpeg ffprobe && stat -f '%z zipped' /tmp/f.zip)
+          du -sm dist/SmoothCast.app; ls dist/SmoothCast.app/Contents/Resources/legal/ffmpeg
+          plutil -p dist/SmoothCast.app/Contents/Info.plist
+          build/macos-ffmpeg/ffmpeg -hide_banner -version; build/macos-ffmpeg/ffmpeg -hide_banner -decoders | grep -E 'dav1d|opus|mp3'; build/macos-ffmpeg/ffmpeg -hide_banner -encoders | grep -E 'mp3lame|opus|x264|aac'
+      - name: Every test that draws or measures with FFmpeg
+        if: always()
+        run: |
+          PATH="$PWD/build/macos-ffmpeg:$PATH" SMOOTHCAST_REAL_FFMPEG=1 .packaging-venv/bin/python -m pytest -q -rs tests/test_audio_delay_ffmpeg.py tests/test_subtitle_delay.py tests/test_subtitle_pictures.py tests/test_media_selftest.py
