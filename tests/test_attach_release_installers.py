@@ -187,7 +187,7 @@ def test_upload_completes_the_draft_and_repeating_it_changes_nothing(github, fil
         attach.check(github, TAG)
     attach.upload(github, tag=TAG, files=files)
     assert attach.check(github, TAG) == sorted(row["name"] for row in github.release["assets"])
-    assert len(attach.expected_files(VERSION)) == 17
+    assert len(attach.expected_files(VERSION)) == 19
     before = list(github.calls)
     attach.upload(github, tag=TAG, files=files)
     assert github.calls == before
