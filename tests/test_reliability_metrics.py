@@ -384,3 +384,32 @@ def test_seek_to_times_only_in_place_seeks_and_failure_cancels(monkeypatch):
 # test_discovery_poll_confirms_exactly_once was removed with the desktop
 # DeviceDiscoveryController (and its ``_poll_done``): both retired with the GTK
 # window (#2007). ``reliability_metrics.confirm_seek`` is covered directly above.
+
+
+@pytest.mark.parametrize("stamps", [(102, 103), (float("nan"), float("nan")),
+                                    (float("inf"), float("inf")), (False, True), ("a", "b")])
+def test_invalid_or_replayed_stamps_do_not_confirm_stall(stamps):
+    session = metrics.SessionMetrics("cast", started=0)
+    for now, pos, stamp in [(5, 5, 100), (10, 10, 105), (15, 10, stamps[0]),
+                            (20, 15, stamps[1]), (25, 25, 120)]:
+        session.observe_state("PLAYING", now=now, position=pos, stamp=stamp)
+    assert session._rebuffer_count == 0
+    assert session._buffering_s == 0
+
+
+def test_fresh_stalls_still_count():
+    session = metrics.SessionMetrics("cast", started=0)
+    for now, pos, stamp in [(5, 5, 100), (10, 10, 105), (15, 10, 110),
+                            (20, 15, 115), (25, 20, 120)]:
+        session.observe_state("PLAYING", now=now, position=pos, stamp=stamp)
+    assert session._rebuffer_count == 1
+    assert session._buffering_s == 5
+
+
+def test_backward_seek_with_fresh_stamp_starts_new_baseline():
+    session = metrics.SessionMetrics("cast", started=0)
+    for now, pos, stamp in [(5, 100, 100), (10, 105, 105), (15, 10, 110),
+                            (20, 15, 115), (25, 20, 120)]:
+        session.observe_state("PLAYING", now=now, position=pos, stamp=stamp)
+    assert session._rebuffer_count == 0
+    assert session._buffering_s == 0
