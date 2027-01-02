@@ -27,7 +27,7 @@ import managed_generations as mg
 SCOPE_NONE = "none"
 SCOPE_CORE = "core"
 
-# Bounded work: at most this many changed paths are classified in detail.
+# Bounded work: at most this many changed paths that the app may load. The others need no restart.
 MAX_CHANGED_PATHS = 2000
 # version_identity_only never parses a source larger than this (fail safe).
 MAX_VERSION_BYTES = 262144
@@ -200,7 +200,8 @@ def classify(old: Mapping, new: Mapping, *, read_old: ReadBytes,
     total = len(changes)
     if total == 0:
         return _verdict(SCOPE_NONE, "identical", 0, [], [])
-    if total > MAX_CHANGED_PATHS:
+    # A new installation has none of the tests and docs, and the update has them all (#10851).
+    if sum(not _non_loaded(c.path) for c in changes) > MAX_CHANGED_PATHS:
         return _verdict(SCOPE_CORE, "oversized", total, [], [c.path for c in changes])
 
     core: list[str] = []

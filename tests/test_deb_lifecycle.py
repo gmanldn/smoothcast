@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 import yaml
@@ -225,3 +226,12 @@ def test_every_deb_lane_uploads_the_lifecycle_report(name):
     folder = steps[upload]["with"]["path"].rstrip("/")
     assert f"--report {folder}/deb-lifecycle.json" in steps[index]["run"]
     assert '--commit "$EXPECTED_SHA"' in steps[index]["run"]
+
+
+def test_a_command_that_hangs_still_says_what_it_wrote():
+    """An install once hung twice for its whole ten minutes, and nobody could see at which step."""
+    code = "import sys, time; print('Setting up fixture', flush=True); print('waiting for a lock', file=sys.stderr, flush=True); time.sleep(60)"
+    with pytest.raises(subprocess.TimeoutExpired) as hung:
+        dl.run_command([sys.executable, "-c", code], seconds=5)
+    assert "Setting up fixture" in str(hung.value) and "waiting for a lock" in str(hung.value)
+    assert "timed out after 5" in str(hung.value)

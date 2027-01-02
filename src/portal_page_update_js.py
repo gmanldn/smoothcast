@@ -94,13 +94,13 @@ JS = r"""(function(){
       // Pressing it still fires a manual check, announced in the tooltip and
       // accessible name; the bounded window acknowledges the click (#3987).
       btn.hidden=false;btn.disabled=busy||!d.can_start||manualChecking;btn.dataset.updateReady="queued";
-      // Only open pages hold it (#9009): a press is the request to restart now.
-      const held=d.bounce_blocked==="page_open"&&d.casting!==true;
+      // Only open pages or the 30 minutes hold it (#9009, #10845): a press is the request to restart now.
+      const held=["page_open","grouped"].includes(d.bounce_blocked)&&d.casting!==true;
       if(d.can_start&&!held)btn.dataset.updateAction="check";
       const detail=d.message||"Applies automatically when the room is ready";
       const pending=d.bounce_blocked==="restart_unproven"?"Verifying update":
         d.needs_restart===false?"Update pending":"Update ready";
-      // The host is offered the restart itself while pages are all that hold it (#9048).
+      // The host is offered the restart itself while that is all that holds it (#9048).
       const offer=held&&d.can_start&&d.needs_restart===true;
       name(manualChecking?"Checking updates…":offer?"Restart now":pending,
            manualChecking?"Asking the host for a fresh check":detail);
@@ -150,7 +150,7 @@ JS = r"""(function(){
       detail=h?.detail||btn.title;
     }else if(d.state==="available"||d.state==="deferred"){
       const blockers={restart_unproven:"Checking update",not_wired:"Restart unavailable",
-        candidate_changed:"Checking newer update",no_candidate:"Checking update",uptime:"Installs in a moment",page_open:"Waiting for open pages",
+        candidate_changed:"Checking newer update",no_candidate:"Checking update",uptime:"Installs in a moment",grouped:"Waiting up to 30 min",page_open:"Waiting for open pages",
         prepare_refused:"Getting ready",prepare_busy:"Waiting for room",admission_busy:"Waiting for room",
         admission_changed:"Waiting for room",claim_refused:"Waiting to restart",preparation_stale:"Getting ready",
         settlement_pending:"Finishing update",bounce_error:"Retrying restart"};
@@ -168,6 +168,10 @@ JS = r"""(function(){
     if(line)line.hidden=true;
     const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }
+  window.scHostRestarting=()=>{
+    const d={...window.scUpdateSnapshot?.d,ok:true,state:"restarting",message:"Restarting. This page reconnects by itself."};
+    window.scUpdateSnapshot={at:Date.now(),d};show(d);
+  };
   async function load(){
     if(document.hidden||stalePage||loading)return;
     loading=true;
@@ -367,8 +371,8 @@ JS = r"""(function(){
     }catch(_){}
   };
   window.scRestoreScroll=()=>{
-    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"auto"});
-    restored=null;
+    const top=restored&&Number.isFinite(restored.scroll)?Math.max(0,restored.scroll):-1;
+    restored=null;if(top>=0){window.scrollTo({top,behavior:"auto"});window.scFollowScroll?.(top)}
   };
 })();
 """

@@ -20,6 +20,7 @@ FIRST = {
 }
 WAITING = {
     "uptime": "SmoothCast restarted a moment ago. The update installs in a couple of minutes.",
+    "grouped": "Updates install together, at most once every 30 minutes.",
     "prepare_refused": "Getting the update ready. This is retried automatically.",
     "prepare_busy": "Getting the update ready now that the room is free.",
     "page_open": "Waiting for open SmoothCast pages to close; installs after 1 hour without playback or transfers at the latest.",

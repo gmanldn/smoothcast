@@ -27,6 +27,7 @@ ALLOWED = {
      "sys.exit('PyGObject must be absent from the portable regression lane' "
      "if importlib.util.find_spec('gi') else 0)" + '"'),
     (".github/workflows/package.yml", "python -m venv --system-site-packages .packaging-venv"),
+    (".github/workflows/packaged-youtube-windows.yml", "python -m venv --system-site-packages .packaging-venv"),
 }
 GUARDED = ("packaging/SmoothCast.spec", "packaging/windows/Product.wxs",
            "scripts/build_release.py", "scripts/build_windows_msi.py",

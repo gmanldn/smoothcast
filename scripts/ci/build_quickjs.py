@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -36,10 +37,19 @@ def build(program: Path, licence: Path) -> None:
         with tarfile.open(archive) as files:
             files.extractall(temp, filter="data")
         folder = Path(temp) / f"quickjs-{lock['version']}"
+        name, options = "qjs", ["CONFIG_LTO="]
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": temp}
-        subprocess.run(["make", f"-j{os.cpu_count() or 1}", "CONFIG_LTO=", "qjs"], cwd=folder, env=env, check=True,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=900)
-        subprocess.run(["strip", "qjs"], cwd=folder, env=env, check=True, timeout=60)
-        shutil.copyfile(folder / "qjs", program)
+        if sys.platform == "win32":  # MSYS2's own make and compiler; no DLL of theirs is needed afterwards
+            name, options, env = "qjs.exe", ["CONFIG_WIN32=y", "CROSS_PREFIX=", "LDFLAGS=-static", *options], dict(os.environ)
+        subprocess.run([shutil.which("make") or "make", f"-j{os.cpu_count() or 1}", *options, name], cwd=folder, env=env,
+                       check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=900)
+        subprocess.run(["strip", name], cwd=folder, env=env, check=True, timeout=60)
+        shutil.copyfile(folder / name, program)
         shutil.copyfile(folder / "LICENSE", licence)
     program.chmod(0o755)
+
+
+if __name__ == "__main__":
+    target = Path(sys.argv[1])
+    target.mkdir(parents=True, exist_ok=True)
+    build(target / ("qjs.exe" if sys.platform == "win32" else "qjs"), target / "LICENSE")
