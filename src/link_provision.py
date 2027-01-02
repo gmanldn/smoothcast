@@ -48,7 +48,8 @@ _ADMIN_DIRS = link_tools.ADMIN_DIRS
 
 
 def _peer_tool(name: str) -> str | None:
-    return shutil.which(name) or link_tools.in_folders(name, _ADMIN_DIRS) or link_tools.own(name)
+    ours = link_tools.own(name) if name in link_tools.OURS_FIRST else None
+    return ours or shutil.which(name) or link_tools.in_folders(name, _ADMIN_DIRS) or link_tools.own(name)
 
 
 def interpreter() -> str:

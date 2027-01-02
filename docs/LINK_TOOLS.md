@@ -1,7 +1,8 @@
 # SmoothCast's own Linux download tools
 
-Magnet downloads on Linux need `aria2c`, `slirp4netns` and `bwrap`. SmoothCast uses the system's copy
-where there is one. A source install without them fetches ours (#9905). Packages get them from the
+Magnet downloads on Linux need `aria2c`, `slirp4netns` and `bwrap`. A source install uses the system's
+`aria2c` and `bwrap` where there are any, and fetches ours otherwise (#9905). For `slirp4netns` ours comes
+first, and the system's is used only where ours cannot be fetched. Packages get all three from the
 distribution instead.
 
 | What | Where |

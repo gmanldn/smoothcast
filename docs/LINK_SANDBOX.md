@@ -115,9 +115,11 @@ worker is required.
 SmoothCast sets this up by itself (`src/link_auto.py`), on Debian and other systems that allow it; on Ubuntu
 only the `.deb` can, see below. It runs beside the room, so it never delays the start, a cast or an update:
 
-- A source install uses the system's `aria2c`, `slirp4netns` and `bwrap`. Where one is missing it fetches
-  SmoothCast's own copy once ([LINK_TOOLS.md](LINK_TOOLS.md)). `nft`, `ip` and `unshare` must come from the
-  system: without one, downloads stay off and Settings names it.
+- A source install uses the system's `aria2c` and `bwrap`. Where one is missing it fetches SmoothCast's own
+  copy once ([LINK_TOOLS.md](LINK_TOOLS.md)). `nft`, `ip` and `unshare` must come from the system: without
+  one, downloads stay off and Settings names it.
+- SmoothCast's own `slirp4netns` comes first. Where it cannot be fetched the system's is used, and SmoothCast
+  asks again later. A worker that was set up with the system's moves to ours by itself, while nothing downloads.
 - Then it runs the attack test below. Downloads turn on only when the test passes.
 - It looks again every ten minutes and repairs what changed or went missing. After a failure it waits
   1 minute, 5 minutes, 30 minutes, 2 hours and then 6 hours, unless a program changes first.

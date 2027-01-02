@@ -90,7 +90,10 @@ def prepare_room(provider, *, metadata=False) -> tuple[bool, str]:
             "Using owner-configured link isolation.")
     with _LOCK:
         automatic = link_auto.wanted(provider.kinds)
-        if automatic and not link_tools.to_fetch() and not link_auto.lacking(provider):
+        # A worker that already runs with the system's slirp4netns goes on; Keeper moves it to ours.
+        ready = not link_tools.to_fetch() and (
+            not link_tools.awaited() or link_provision.is_peer_launcher(str(link_provision.wrapper_path())))
+        if automatic and ready and not link_auto.lacking(provider):
             ok, message = link_provision.install(peer=True)
             if ok:
                 ok, message = _qualify_builtin(provider, message, require_peer=True)

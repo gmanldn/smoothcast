@@ -9,7 +9,9 @@ import lzma
 import os
 import sys
 import time
+from types import SimpleNamespace
 
+import link_auto
 import link_diagnostics
 import link_provision
 import link_tools
@@ -46,6 +48,7 @@ def computer(monkeypatch, tmp_path):
     monkeypatch.setattr(link_provision, "_ADMIN_DIRS", ())
     monkeypatch.setattr(link_tools.shutil, "which", lambda _name: None)
     monkeypatch.setattr(link_tools, "_checked", {})
+    monkeypatch.setattr(link_tools, "_not_fetched", set(), raising=False)
     monkeypatch.setattr(link_tools.frozen_runtime, "is_frozen", lambda: False)
     return listed, web, opener
 
@@ -238,3 +241,98 @@ def test_the_start_file_names_our_copies_and_follows_their_version(computer, mon
     link_tools.fetch("slirp4netns", opener=opener)
     assert link_provision.default_launcher() == ""  # a new version has to pass the attack test again
     assert link_provision.install() == (True, str(wrapper)) and wrapper.read_text() != text
+
+
+@pytest.fixture
+def equipped(computer, monkeypatch, tmp_path):
+    """A computer with every system program. Returns its start file and the system's program of a name."""
+    _, _, opener = computer
+    config = tmp_path / "config"
+    folder = tmp_path / "usr-bin"
+    folder.mkdir()
+    for name in link_tools.PACKAGES:
+        (folder / name).write_bytes(b"the system's " + name.encode())
+        (folder / name).chmod(0o755)
+    monkeypatch.setattr(link_tools.shutil, "which", lambda name: str(folder / name) if name in link_tools.PACKAGES else None)
+    monkeypatch.setattr(link_tools.urllib.request, "urlopen", lambda request, timeout: opener(request.full_url, timeout))
+    monkeypatch.setattr(link_provision, "wrapper_path", lambda: config / "link-sandbox")
+    monkeypatch.setattr(link_provision.link_ubuntu_limit, "namespace_block", lambda: "")
+    monkeypatch.setattr(link_provision.link_ubuntu_limit, "helper", lambda *, peer: None)
+    monkeypatch.setattr(link_provision.os, "geteuid", lambda: os.getuid() or 1000)
+    monkeypatch.setattr(link_auto.paths, "config_dir", lambda: config)
+    monkeypatch.setattr(link_auto, "_state", {"state": "", "message": ""})
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    return config / "link-sandbox", lambda name: str(folder / name)
+
+
+def test_our_slirp4netns_comes_first_and_the_systems_other_programs_stay(computer, equipped):
+    _, web, _ = computer
+    wrapper, system = equipped
+    link_tools.fetch_missing()
+    assert [url.rsplit("/", 1)[1] for url in web["asked"]] == ["slirp4netns.xz"]
+    ours = link_tools.own("slirp4netns")
+    assert ours and link_tools.find("slirp4netns") == ours == link_provision._peer_tool("slirp4netns")
+    for name in ("aria2c", "bwrap"):
+        assert link_tools.find(name) == system(name) == link_provision._peer_tool(name)
+    assert link_provision.install(peer=True) == (True, str(wrapper))
+    assert wrapper.read_text().count("--own") == 1 and f"slirp4netns={row()['sha256']}={ours}" in wrapper.read_text()
+    link_tools.fetch_missing()
+    assert len(web["asked"]) == 1
+
+
+def test_without_internet_the_systems_slirp4netns_is_used(computer, equipped):
+    _, web, _ = computer
+    wrapper, system = equipped
+    web["body"] = OSError("offline")
+    link_tools.fetch_missing()  # asked for ours, and is no failure
+    assert len(web["asked"]) == 1 and link_tools.find("slirp4netns") == system("slirp4netns")
+    assert link_tools.missing() == [] == link_tools.to_fetch()
+    assert link_provision.install(peer=True) == (True, str(wrapper)) and "--own" not in wrapper.read_text()
+    assert link_provision.is_peer_launcher(str(wrapper))
+
+
+def test_a_worker_set_up_with_the_systems_slirp4netns_moves_to_ours_by_itself(computer, equipped, monkeypatch):
+    _, web, opener = computer
+    wrapper, _ = equipped
+    now, room, tests = [1000.0], SimpleNamespace(provider=None, downloading=False), []
+
+    def fresh():
+        ready = link_provision.is_peer_launcher(str(wrapper))
+        return SimpleNamespace(kinds=("magnet",), tools={"magnet": None}, search_curl="/usr/bin/curl",
+                               probe="/usr/bin/ffprobe", capabilities=lambda: {"magnet": ready})
+
+    def prepare(_provider):
+        tests.append(link_provision.install(peer=True)[0])
+        return tests[-1], ""
+    monkeypatch.setattr(link_auto.time, "monotonic", lambda: now[0])
+    assert link_provision.install(peer=True)[0]
+    before, room.provider = wrapper.read_text(), fresh()
+    keeper = link_auto.Keeper(lambda: room.provider, fresh, lambda: setattr(room, "provider", fresh()),
+                              lambda: room.downloading, prepare)
+
+    def unchanged():
+        return wrapper.read_text() == before and not tests and fresh().capabilities()["magnet"]
+    room.downloading = True
+    keeper.step()
+    assert unchanged() and web["asked"] == []  # a download that runs is left alone
+    room.downloading, good = False, web["body"]
+    web["body"] = OSError("offline")
+    keeper.step()
+    keeper.step()
+    assert unchanged() and len(web["asked"]) == 1 and link_auto.status()["state"] == "ready"
+    now[0], web["body"] = now[0] + 600, good
+
+    def begins(request, timeout):
+        room.downloading = True
+        return opener(request.full_url, timeout)
+    with monkeypatch.context() as patch:
+        patch.setattr(link_tools.urllib.request, "urlopen", begins)
+        keeper.step()
+    assert unchanged() and link_tools.own("slirp4netns") is None  # the download that began goes first
+    room.downloading = False
+    keeper.step()
+    assert tests == [True] and f"slirp4netns={row()['sha256']}=" in wrapper.read_text()
+    assert room.provider.capabilities()["magnet"] and link_auto.status()["state"] == "ready"
+    now[0] += 600
+    keeper.step()
+    assert tests == [True] and len(web["asked"]) == 3
