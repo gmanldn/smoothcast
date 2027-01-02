@@ -70,6 +70,13 @@ def test_the_tvs_bar_spans_the_film_and_can_be_dragged_past_what_is_encoded():
         service.close()
 
 
+def why(service) -> list[str]:
+    """The refusals in the daemon's and the stream server's own logs, without addresses."""
+    logs = [log for name in ("errors.log", "server.log") for log in service.sandbox.root.rglob(name)]
+    return [line.split(" ", 2)[-1][:160] for log in logs for line in log.read_text("utf-8", "replace").splitlines()
+            if '" 404' in line or "cast.playback_unconfirmed" in line or "did not confirm" in line]
+
+
 def test_a_skip_plays_on_a_tv_that_reads_the_first_segment_before_it_jumps():
     """A real TV read segment 0 of the new stream first, never got it and never played."""
     service = Service()
@@ -87,7 +94,7 @@ def test_a_skip_plays_on_a_tv_that_reads_the_first_segment_before_it_jumps():
         assert until(lambda: len(service.calls("LOAD")) == 2, LOAD_WAIT), service.failure()
         assert service.calls("LOAD")[1]["currentTime"] == pytest.approx(100.0, abs=1.0)
         assert until(lambda: tv_says(service)["playerState"] == "PLAYING", LOAD_WAIT), (
-            f"the TV never played after the skip; it read {tv.format_probes}", service.failure())
+            f"the TV never played after the skip; it read {tv.format_probes}; the app said {why(service)}")
         after = tv_says(service)
         assert after["media"]["duration"] == pytest.approx(LENGTH, abs=0.5)
         assert 99.0 <= after["currentTime"] <= 125.0
