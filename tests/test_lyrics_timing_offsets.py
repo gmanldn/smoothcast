@@ -1,7 +1,7 @@
 """Exact identity and durable manual correction policy; no audio or network."""
 import pytest
 
-import lyrics_sync as ly
+import lyrics_timing_offsets as ly
 
 RECORDING = "sha256:" + "a" * 64
 OTHER = "sha256:" + "b" * 64
