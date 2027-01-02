@@ -19,14 +19,18 @@ jobs:
           - {name: browser, browser: '1', tests: 'tests/test_major_browser_journeys_sign_ins.py tests/test_major_browser_journeys_find_online.py tests/test_major_browser_journeys_find_sections.py tests/test_major_browser_journeys_find.py tests/test_major_browser_journeys_update_search.py tests/test_major_browser_journeys_update_reload.py tests/test_major_browser_journeys_guest_daemon.py tests/test_major_browser_journeys_settings_restart.py tests/test_major_browser_journeys_draft_continuity.py tests/test_portal_https_browser.py'}
           - {name: node, browser: '', tests: 'tests/test_find*.py tests/test_pane_*.py tests/test_portal_link_clarity.py tests/test_portal_pane_contract.py tests/test_magnet_sources.py tests/test_headless_mesh_goodbye.py tests/test_privacy_modes.py tests/test_guest_upload_tidy.py'}
           - {name: before, old: '1', browser: '', tests: 'tests/test_room_sign_ins_restart.py'}
+          - {name: before-fixes, src: '491b5f6a5574e14c700c83c226b2b971aa21c790', browser: '', tests: 'tests/test_room_sign_ins.py'}
+          - {name: mutants, browser: '', tests: ''}
           - {name: ratchets, browser: '', tests: 'tests/test_ruff_baselines.py tests/test_import_budget.py tests/test_egress.py tests/test_control_group_coverage.py tests/test_complexity_budget.py tests/test_geometry_limits_documented.py tests/test_manual*.py tests/test_store.py tests/test_request_path_file_openers_ratchet.py tests/test_windows_portability_lint.py tests/test_error*.py tests/test_portal_page*.py tests/test_*ratchet*.py tests/test_*budget*.py tests/test_settings*.py'}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {fetch-depth: 0, ref: '491b5f6a5574e14c700c83c226b2b971aa21c790'}
+        with: {fetch-depth: 0, ref: '3583a71ae7efe54cde4ddeed7f982e152bda1af6'}
       - run: git rev-parse HEAD
       - if: matrix.old
         run: git checkout $(git merge-base HEAD origin/develop) -- src && git status --short | head -20
+      - if: matrix.src
+        run: git checkout ${{ matrix.src }} -- src && git status --short | head -20
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: '3.13'}
       - run: python -m pip install "setuptools>=77" "packaging>=24.2" wheel "pytest>=8,<10" playwright ruff -e ".[dev]"
@@ -34,6 +38,52 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
       - if: matrix.browser
         run: python -m playwright install --with-deps chromium
-      - env: {SMOOTHCAST_TEST_CONTEXT: '1', SMOOTHCAST_BROWSER_SMOKE: '${{ matrix.browser }}'}
+      - if: matrix.tests
+        env: {SMOOTHCAST_TEST_CONTEXT: '1', SMOOTHCAST_BROWSER_SMOKE: '${{ matrix.browser }}'}
         shell: bash
         run: python -m pytest -v -rs -p no:cacheprovider --tb=short -n 0 ${{ matrix.tests }}
+      - if: matrix.name == 'mutants'
+        env: {SMOOTHCAST_TEST_CONTEXT: '1'}
+        shell: python
+        run: |
+          import re, subprocess, sys
+          P, S, Q = "src/portal.py", "src/portal_sign_ins.py", "src/portal_superquiz_http.py"
+          LOCK = "with self._sign_ins_lock(), self._queue_command_lock, self._lock:"
+          M = [
+           ("lock in revoke_participant", P, LOCK, LOCK.replace("self._sign_ins_lock(), ", ""), 0),
+           ("lock in revoke_all", P, LOCK, LOCK.replace("self._sign_ins_lock(), ", ""), 1),
+           ("host computer in wake", S, "if one.is_host and not server.is_host_client(client):", "if False:", 0),
+           ("new token at exchange", S, "session.csrf, session.limited = secrets.token_urlsafe(24), False", "session.limited = False", 0),
+           ("file owner", S, "about.st_uid != user() or ", "", 0),
+           ("session limit", P, "if len(self._sessions) >= MAX_SESSIONS:\n                return False", "if False:\n                return False", 0),
+           ("upload rebind", S, "server.uploads.rebind_recovered_owner(token, fresh)", "pass", 0),
+           ("stream close", S, "server.mesh_feed.close_keys([key])", "pass", 0),
+           ("sync after save", S, "write_private_json_atomic(self.path, document)\n                store._fsync_dir(self.path.parent)", "write_private_json_atomic(self.path, document)", 0),
+           ("sync after delete", S, "        store._fsync_dir(self.path.parent)      # so", "        # so", 0),
+           ("only a changed name", P, " and participant.name != before:", ":", 0),
+           ("delay", S, "NAME_SECONDS = 5 ", "NAME_SECONDS = 0 ", 0),
+           ("exact quiz routes", Q, "return rest in _POSTS or (", "return True or (", 0),
+           ("quiz POST only", P, 'startswith("/superquiz/") and self.command == "POST":', 'startswith("/superquiz/"):', 0),
+           ("file size", S, "MAX_BYTES = 256", "MAX_BYTES = 128", 0),
+           ("name as saved", S, '"name": _saved_name(one.name)', '"name": one.name', 0),
+           ("none", S, "FORMAT = 1", "FORMAT = 1 ", 0),
+          ]
+          bad = 0
+          for name, path, old, new, nth in M:
+              text = open(path, encoding="utf-8").read()
+              at = [m.start() for m in re.finditer(re.escape(old), text)]
+              assert len(at) > nth, (name, len(at))
+              open(path, "w", encoding="utf-8").write(text[:at[nth]] + new + text[at[nth] + len(old):])
+              try:
+                  out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=no", "-n", "0", "-rf",
+                                        "tests/test_room_sign_ins.py"], capture_output=True, text=True, timeout=300)
+                  failed = sorted({re.sub(r"\\[.*| - .*", "", l.split("::")[1]) for l in out.stdout.splitlines() if l.startswith("FAILED")})
+                  tail = out.stdout.strip().splitlines()[-1]
+              except subprocess.TimeoutExpired:
+                  failed, tail = ["timeout"], "timeout"
+              finally:
+                  open(path, "w", encoding="utf-8").write(text)
+              ok = bool(failed) != (name == "none")
+              bad += not ok
+              print("MUTANT", "as expected" if ok else "SURVIVED", "|", name, "|", tail, "|", failed, flush=True)
+          sys.exit(bool(bad))
