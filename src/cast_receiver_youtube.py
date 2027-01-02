@@ -103,7 +103,7 @@ class CastReceiverYouTubeMixin(CastReceiverYouTubeReattachMixin):
             if cancel is not None and cancel.is_set():
                 return False
             self._left_youtube, self._left_for_file = self._youtube_session or self._left_youtube, False
-            self.retire()  # retire the local HLS generation; never STOP another app
+            self.retire("replaced")  # retire the local HLS generation; never STOP another app
             self._native_unconfirmed = True
             self._youtube_attempt = video
             self._youtube_buffering = self._youtube_sent = None

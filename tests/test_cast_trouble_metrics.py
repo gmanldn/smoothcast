@@ -259,3 +259,28 @@ def test_a_huge_lead_is_capped():
     session.observe_encoder(float("nan"), float("nan"))
     row = session.finish("stopped", now=2.0)
     assert row["buffer_lead_min_s"] == metrics.MAX_LEAD_S and row["encoder_slow_count"] == 0
+
+
+def test_the_real_watch_delivers_the_missed_answers(rig):
+    r = rig()
+    r.port.load("a.mp4")
+    url, events = "http://192.0.2.1/stream.m3u8", []
+    watch = receiver_watch.ReceiverWatch(events.append)
+    watch.on_sample = r.port.observe
+    watch.arm("a.mp4", generation=1, require_content_identity=True)
+    assert watch.bind_content(url, generation=1)
+
+    def answer(after, position):
+        r.now += after
+        watch.feed(None if position is None else {
+            "player_state": "PLAYING", "content_id": url, "current_time": position, "status_stamp": r.now})
+    answer(1, 1)
+    answer(1, None)
+    answer(2, 4)
+    for _ in range(receiver_watch.MISS_LIMIT):
+        answer(1, None)
+    assert [event.kind for event in events] == [receiver_watch.LOST]
+    r.port.settle("interrupted")
+    r.port.retire()
+    (row,) = r.records
+    assert (row["receiver_gap_count"], row["recovery_ms"], row["receiver_lost_count"]) == (2, 2000, 1)

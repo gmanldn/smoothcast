@@ -26,6 +26,11 @@ STATES = frozenset({"PLAYING", "BUFFERING", "PAUSED", "IDLE", "OFFLINE", "UNKNOW
 PROTOCOLS = frozenset({"cast", "dlna"})
 MODES = frozenset({"direct", "transcode", "dlna", "unknown"})
 STALL_S = 1.0  # a picture this far behind the clock, and staying there, has stopped and restarted
+LOAD_FAILURES = frozenset({"not_sent", "refused", "unreachable", "superseded"})
+MAX_LEAD_S = 3600.0
+# Since #10650. A record from an older version has none of these.
+COUNTERS = ("receiver_gap_count", "receiver_lost_count", "encoder_slow_count", "encoder_died_count")
+LEVELS = ("encoder_slowest_rate", "buffer_lead_min_s", "buffer_lead_at_stall_s")
 OUTCOMES = frozenset({"completed", "stopped", "replaced", "failed", "interrupted"})
 
 
@@ -50,6 +55,17 @@ class SessionMetrics:
         self._sample: tuple[int | float, float] | None = None  # (status stamp, position) last compared
         self._lag: float | None = None  # wall clock minus position while it plays steadily
         self._late: float | None = None  # a larger lag that the next sample must confirm
+        self.load_failure: str | None = None  # how far a LOAD that failed had got
+        self.settled: str | None = None  # the outcome its owner knows, before the stream is retired
+        self.encoder_died = False
+        self._missing_since: float | None = None  # the receiver has not answered since then
+        self._gaps = 0
+        self._longest_gap: float | None = None  # of the gaps it came back from
+        self._slow = False
+        self._slow_count = 0
+        self._slowest: float | None = None
+        self._lead_min: float | None = None
+        self._lead_at_stall: float | None = None
         self._seek_started: float | None = None
         self._seek_target: float | None = None  # in memory only; never serialized
         self._seek_latency_ms: list[float] = []
@@ -84,6 +100,35 @@ class SessionMetrics:
         self._last_state = state
         self._last_state_at = now
         return self._rebuffer_count > counted
+
+    def observe_contact(self, state: str, *, now: float) -> None:
+        """Count the times the receiver stopped answering; UNKNOWN proves neither."""
+        if state == "OFFLINE":
+            if self._missing_since is None:
+                self._missing_since = now
+                self._gaps += 1
+        elif state != "UNKNOWN" and self._missing_since is not None:
+            self._longest_gap = max(self._longest_gap or 0.0, now - self._missing_since)
+            self._missing_since = None
+
+    def observe_encoder(self, slow_rate: float | None, lead: float | None, *, stalled: bool = False) -> None:
+        """``slow_rate`` is None while the encoder keeps up, ``lead`` when it is not known.
+
+        Called with a status sample. The first buffer is always short, so nothing counts
+        before the picture plays."""
+        if not self._seen_playing:
+            return
+        slow = slow_rate is not None and math.isfinite(slow_rate)
+        if slow:
+            self._slow_count += not self._slow
+            self._slowest = min(slow_rate, self._slowest if self._slowest is not None else math.inf)
+        self._slow = slow
+        if lead is None or not math.isfinite(lead):
+            return
+        lead = min(max(0.0, lead), MAX_LEAD_S)
+        self._lead_min = lead if self._lead_min is None else min(lead, self._lead_min)
+        if stalled:
+            self._lead_at_stall = lead if self._lead_at_stall is None else min(lead, self._lead_at_stall)
 
     def forget_position(self) -> None:
         """A seek, pause or reported buffering: the next position starts a new comparison."""
@@ -136,6 +181,9 @@ class SessionMetrics:
         self.observe_state(self._last_state or "UNKNOWN", now=now)
         elapsed = max(0.0, now - self.started)
         denominator = self._playing_s + self._buffering_s
+
+        def rounded(value, digits):
+            return None if value is None else round(value, digits)
         return {
             "schema": SCHEMA_VERSION,
             "started_at": datetime.fromtimestamp(self.wall_time, timezone.utc).isoformat(),
@@ -151,7 +199,15 @@ class SessionMetrics:
             "stall_ratio": (round(self._buffering_s / denominator, 4) if denominator else None),
             "rebuffer_count": self._rebuffer_count,
             "seek_latency_ms": list(self._seek_latency_ms),
-            "recovery_ms": None,
+            "recovery_ms": None if self._longest_gap is None else round(self._longest_gap * 1000.0),
+            "load_failure": self.load_failure,
+            "receiver_gap_count": self._gaps,
+            "receiver_lost_count": int(self._missing_since is not None and outcome == "interrupted"),
+            "encoder_slow_count": self._slow_count,
+            "encoder_slowest_rate": rounded(self._slowest, 2),
+            "encoder_died_count": int(self.encoder_died),
+            "buffer_lead_min_s": rounded(self._lead_min, 1),
+            "buffer_lead_at_stall_s": rounded(self._lead_at_stall, 1),
             "cpu_peak_percent": None,
             "rss_peak_bytes": None,
             "disk_written_bytes": None,
@@ -176,13 +232,19 @@ def _safe_summary(value: object) -> dict | None:
         "rss_peak_bytes", "disk_written_bytes", "orphan_processes",
     )
     safe = {key: value.get(key) for key in fields}
+    added = {key: value[key] for key in ("load_failure", *COUNTERS, *LEVELS) if key in value}
+    safe.update(added)
     try:
         started = datetime.fromisoformat(str(safe["started_at"]).replace("Z", "+00:00"))
         if started.tzinfo is None:
             return None
         if not isinstance(safe["encoder"], str) or safe["encoder"] not in {"software", "hardware", "unknown"}:
             safe["encoder"] = "unknown"
-        for key in ("duration_ms", "playing_ms", "buffering_ms", "rebuffer_count"):
+        failure = added.get("load_failure")
+        if failure is not None and (not isinstance(failure, str) or failure not in LOAD_FAILURES):
+            return None
+        for key in ("duration_ms", "playing_ms", "buffering_ms", "rebuffer_count",
+                    *(key for key in COUNTERS if key in added)):
             number = safe[key]
             if isinstance(number, bool) or not isinstance(number, int) or number < 0:
                 return None
@@ -197,10 +259,10 @@ def _safe_summary(value: object) -> dict | None:
                 isinstance(ratio, bool) or not isinstance(ratio, (int, float))
                 or not 0.0 <= ratio <= 1.0):
             return None
-        cpu = safe["cpu_peak_percent"]
-        if cpu is not None and (
-                isinstance(cpu, bool) or not isinstance(cpu, (int, float)) or not math.isfinite(cpu) or cpu < 0):
-            return None
+        for level in (safe["cpu_peak_percent"], *(added.get(key) for key in LEVELS)):
+            if level is not None and (isinstance(level, bool) or not isinstance(level, (int, float))
+                                      or not math.isfinite(level) or level < 0):
+                return None
         samples = safe["seek_latency_ms"]
         if not isinstance(samples, list) or len(samples) > 20 or any(
                 isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item) or item < 0

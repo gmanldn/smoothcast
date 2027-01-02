@@ -122,6 +122,14 @@ class PaceWatch:
                     "lighter": lighter,
                     "can_step_down": can_step and not lighter}
 
+    def slow_rate(self, session) -> float | None:
+        """The measured rate while ``session`` converts slower than playback, else None (#10650)."""
+        with self._lock:
+            current = self._current
+            if current is None or current[0] is not session or not self._fresh() or not current[2].slow():
+                return None
+            return current[2].rate()
+
     def step_down(self, media: str, *, require_slow: bool = False) -> bool:
         """Remember the lighter picture, once; automatic requests need current evidence."""
         with self._lock:

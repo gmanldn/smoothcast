@@ -162,6 +162,10 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             self._ran_out = event.ran_out
             how = ("failed" if event.kind == receiver_watch.FAILED and not event.tv_away
                    else "stopped" if event.stopped_at_receiver else "ended")
+            getattr(port, "settle", lambda _outcome: None)(
+                "completed" if event.kind == receiver_watch.FINISHED else
+                "failed" if event.kind == receiver_watch.FAILED and not event.tv_away else
+                "stopped" if event.stopped_at_receiver else "interrupted")
             failure = ("" if event.kind == receiver_watch.FINISHED
                        else event.detail or "The receiver stopped playing.")
             if self._outcome_locked(port, how, failure, getattr(port, "position", lambda: None)() if cut is None else cut,

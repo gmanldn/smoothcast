@@ -288,7 +288,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def _load_entry(self, media, start, *, guarded=False, guard=None) -> bool:
         source = None
         attempt = None
-        accepted = self.load_unreachable = self._load_superseded = False
+        accepted = self.load_unreachable = self._load_superseded = self._load_offered = False
         self.load_refusal = ""
         try:
             if self._reservation is not None and (guarded or native_youtube.video_id(media) is not None):
@@ -344,6 +344,10 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 # A refused preparation must not finish the previous stream's
                 # record, or count an already adopted attempt a second time.
                 if not active_attempt:
+                    if not interrupted:
+                        attempt.load_failure = ("unreachable" if self.load_unreachable
+                                                else "superseded" if self._load_superseded
+                                                else "refused" if self._load_offered else "not_sent")
                     self._finish_metrics(attempt, "interrupted" if interrupted else "failed")
             self._loaded.set()
 
@@ -493,7 +497,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if cancel is not None:
                 withdrawn_stop.track(session, self._offered)
             if self.on_encoder_death is not None:
-                session.on_encoder_death = functools.partial(self.on_encoder_death, media)
+                session.on_encoder_death = functools.partial(self._encoder_died, attempt, self.on_encoder_death, media)
             if mesh_source is not None and self.on_source_lost is not None:
                 mesh_source.on_lost = functools.partial(self.on_source_lost, media)
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
@@ -557,14 +561,26 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         return True
 
     def _finish_metrics(self, metrics, outcome: str) -> None:
-        """Write one privacy-safe session record (#5601); a failed write never matters."""
+        """Write one privacy-safe session record (#5601); a failed write never matters.
+        What its owner settled wins: retiring a stream says nothing about how it ended."""
         if metrics is None:
             return
         try:
-            reliability_metrics.append(metrics.finish(outcome, now=self._metrics_clock()))
+            reliability_metrics.append(metrics.finish(metrics.settled or outcome, now=self._metrics_clock()))
         except Exception:  # noqa: BLE001 - telemetry must never break playback
             error_log.log_throttled("Headless session record failed", "Headless session record could not be written",
                                     code="cast.backend_failure")
+
+    def settle(self, outcome: str) -> None:
+        """The owner knows how the current stream ended; its record is written when it is retired."""
+        metrics = self._metrics
+        if metrics is not None:
+            metrics.settled = outcome
+
+    @staticmethod
+    def _encoder_died(attempt, report, media: str) -> None:
+        attempt.encoder_died = True
+        report(media)
 
     def _command(self, *args: str) -> bool:
         # A timeout is not permission to send to an unsettled receiver.
@@ -648,6 +664,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         """Read now for ``PlaybackFeed`` (#10113): an unfinished local transcode only."""
         with self._lock:
             session = self._session if self._loaded.is_set() else None
+        return self._buffer_ahead(session)
+
+    def _buffer_ahead(self, session) -> float | None:
         if getattr(getattr(session, "state", None), "mode", None) != "transcode":
             return None
         progress = session.progress()
@@ -659,7 +678,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         if active:
             self._follow_youtube(info)
         self._note_audio(info)
-        metrics = self._metrics
+        metrics, session = self._metrics, self._session  # no port lock: a sample arrives under the watch's own
+        if metrics is not None:
+            metrics.observe_contact(castctl.player_state(info), now=self._metrics_clock())
         if active and metrics is not None:
             report, rate = info or {}, (info or {}).get("playback_rate")
             # Do not carry a normal-speed baseline across another playback rate.
@@ -667,8 +688,14 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if not normal_rate:
                 metrics.forget_position()
             stamp = report.get("status_stamp") if normal_rate else None
-            if metrics.observe_state(castctl.player_state(info), now=self._metrics_clock(),
-                                     position=report.get("current_time"), stamp=stamp):
+            stalled = metrics.observe_state(castctl.player_state(info), now=self._metrics_clock(),
+                                            position=report.get("current_time"), stamp=stamp)
+            try:  # both are values the encoder's own samplers cached: no I/O here
+                metrics.observe_encoder(self.pace.slow_rate(session), self._buffer_ahead(session), stalled=stalled)
+            except Exception:  # noqa: BLE001 - telemetry must never break playback
+                error_log.log_throttled("cast-trouble-sample", "Encoder progress could not be read for the session record",
+                                        code="cast.backend_failure")
+            if stalled:
                 # The time of each stall, to compare with what people in the room saw.
                 error_log.log("The TV stopped to buffer during playback "
                               f"(it reported {castctl.player_state(info).lower()}).")
@@ -773,7 +800,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         """Connect (once) and return the device name, for status subscription before a LOAD."""
         return self._connect()
 
-    def retire(self) -> None:
+    def retire(self, outcome: str = "completed") -> None:
         """Retire the local stream after the receiver reported the item over (finished,
         failed, gone). Sends nothing to the receiver: after a confirmed IDLE another app
         may already be playing, so the desktop never stops then either."""
@@ -784,7 +811,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             self._loaded_media = None
             self._youtube_item = self._youtube_session = None
             self.clock.clear()
-        self._finish_metrics(metrics, "completed")
+        self._finish_metrics(metrics, outcome)
         try:
             if session is not None:
                 self._stop_session(session, send_stop=False)
@@ -880,7 +907,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def close_idle(self) -> None:
         """Release an idle target without STOPping another sender's media."""
         self._late.cancel()
-        self.retire()
+        self.retire("interrupted")
         backend, self._backend = self._backend, None
         if backend is not None:
             if not self._passive:  # a passive observer never installed the process-wide helper
