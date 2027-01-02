@@ -9,7 +9,12 @@ const PAGE_BUILD="__SC_BUILD__",PAGE_PANES=__SC_PANES__,CLIENT_SCHEMA=Number("__
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
 let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
+  const refusal=arguments[0],path=arguments[1];
+  if(path&&typeof noteLostPress==="function")noteLostPress(path); // first: the page's own request may have been refused a moment earlier
   if(stalePage)return;
+  // #8352: a refused request can be the first news of an update. It names the changed panes too.
+  // Something unsent holds the refresh back, and then the person is told so below.
+  if(refusal&&typeof paneUnchanged==="function"&&paneUnchanged(refusal)&&!reloadBlocked()){rollSilently();return}
   stalePage=true;
   const queueEntry=document.getElementById("openUploadEntry");
   if(queueEntry)queueEntry.disabled=true;
@@ -40,10 +45,15 @@ function retainedLocalFile(){
 function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
 function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function reloadWithGrace(){
+  const samePane=arguments[0]===true;
   window.scSaveDrafts?.(true);
   // Keep the current document visible until navigation actually starts.
   // The new document masks only a genuinely slow readiness wait.
-  try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
+  // A refresh that was held up must not lend its "same pane" to a later one: it is dated, and removed here.
+  try{
+    if(samePane)sessionStorage.setItem("sc_same_pane","at:"+Date.now());else sessionStorage.removeItem?.("sc_same_pane");
+    sessionStorage.setItem("sc_silent_roll","1");
+  }catch(_){}
   location.reload();
 }
 function flipForward(){
@@ -58,6 +68,7 @@ window.scRequestPageReload=()=>{
 };
 document.getElementById("reloadNow")?.addEventListener("click",window.scRequestPageReload);
 @@PANE_FINGERPRINT_JS@@
+@@REFRESH_CARRY_JS@@
 let silentRoll=false;
 function rollSilently(){
   if(silentRoll||stalePage)return;silentRoll=true;
@@ -67,7 +78,7 @@ function rollSilently(){
     if(stalePage)return true;
     if(reloadBlocked())return false;
     rolled=true;
-    reloadWithGrace();return true;
+    reloadWithGrace(true);return true;
   };
   if(!tryRoll()){
     const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000);
@@ -134,6 +145,8 @@ async function post(path,body,repeat=false,signal=null){
   // A missing action response must not indefinitely block every room control.
   const joining=path==="/api/login";
   const updating=path==="/api/update";
+  // Asked now: once a refresh has begun, the browser no longer counts the press that came before it (#8352).
+  const pressed=typeof navigator==="undefined"||navigator.userActivation?.isActive!==false;
   const updateSession=updating?csrf:null;
   // Every acquisition mutation, including future action subroutes, must settle.
   const acquisition=path==="/api/link-jobs"||path.startsWith("/api/link-jobs/");
@@ -143,7 +156,7 @@ async function post(path,body,repeat=false,signal=null){
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller||signal?{signal:(controller||{signal}).signal}:{})});
     const d=await r.json();
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
-    if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
+    if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice(d,pressed&&path);throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
     // Never replay an action here: recover the room and let the person decide to repeat it.
     // A dead session refuses a change with 403 (and some routes with 401).
@@ -182,7 +195,7 @@ async function postMagnetStream(body,signal,onSource,repeat=false){
   if(!response.ok){
     let data={};
     try{data=await response.json()}catch(_){}
-    if(data.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice();throw Error(STALE_PAGE_COPY)}
+    if(data.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice(data);throw Error(STALE_PAGE_COPY)}
     if(response.status===429){const seconds=retryAfterSeconds(response);rateDelayUntil=Date.now()+seconds*1000;throw Error("Too many requests at once. "+waitCopy(seconds))}
     throw Object.assign(Error(data.error||FAILED_REQUEST_COPY),{status:response.status});
   }
@@ -1358,6 +1371,8 @@ function makeRoomEvents(env){
   function start(){
     if(!env.EventSource||source||retry!==null||!env.canRun())return;
     const es=new env.EventSource("/api/events");source=es;last=env.now();
+    // Said once, as an update closes the room: an expected gap, not a fault (#8352).
+    es.addEventListener("restarting",()=>{if(source===es)env.restarting?.()});
     es.addEventListener("state",e=>{
       if(source!==es||!env.canRun())return;
       let d;try{d=JSON.parse(e.data)}catch(_){return}
@@ -1376,7 +1391,7 @@ const roomEvents=makeRoomEvents({
   EventSource:typeof EventSource==="function"?EventSource:null,
   apply:d=>applyStatus(d),
   canRun:()=>!!csrf&&!stalePage&&!document.hidden,
-  fallback:()=>scheduleRefresh(),
+  fallback:()=>scheduleRefresh(),restarting:()=>window.scHostRestarting?.(),
   setTimeout:(f,ms)=>setTimeout(f,ms),clearTimeout:id=>clearTimeout(id),
   setInterval:(f,ms)=>setInterval(f,ms),clearInterval:id=>clearInterval(id),
   now:()=>Date.now()
@@ -1432,6 +1447,7 @@ function showJoinedRoom(){
   if(entering&&!(restored&&$("openLocal")?.contains?.(document.activeElement))&&!location.hash)$("homeHeading").focus({preventScroll:true});
   window.scRestoreDrafts?.();
   window.scResumeFind?.();
+  window.scSayLostPress?.();
   if(window.scBootReady)window.scBootReady();
 }
 const linkForm=$("linkForm");
@@ -6329,6 +6345,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
 from portal_pane_fingerprint_js import SCRIPT as PANE_FINGERPRINT_JS
 
 JS = JS.replace("@@PANE_FINGERPRINT_JS@@\n", PANE_FINGERPRINT_JS, 1)  # #8237
+
+from portal_page_refresh_carry_js import SCRIPT as REFRESH_CARRY_JS
+
+JS = JS.replace("@@REFRESH_CARRY_JS@@\n", REFRESH_CARRY_JS, 1)  # #8352
 
 from portal_page_build_js import SCRIPT as PAGE_BUILD_JS
 
