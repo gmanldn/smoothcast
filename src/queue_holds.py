@@ -20,3 +20,20 @@ def held_items(checkpoint: Path) -> tuple[str, ...] | None:
         return tuple(saved.items)
     recorded = room_journal.peek_items(checkpoint.with_name(room_journal.JOURNAL_NAME))
     return None if recorded is None else (*saved.items, *recorded)
+
+
+def saved_queue(checkpoint: Path) -> tuple[room_checkpoint.LoadResult, bool]:
+    """The saved room with its real queue, and whether that queue may be out of date (#10315).
+
+    Reads beside the journal's writer without changing anything. When the journal cannot
+    be trusted the saved copy's older queue is returned and the second value is True.
+    """
+    doubtful = False
+
+    def recorded() -> list[str] | None:
+        nonlocal doubtful
+        items = room_journal.peek_items(checkpoint.with_name(room_journal.JOURNAL_NAME))
+        doubtful = items is None
+        return items
+
+    return room_checkpoint.load_checkpoint(checkpoint, journal=recorded), doubtful

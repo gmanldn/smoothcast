@@ -54,3 +54,8 @@ def test_script_is_valid_javascript(tmp_path):
     path.write_text(script, encoding="utf-8")
     done = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def test_the_out_of_date_notice_is_shown_above_the_downloads():
+    own = panel.panel_html()
+    assert own.index("files.replaceChildren(...Object.keys") < own.index("if(d.notice)files.prepend(item(d.notice))")

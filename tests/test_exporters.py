@@ -130,3 +130,50 @@ def test_export_write_leaves_no_temp_and_failure_keeps_old_file(tmp_path, monkey
         exporters.export(tmp_path, config={}, queue=["/m/other.mp4"])
     assert (tmp_path / "queue.m3u8").read_bytes() == old
     assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+
+
+@pytest.fixture
+def journaled_room(tmp_path, monkeypatch):
+    """A saved copy listing one film while the room's journal already holds two."""
+    import paths
+    import room_checkpoint
+    import room_journal
+    import room_store
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "xdg"))
+    config_dir = paths.config_dir()
+    config_dir.mkdir(parents=True)
+    films = [tmp_path / name for name in ("saved.mkv", "later.mkv")]
+    journal = room_journal.RoomJournal(config_dir / room_journal.JOURNAL_NAME)
+    for seq, film in enumerate(films, 1):
+        film.write_bytes(b"x")
+        assert journal.append(room_store.Event(seq, room_store.ADD, str(film), film.stem, -1), f"k{seq}")
+    room_checkpoint.write_checkpoint(config_dir / "room-checkpoint.json", [str(films[0])], journaled=True)
+    return journal.path, [str(film) for film in films]
+
+
+def test_exports_hold_the_queue_the_room_journal_is_ahead_with(journaled_room, tmp_path, capsys):
+    path, films = journaled_room
+    before = path.read_bytes()
+    assert json.loads(exporters.local_bundle()["rooms.json"])["rooms"][0]["queue"] == films
+    assert exporters.queue_notice() == ""
+    assert exporters.main(["--to", str(tmp_path / "out")]) == 0
+    assert exporters.read_m3u8(tmp_path / "out/queue.m3u8") == films
+    assert capsys.readouterr().err == ""
+    assert path.read_bytes() == before  # the room may be writing it: an export only reads
+
+
+def test_an_export_says_when_the_journal_cannot_be_trusted(journaled_room, tmp_path, capsys):
+    path, films = journaled_room
+    path.write_bytes(b"not a journal")
+    assert json.loads(exporters.local_bundle()["rooms.json"])["rooms"][0]["queue"] == films[:1]
+    assert "may be out of date" in exporters.queue_notice()
+    assert exporters.main(["--to", str(tmp_path / "out")]) == 0
+    assert "may be out of date" in capsys.readouterr().err
+    assert path.read_bytes() == b"not a journal"
+
+
+def test_an_export_says_when_the_saved_queue_is_unreadable(journaled_room):
+    path, _films = journaled_room
+    path.with_name("room-checkpoint.json").write_text("{", encoding="utf-8")
+    assert "queue is not in this export" in exporters.queue_notice()
