@@ -1,0 +1,54 @@
+# The code that talks to or watches the TV, and the tests that belong to it (#10658).
+# A PR that changes a file matching a line below runs every test listed here before it
+# merges: scripts/ci/pr_tv_tests.py in .github/workflows/pr-identity.yml. One path per line;
+# lines under tests/ are the tests, the others may use *. Keep the whole run under a minute.
+fakecast/*
+src/cast_connect_retry.py
+src/cast_receiver_*.py
+src/cast_reconnect_backoff.py
+src/castctl.py
+src/dlna.py
+src/dlna_receiver_port.py
+src/headless_external.py
+src/headless_owner.py
+src/headless_owner_status.py
+src/headless_pace.py
+src/headless_youtube_reattach.py
+src/native_youtube.py
+src/playback_state.py
+src/progress_model.py
+src/pychromecast_backend.py
+src/receiver_*.py
+src/youtube_playhead.py
+scripts/ci/pr_tv_tests.py
+
+tests/test_cast_load_unreachable.py
+tests/test_cast_receiver_port_failed_handoff.py
+tests/test_cast_receiver_port_metrics.py
+tests/test_cast_receiver_port_ordering.py
+tests/test_cast_receiver_port_quality.py
+tests/test_cast_receiver_port_seek_window.py
+tests/test_cast_receiver_port_switch.py
+tests/test_dlna_receiver_port.py
+tests/test_encode_pace.py
+tests/test_headless_external.py
+tests/test_headless_owner.py
+tests/test_headless_playback_feed.py
+tests/test_headless_rebuffer_regression.py
+tests/test_headless_stop_reaches_receiver.py
+tests/test_headless_takeover.py
+tests/test_pychromecast_backend.py
+tests/test_queue_advance_guard.py
+tests/test_receiver_clock_identity.py
+tests/test_receiver_status_supervised.py
+tests/test_receiver_watch.py
+tests/test_resume_timeline_redelivery.py
+tests/test_retired_receiver_feed.py
+tests/test_ring1_cast_load_identity.py
+tests/test_ring1_native_youtube.py
+tests/test_sc_core_steps_status_supervision.py
+tests/test_tv_quiet_end.py
+tests/test_tv_stall_telemetry.py
+tests/test_virtual_cast_empty_status.py
+tests/test_virtual_receiver_status_sequences.py
+tests/test_youtube_restart_reattach.py

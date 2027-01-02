@@ -228,6 +228,9 @@ have no network).
   180 s for a permit, in the same FIFO, on top of its run budget; then it reports UNVERIFIED as before.
   The ship lease keeps beating meanwhile. The permit is never bypassed and other ship steps do not
   wait longer.
+- A PR that touches the code that talks to or watches the TV also runs the tests in
+  `tests/tv_tests.txt` inside the hosted "Debt ratchets" job (`scripts/ci/pr_tv_tests.py`). Add new
+  receiver code and its tests to that list.
 - Edit the plugin logic only in `scripts/ci/pytest_permit.py`; keep the root `conftest.py`
   static, because any conftest change makes `impact_select` run the full suite.
 

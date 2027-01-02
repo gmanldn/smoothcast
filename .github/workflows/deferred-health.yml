@@ -1,9 +1,10 @@
 name: Deferred develop health
 
 # Consolidate rapid agent commits into one bounded, headless daily health check.
-# GitHub schedules load this workflow from the default branch (main);
+# GitHub schedules load this workflow from the default branch (develop);
 # the checked-out source is explicitly the *latest develop* revision.
-# It becomes active after the owner manually merges this workflow into main.
+# A red or missing CI verdict ends the job red but never skips the tests (#10658):
+# full runs are dispatched by hand, so most days no verdict exists for the newest commit.
 on:
   schedule:
     - cron: '37 3 * * *'
@@ -85,16 +86,24 @@ jobs:
             --runs-tsv "$RUNNER_TEMP/develop-runs.tsv" \
             >> "$GITHUB_STEP_SUMMARY"
       - name: Install headless diagnostics
+        id: install
+        if: ${{ !cancelled() }}
         run: python -m pip install -e '.[dev]'
       - name: Fast static safeguards
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           python -m compileall -q src scripts setup tests
           ruff check src scripts setup tests smoothcast setup.py
       - name: Outcome scoreboard is current
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python3 scripts/ci/render_scoreboard.py --check
       - name: Representative security and reliability regressions
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: >-
           python -m pytest -q
+          tests/test_tv_quiet_end.py
+          tests/test_receiver_watch.py
+          tests/test_pychromecast_backend.py
           tests/test_portal_commands.py
           tests/test_mesh_file_wire_bounds.py
           tests/test_chrome_ingress_session.py
