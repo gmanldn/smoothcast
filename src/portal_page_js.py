@@ -546,7 +546,7 @@ function renderNowIdentity(s,titleCopy){
   }
   if(summary){const value=parts.join(" · ");if(summary.textContent!==value)summary.textContent=value;summary.hidden=!value}
   const linkBox=$("nowLinks"),links=[];
-  if(linkBox&&s.active&&s.v!==1){
+  if(linkBox&&s.active){
     for(const item of (Array.isArray(s.industry_links)?s.industry_links:[]).slice(0,4)){
       if(!item||typeof item.href!=="string")continue;
       const ok=(item.label==="IMDb"&&/^https:\/\/www\.imdb\.com\/title\/tt[0-9]{7,10}\/$/.test(item.href))||
@@ -577,7 +577,9 @@ function renderNowIdentity(s,titleCopy){
   if(linkBox){const signature=JSON.stringify(links);if(linkBox.dataset.signature!==signature){linkBox.dataset.signature=signature;
     linkBox.replaceChildren(...links.map(item=>{const a=document.createElement("a");a.textContent=item.label+" ↗";a.href=item.href;a.target="_blank";
       a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title=item.search?"Search the catalogue in a new tab (match not yet verified)":"Open verified "+item.label+" information in a new tab";return a}))}
-    linkBox.hidden=!links.length}
+    // The last known picture (v 1) only keeps the row's height: the real links arrive without a jump.
+    const waiting=s.v===1&&links.length>0;
+    linkBox.hidden=waiting||!links.length;if(waiting)linkBox.dataset.waiting="1";else delete linkBox.dataset.waiting}
   const detailNode=$("nowDetails"),description=s.active&&s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
   const synopsis=$("nowSynopsis"),synopsisText=description.slice(0,500);
   if(synopsis){if(synopsis.textContent!==synopsisText)synopsis.textContent=synopsisText;synopsis.hidden=!synopsisText}
