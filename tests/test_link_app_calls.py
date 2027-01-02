@@ -274,6 +274,8 @@ def changed(call, old, *new):
     # ffprobe: another program's output file, a filter, a network address, a name that reads as an option.
     [*PROBE[:1], "-o", "/stage/o", *PROBE[1:]], [*PROBE[:-1], "-f", "lavfi", PROBE[-1]], [*PROBE[:-1], "-i"],
     [*PROBE[:-1], "https://example.org/"], [PROBE[0], *PROBE[3:]], changed(PROBE, "file,pipe", "file,http,tcp"),
+    changed(PROBE, links.MEDIA_FORMATS, links.MEDIA_FORMATS + ",hls"), changed(PROBE, links.MEDIA_FORMATS, "concat"),
+    [*PROBE[:PROBE.index("-format_whitelist")], *PROBE[PROBE.index("-format_whitelist") + 2:]],
     [PROBE[0], "-version", "-i"], PROBE[:-1], [PROBE[0]],
     # yt-dlp: each of those orders first, in the middle, last, and after the options end.
     *([*call[:at], *words, *call[at:]] for call in (SEARCH, VIDEO, FILM, LIMITED) for words in YT_ORDERS

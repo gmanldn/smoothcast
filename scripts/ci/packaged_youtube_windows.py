@@ -27,7 +27,7 @@ import packaged_youtube
 from packaged_youtube import need, wait
 
 STEPS = ("plain_install_brings_everything", "ready_without_setup", "search_finds_the_film", "cancel_ends_everything",
-         "pasted_link_reaches_up_next", "magnets_are_not_offered", "another_account_reads_nothing")
+         "pasted_link_reaches_up_next", "the_last_check_knows_films", "magnets_are_not_offered", "another_account_reads_nothing")
 
 
 class Room(packaged_youtube.Room):
@@ -89,6 +89,9 @@ class Check(packaged_youtube.Check):
         done = subprocess.run([str(self.app / "ffmpeg" / f"{program}.exe"), *args], capture_output=True, text=True, timeout=60, check=False)
         need(done.returncode == 0, done.stderr[-400:])
         return done.stdout
+
+    def worker(self) -> tuple[Path, Path]:
+        return self.app / "link-sandbox.exe", self.app / "ffmpeg" / "ffprobe.exe"
 
     def images(self) -> list[str]:
         done = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=60, check=False)

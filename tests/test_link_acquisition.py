@@ -381,6 +381,7 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
     def fake_probe(command, cancel, **kwargs):
         assert command[:2] == [provider.launcher, provider.probe]
         assert command[command.index("-protocol_whitelist") + 1] == "file,pipe"
+        assert command[command.index("-format_whitelist") + 1] == acquisition.MEDIA_FORMATS
         assert kwargs["timeout"] == 30
         return SimpleNamespace(returncode=0, stdout='{"streams": [{"codec_type": "video"}]}')
 

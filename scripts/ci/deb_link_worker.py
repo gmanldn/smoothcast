@@ -103,7 +103,7 @@ def local_calls(folder: Path) -> list[list[str]]:
              f"--dht-file-path={folder}/dht.dat", "--allow-overwrite=false", "--auto-file-renaming=false",
              f"--dir={folder}", "--select-file=1", "--check-integrity=true", "--", f"{folder}/tone.torrent"],
             ["/usr/bin/ffprobe", "-max_alloc", "268435456", "-v", "error", "-protocol_whitelist", "file,pipe",
-             "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", f"{folder}/tone.wav"]]
+             "-format_whitelist", "mov,matroska,webm,avi,mpegts,mp3,aac,flac,ogg,wav", "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", f"{folder}/tone.wav"]]
 
 
 class LinkWorker:

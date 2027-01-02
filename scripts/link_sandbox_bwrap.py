@@ -121,6 +121,7 @@ APP_CALLS = {  # tool: ({option: form of its value, "" for none}, form of the on
     }, "https://.+"),
     "/usr/bin/ffprobe": ({
         "-max_alloc": NUMBER, "-v": "error", "-protocol_whitelist": "file,pipe",
+        "-format_whitelist": "mov,matroska,webm,avi,mpegts,mp3,aac,flac,ogg,wav",
         "-show_entries": "stream=codec_type,nb_frames,start_time", "-of": "json",
     }, "(?s:/.+)"),
 }
