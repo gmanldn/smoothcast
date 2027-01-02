@@ -53,7 +53,8 @@ streams per node run at once (**503** beyond).
 `GET /mesh/subtitles/<content_key>/<id>` sends one unchanged. Only addresses of
 computers now in the mesh get an answer; everything else is the same **404**, and
 **429** asks for a pause. No file name or path is sent, and a request is never
-forwarded. The receiving node checks the text and rewrites it as UTF-8 before use.
+forwarded. The receiving node rewrites the text as UTF-8 before use. It refuses a
+file that does not begin like its kind, and leaves out fonts and pictures packed into `.ass`.
 A node without this route answers 404, which means "no extra subtitles".
 
 ## Evolving the protocol
