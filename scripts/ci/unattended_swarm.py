@@ -141,21 +141,21 @@ for name, ask in (("stage", lambda: a._verify_stage(stage, tip, subprocess.run))
 class Source(Unattended):
     """A source install in a profile of its own, updated by its own updater."""
 
-    def __init__(self, work: Path, swarm: Swarm, commit: str):
+    def __init__(self, work: Path, swarm: Swarm, older: str, commit: str):
         self.installed = work / "opt" / "smoothcast"
         super().__init__(str(self.installed / "sc.py"), swarm)
         self.commit = commit
         config = self.sandbox.root / "config" / self.folder / "config.json"
         config.write_text(json.dumps({**json.loads(config.read_text(encoding="utf-8")),
                                       "auto_update_installed": True}), encoding="utf-8")
-        # The one thing that is ours: a repository in which develop already ends with this commit. The updater
+        # The one thing that is ours: a repository in which develop moves when the proof says so. The updater
         # ignores Git's own settings, so a stand-in for git answers for that address. All the rest is real.
-        official, ours = "https://github.com/gmanldn/smoothcast.git", work / "develop.git"
-        self.run("/usr/bin/git", "clone", "-q", "--bare", "--no-tags", str(ROOT), str(ours))
-        self.run("/usr/bin/git", "-C", str(ours), "update-ref", "refs/heads/develop", commit)
+        official, self.develop = "https://github.com/gmanldn/smoothcast.git", work / "develop.git"
+        self.run("/usr/bin/git", "clone", "-q", "--bare", "--no-tags", str(ROOT), str(self.develop))
+        self.publish(older)
         shim = work / "bin" / "git"
         shim.parent.mkdir(parents=True)
-        shim.write_text(f'#!/bin/sh\nexec /usr/bin/git -c url.file://{ours}.insteadOf={official} "$@"\n', encoding="utf-8")
+        shim.write_text(f'#!/bin/sh\nexec /usr/bin/git -c url.file://{self.develop}.insteadOf={official} "$@"\n', encoding="utf-8")
         shim.chmod(0o755)
         self.env.pop("PYTHONPATH")  # the tests' own import hooks
         self.env.update(PATH=f"{shim.parent}:{self.env['PATH']}", SMOOTHCAST_NO_BROWSER="1",
@@ -166,6 +166,9 @@ class Source(Unattended):
                               timeout=timeout, check=False, stdin=subprocess.DEVNULL)
         need(not done.returncode, f"{' '.join(args[:3])}: {(done.stdout + done.stderr)[-1500:]}")
         return done.stdout + done.stderr
+
+    def publish(self, commit: str) -> None:
+        self.run("/usr/bin/git", "-C", str(self.develop), "update-ref", "refs/heads/develop", commit)
 
     def install(self, base: Path) -> None:
         self.run("/usr/bin/python3", str(base / "setup" / "bootstrap.py"), "--target", "linux", "--yes",
@@ -224,7 +227,8 @@ class Source(Unattended):
             super().__exit__(*exc)
 
     def update(self) -> str:
-        """The installed build's own updater, as its timer runs it, until the new build answers."""
+        """A new commit is on develop: the installed build's own updater, as its timer runs it, until that answers."""
+        self.publish(self.commit)
         said, deadline = "", time.monotonic() + 900
         while self.build() != self.commit:
             need(time.monotonic() < deadline, f"the update did not arrive, running {self.build()}: {said[-3000:]}")
@@ -252,8 +256,9 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
     """Every step is needed for the next, so the first failure ends it."""
     first, second = films(work)
     seeder = work / "seeder"  # the apps must not find the seeder's own copy
-    receipt: dict = {"commit": commit}
-    with Swarm(work, first, str(seeder)) as swarm, Source(work, swarm, commit) as host:
+    older = command("git", "-C", str(base), "rev-parse", "HEAD").strip()
+    receipt: dict = {"older": older, "commit": commit}
+    with Swarm(work, first, str(seeder)) as swarm, Source(work, swarm, older, commit) as host:
         step("install the older build")
         host.install(base)
         command("sudo", "dpkg", "--remove", "--force-depends", *GONE)
@@ -261,7 +266,6 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
         step("start the older build")
         host.start()
         receipt["before"] = {"build": host.build(), "offered": host.room.state().get("link_capabilities")}
-        older = command("git", "-C", str(base), "rev-parse", "HEAD").strip()
         need(receipt["before"]["build"] == older != commit, f"the older build is {older}, running {host.build()}")
         need(receipt["before"]["offered"].get("magnet") is not True, "the old build needs no repair")
         step("let it update itself")
