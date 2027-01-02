@@ -18,7 +18,11 @@ over the network.
 | Buffering time | Sum of poll-observed intervals whose previous state was `BUFFERING` | Divided by observed PLAYING + BUFFERING time for stall ratio; null if neither state was observed. |
 | Rebuffer count | Transition into `BUFFERING` after any `PLAYING` observation | The initial buffer does not count as a rebuffer. |
 | Seek latency | Request to first PLAYING status whose position is within about 3 s of the target (last 20 kept as `seek_latency_ms`) | In-place direct and DLNA seeks only; restart-seeks are excluded. Unconfirmed seeks time out after 15 s with no sample. |
-| Recovery time | No value is currently emitted | Will be populated with a chaos-suite recovery event and budget. |
+| Recovery time | First missed answer to the next answer with media (`recovery_ms`, the longest of the session) | A missed answer is one of the reads that confirm a reported loss, so a break under about half a second is not seen. Null when it never went missing or never came back. |
+| Receiver gaps and loss | `receiver_gap_count`; `receiver_lost_count` is 1 when the cast ended in one | Another app taking the TV is an `interrupted` outcome, not a loss. |
+| Failed LOAD | `load_failure`: `not_sent` (preparation failed), `unreachable`, `refused` (offered, not accepted) or `superseded` | Null for a cancelled or accepted LOAD. |
+| Slow or dead encoder | `encoder_slow_count` and `encoder_slowest_rate` (output seconds per second); `encoder_died_count` | The pace watch's own verdict, read at each status sample. Only the web room's casts are measured. |
+| Buffer lead | `buffer_lead_min_s`, and `buffer_lead_at_stall_s` at a counted rebuffer | Converted seconds ahead of the picture, not what the TV holds. Read only while an unfinished conversion plays. |
 | CPU, RSS, disk and orphan count | No values are currently emitted | These need measured process sampling and leak-detector ownership before targets are set. |
 
 State intervals use `time.monotonic()` and are accumulated on the existing
