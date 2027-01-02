@@ -222,6 +222,14 @@ def test_a_folder_stays_while_a_program_of_that_run_still_works(scratch, tmp_pat
     assert scratch.clear(tmp_path) == 1 and not first.exists()
 
 
+def test_a_full_disk_does_not_keep_the_app_from_starting(scratch, monkeypatch, tmp_path):
+    def full(*_args, **_kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(scratch.tempfile, "mkdtemp", full)
+    assert scratch.begin(tmp_path) == tmp_path and os.environ["TMPDIR"] == str(tmp_path) and not scratch._held
+
+
 def test_a_folder_without_its_lock_goes_only_when_it_is_not_new(scratch, tmp_path):
     made = tmp_path / "smoothcast-run-abcd1234"
     made.mkdir()

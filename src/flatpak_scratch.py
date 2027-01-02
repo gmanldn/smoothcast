@@ -67,11 +67,17 @@ def clear(root: Path = ROOT) -> int:
 
 
 def begin(root: Path = ROOT) -> Path:
-    """Give this run, and every program it starts, a temporary folder of its own."""
-    clear(root)
-    folder = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
-    lock = os.open(folder / LOCK, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    """Give this run, and every program it starts, a temporary folder of its own.
+
+    Without one, as on a full disk, the app still starts and uses the folder around them.
+    """
+    try:
+        clear(root)
+        folder = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
+        lock = os.open(folder / LOCK, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return root
     _held.append(lock)
     os.environ["TMPDIR"] = tempfile.tempdir = str(folder)
     return folder
