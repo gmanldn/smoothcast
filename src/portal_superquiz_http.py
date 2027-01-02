@@ -551,7 +551,10 @@ def route(handler, method: str, path: str) -> bool:
     if method == "GET":
         _get(handler, rest)
     elif method == "POST":
-        _post(handler, rest)
+        if is_post(path):       # a route that is not listed there answers nobody
+            _post(handler, rest)
+        else:
+            _fail(handler, "Not found", 404)
     else:
         return False
     return True

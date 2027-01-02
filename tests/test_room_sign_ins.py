@@ -6,10 +6,8 @@ Two room servers, one after the other, over one saved file stand in for a restar
 """
 from __future__ import annotations
 
-import inspect
 import json
 import os
-import re
 import stat
 import sys
 import threading
@@ -774,17 +772,33 @@ def test_the_quiz_routes_answer_a_limited_session_as_they_answer_anyone(pin_hous
     assert pin_house.server.session_is_limited(cookie.partition("=")[2]) and pin_house.rig.calls == []
 
 
-def test_the_list_of_quiz_routes_is_complete_and_none_reads_the_room_cookie():
-    post = inspect.getsource(portal_superquiz_http._post)
-    room = inspect.getsource(portal_superquiz_http._room_post)
-    actions = set(re.findall(r'action == "([a-z]+)"', room))
-    for group in re.findall(r"action in \(([^)]*)\)", room):
-        actions |= set(re.findall(r'"([a-z]+)"', group))
-    assert actions == set(QUIZ_ACTIONS)
-    assert {QUIZ + path for path in re.findall(r'rest == "([^"]+)"', post)} == {
-        path for path in QUIZ_ROUTES if "ABCD" not in path}
-    source = inspect.getsource(portal_superquiz_http)
-    assert not re.search(r"_cookie_token|_session_key|resume_session|session_is_|_authori|_authenticated", source)
+def test_a_quiz_route_that_is_not_listed_answers_nobody(pin_house, quiz, monkeypatch):
+    """So the list is complete: a route added to the quiz works for no one until it is listed."""
+    reached = []
+    monkeypatch.setattr(portal_superquiz_http, "_post", lambda handler, rest: (
+        reached.append(rest), portal_superquiz_http._fail(handler, "reached", 400)))
+    for path in (*QUIZ_ROUTES, QUIZ + "/api/other", QUIZ + "/api/rooms/ABCD/other"):
+        status, answer, _cookie = pin_house.ask("POST", path, {})
+        assert (status, answer["error"]) == ((400, "reached") if path in QUIZ_ROUTES else (404, "Not found"))
+    assert [QUIZ + rest for rest in reached] == QUIZ_ROUTES
+
+
+def test_no_quiz_route_asks_for_the_room_session(pin_house, quiz, monkeypatch):
+    cookie, csrf = _older_page(pin_house)
+    route, asked, served = portal_superquiz_http.route, [], []
+
+    def watched(handler, method, path):
+        read = handler._cookie_token
+        handler._cookie_token = lambda: (asked.append(path), read())[1]
+        try:
+            return route(handler, method, path)
+        finally:
+            served.append(path)
+            del handler._cookie_token
+    monkeypatch.setattr(portal_superquiz_http, "route", watched)
+    for path in QUIZ_ROUTES:
+        pin_house.ask("POST", path, {}, cookie=cookie, csrf=csrf, build=OLD_BUILD)
+    assert served == QUIZ_ROUTES and asked == []
 
 
 @pytest.mark.parametrize("method, path", [
