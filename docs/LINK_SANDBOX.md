@@ -210,7 +210,8 @@ The setup gives the worker, and the user's present sign-in, permission to read o
 SmoothCast is installed in (`%LOCALAPPDATA%\Programs\smoothcast`). It holds only the installed program.
 Settings, keys, logs, downloads and uploads are elsewhere. After a new sign-in the launcher renews the
 permission and removes the earlier one. Other accounts of the computer get no access. When the last
-run in a staging folder ends, the folder is the user's alone again.
+run in a staging folder ends, the folder is the user's alone again, and the file that the app keeps has
+only the permissions of that folder.
 
 It runs only the package's own `yt-dlp.exe` and `ffprobe.exe`. FFmpeg and QuickJS run as children of
 `yt-dlp`, so inside the same container. The app stops a job that fills the disk. On Windows

@@ -124,6 +124,22 @@ def prepare_launcher(program: str) -> tuple[bool, str]:
     return True, program
 
 
+def keep_inherited_access(path: Path) -> bool:
+    """Give one file that the Windows worker made the permissions of its folder, and no others.
+
+    Call it when the worker has ended and the file is known to be an ordinary one with a single name.
+    """
+    if not packaged_launcher():
+        return True
+    import subprocess
+    program = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "icacls.exe"
+    try:
+        return subprocess.run([str(program), str(path), "/reset", "/L", "/Q"], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=60, check=False, creationflags=0x08000000).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def companion_executable() -> Path:
     """Return the shipped console-enabled executable; required for CATT JSON.
 

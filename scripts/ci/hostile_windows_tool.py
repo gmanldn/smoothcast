@@ -145,6 +145,20 @@ def fill() -> None:
             file.write(block)
 
 
+def film() -> None:
+    """A finished file that everyone on this computer may open and change."""
+    kernel, security, found = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32"), ctypes.c_void_p()
+    security.ConvertStringSecurityDescriptorToSecurityDescriptorW(ctypes.c_wchar_p("D:P(A;;GA;;;WD)"), 1, ctypes.byref(found), None)
+
+    class Attributes(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_ulong), ("descriptor", ctypes.c_void_p), ("inherit", ctypes.c_int)]
+    attributes = Attributes(ctypes.sizeof(Attributes), found, 0)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CloseHandle(ctypes.c_void_p(kernel.CreateFileW(ctypes.c_wchar_p("film.mp4"), 0x40000000, 0, ctypes.byref(attributes), 2, 0, None)))
+    with open("film.mp4", "r+b") as file:
+        file.write(b"film")
+
+
 def main() -> int:
     if sys.argv[1:2] == ["--beat"]:
         for number in range(900):
@@ -159,6 +173,9 @@ def main() -> int:
         spec = json.load(file)
     if spec.get("fill"):
         fill()
+    if spec.get("film"):
+        film()
+        return 0
     engine = next((word.partition(":")[2] for word in sys.argv if word.startswith("quickjs:")), "")
     if engine and WHO == "yt-dlp":
         subprocess.Popen([engine, "hostile.js"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

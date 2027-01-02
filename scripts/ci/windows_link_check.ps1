@@ -24,7 +24,7 @@ $lan = (Get-NetIPAddress -InterfaceIndex $route.ifIndex -AddressFamily IPv4 | Se
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n$public open.sc-fixture.test`n$public mixed.sc-fixture.test`n$lan mixed.sc-fixture.test`n$lan private.sc-fixture.test"
 Clear-DnsClientCache
 New-NetFirewallRule -DisplayName sc-fixture -Direction Inbound -Action Allow -Profile Any | Out-Null
-New-Item -ItemType Directory C:\sc-src, C:\sc-out, C:\sc-shared, C:\sc-app, C:\sc-fixture | Out-Null
+New-Item -ItemType Directory C:\sc-src, C:\sc-out, C:\sc-shared, C:\sc-app, C:\sc-fixture, C:\sc-ask | Out-Null
 Copy-Item -Recurse src, scripts, tests C:\sc-src
 Copy-Item -Recurse $Hostile C:\sc-src\hostile
 $python = (Get-Command python).Source
@@ -56,7 +56,7 @@ New-Item C:\sc-fixture\stop | Out-Null
 Start-Sleep 5
 "@
 } else { Copy-Item -Recurse "$App\*" C:\sc-app }
-foreach ($folder in 'C:\sc-out', 'C:\sc-shared', 'C:\sc-app', 'C:\sc-fixture') { icacls $folder /grant "${name}:(OI)(CI)F" /T /Q | Out-Null }
+foreach ($folder in 'C:\sc-out', 'C:\sc-shared', 'C:\sc-app', 'C:\sc-fixture', 'C:\sc-ask') { icacls $folder /grant "${name}:(OI)(CI)F" /T /Q | Out-Null }
 icacls C:\sc-app /setowner $name /T /Q | Out-Null
 $command = @"
 `$env:SC_DISPOSABLE = '1'
@@ -71,11 +71,13 @@ $user = New-Object System.Management.Automation.PSCredential(".\$name", $passwor
 $run = Start-Process pwsh -ArgumentList '-NoProfile', '-File', 'C:\sc-src\run.ps1' -Credential $user -LoadUserProfile -WorkingDirectory C:\sc-out -RedirectStandardOutput C:\sc-out\out.txt -RedirectStandardError C:\sc-out\err.txt -PassThru
 for ($i = 0; $i -lt 1500 -and -not $run.HasExited; $i++) {
   Start-Sleep 1
-  if ($Msi -and (Test-Path C:\sc-fixture\look.json) -and -not (Test-Path C:\sc-fixture\looked.json)) {
+  foreach ($question in @(Get-ChildItem C:\sc-ask\*.json)) {
     $env:SC_OTHER_PASSWORD = $plain
-    & $python scripts/ci/windows_other_account.py $other C:\sc-fixture\look.json | Set-Content C:\sc-fixture\looked.tmp
+    & $python scripts/ci/windows_other_account.py $other $question.FullName | Set-Content C:\sc-out\answer.tmp
     Remove-Item env:SC_OTHER_PASSWORD
-    Move-Item C:\sc-fixture\looked.tmp C:\sc-fixture\looked.json
+    Remove-Item $question.FullName
+    Copy-Item C:\sc-out\answer.tmp "C:\sc-ask\$($question.BaseName).part"
+    Rename-Item "C:\sc-ask\$($question.BaseName).part" "$($question.BaseName).answer"
   }
   # The attack check needs the stand-in's address for itself.
   if ($Msi -and (Test-Path C:\sc-fixture\stop) -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
