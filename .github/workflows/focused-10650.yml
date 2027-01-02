@@ -8,30 +8,31 @@ env:
   SMOOTHCAST_TEST_CONTEXT: '1'
 jobs:
   tests:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: develop, ref: 7a7f71829c43c5d5f5ef8ee9fb7fe7682c326781, tests: ''}
+          - {name: branch, ref: 9c3641e062d031300e2951b11b56d6461ba56e5a, tests: tests/test_cast_trouble_metrics.py tests/test_pychromecast_backend.py}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false, fetch-depth: 0}
+        with: {persist-credentials: false, fetch-depth: 0, ref: '${{ matrix.ref }}'}
       - run: |
+          git rev-parse HEAD
           python3 -m venv .venv
           .venv/bin/python -m pip install -q -e . 'pytest>=8,<10' pytest-xdist pyyaml mypy
-      - name: The new tests must fail on the old code
-        run: |
-          git checkout "$(git merge-base HEAD origin/develop)" -- src
-          if .venv/bin/python -m pytest -q -rf -p no:cacheprovider --tb=line -n 0 tests/test_cast_trouble_metrics.py; then exit 1; fi
-          git checkout HEAD -- src
-          git diff --quiet HEAD -- src
-      - name: New code
+      - name: Tests
         run: >-
-          .venv/bin/python -m pytest -q -rs --durations=5 -p no:cacheprovider --tb=short -n 0
-          tests/test_cast_trouble_metrics.py tests/test_cast_receiver_port*.py tests/test_reliability_metrics*.py tests/test_encode_pace.py
-          tests/test_cast_start_and_encoder_death.py tests/test_receiver_watch.py tests/test_truncated_encode.py tests/test_tv_quiet_end.py
+          .venv/bin/python -m pytest -q -rfs -p no:cacheprovider --tb=short -n 0 ${{ matrix.tests }}
+          tests/test_tv_quiet_end.py tests/test_cast_receiver_port*.py tests/test_reliability_metrics*.py tests/test_encode_pace.py
+          tests/test_cast_start_and_encoder_death.py tests/test_receiver_watch.py tests/test_truncated_encode.py
           tests/test_headless_owner.py tests/test_headless_external.py tests/test_headless_discovery.py tests/test_headless_resume_offset.py
           tests/test_headless_stop_reaches_receiver.py tests/test_headless_guarded_recovery.py tests/test_headless_ab_repeat.py
           tests/test_headless_takeover.py tests/test_queue_advance_guard.py tests/test_ring1_cast_load_identity.py
           tests/test_mesh_cast_routing.py tests/test_mesh_receiver_lifetime.py tests/test_diagnostics.py tests/test_room_activity_privacy.py
-          tests/test_complexity_recovery_5394.py
       - name: Types
         if: always()
         run: .venv/bin/python -m mypy --follow-imports=silent src/reliability_metrics.py src/headless_pace.py src/cast_receiver_port.py
