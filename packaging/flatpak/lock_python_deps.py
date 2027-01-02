@@ -26,6 +26,7 @@ PYTHON = "3.13"  # CPython built from source by the manifest (python3 module)
 ABI = "cp" + PYTHON.replace(".", "")
 PLATFORMS = ("manylinux_2_28_x86_64", "manylinux_2_17_x86_64", "manylinux2014_x86_64", "any")
 BUILD_BACKEND = ("setuptools", "wheel")
+SOLVER = "yt-dlp-ejs"  # the one version that the locked yt-dlp accepts, for YouTube's own script (#10766)
 
 
 def resolve(requirements: list[str]) -> list[dict]:
@@ -44,7 +45,10 @@ def resolve(requirements: list[str]) -> list[dict]:
 
 def main() -> int:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    items = resolve(list(project["dependencies"]) + list(BUILD_BACKEND))
+    wanted = list(project["dependencies"]) + list(BUILD_BACKEND)
+    ytdlp = next(i for i in resolve(wanted) if i["metadata"]["name"] == "yt-dlp")
+    solver = next(r.split(";")[0].strip() for r in ytdlp["metadata"]["requires_dist"] if r.startswith(SOLVER))
+    items = resolve([*wanted, solver])
     pins, sources = [], []
     for item in sorted(items, key=lambda i: i["metadata"]["name"].lower()):
         info = item["download_info"]

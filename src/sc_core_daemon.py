@@ -17,6 +17,7 @@ import boot_telemetry
 import daemon_launch
 import daemon_service
 import daemon_telemetry
+import frozen_runtime
 import portal
 import headless_portal
 import headless_state
@@ -54,6 +55,9 @@ def run(path: Path | None = None, stop: daemon_service.StopFlag | threading.Even
         path, make_handler(core, owner, publish, checkpoint))
     if not sc_core_steps.claim(server, path):
         return ALREADY_RUNNING
+    if frozen_runtime.in_flatpak():
+        import flatpak_scratch
+        flatpak_scratch.begin()
     owner_fd = sc_core_steps.claim_profile(owner, receiver_port, checkpoint)
     receiver_state = ("not_owner" if owner_fd is None else
                       "attached" if receiver_port is not None else "none_configured")

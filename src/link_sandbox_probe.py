@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 
+import frozen_runtime
 import link_ubuntu_limit
 import task_runtime
 
@@ -246,7 +247,7 @@ def _peer_checks(launcher: str, python: str, lan: str | None, timeout: float) ->
 def _namespace_limit() -> str:
     """Name Ubuntu's own restriction when it is on; reinstalling anything cannot help then."""
     return (". Ubuntu's AppArmor setting limits the user namespaces this isolation needs, "
-            "so downloads stay off on this computer" if link_ubuntu_limit.namespaces_limited() else "")
+            "so downloads stay off on this computer" if link_ubuntu_limit.namespaces_limited() and not frozen_runtime.in_flatpak() else "")
 
 
 def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0,
@@ -275,7 +276,12 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         except OSError:
             loop6 = None  # no host IPv6 loopback: nothing to reach, count as denied
         private = _Listener(lan, lifetime=lifetime) if lan else None
-        candidate = paths.home() / f".smoothcast-qualify-{secrets.token_hex(6)}"
+        # In the Flatpak the home folder is not the user's own; the app's settings are what there is to protect.
+        private_folder = paths.home()
+        if frozen_runtime.in_flatpak():
+            private_folder = paths.config_dir()
+            private_folder.mkdir(parents=True, exist_ok=True)
+        candidate = private_folder / f".smoothcast-qualify-{secrets.token_hex(6)}"
         # Reserve a fresh owner-only file; never overwrite a pre-existing path.
         fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         canary = candidate
