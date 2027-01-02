@@ -24,6 +24,18 @@ class MediaFetchError(RuntimeError):
     """The fake receiver could not safely fetch or parse an HLS resource."""
 
 
+def has_sound(body: bytes) -> bool:
+    """Whether an MPEG-TS segment carries an audio packet (PES stream id 0xC0-0xDF)."""
+    for at in range(0, len(body) - 187, 188):
+        packet = body[at:at + 188]
+        if packet[0] != 0x47 or not packet[1] & 0x40 or not packet[3] & 0x10:
+            continue
+        start = 5 + packet[4] if packet[3] & 0x20 else 4
+        if packet[start:start + 3] == b"\0\0\1" and 0xC0 <= packet[start + 3] <= 0xDF:
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class Segment:
     uri: str
@@ -74,6 +86,7 @@ class HlsFetcher:
         self.start, self.on_playlist = start, on_playlist
         self.on_probe = on_probe
         self.format_listed = False  # a master playlist named the codecs: nothing to learn
+        self.expects_sound: bool | None = None  # as listed, or as learnt from the first segment
         self.requests: list[dict[str, object]] = []
         self.cors_origins: list[str | None] = []
         self.bytes_received = 0
@@ -199,6 +212,7 @@ class HlsFetcher:
             if line.startswith("#EXT-X-STREAM-INF:"):
                 variant_next = True
                 self.format_listed = 'CODECS="' in line and "CLOSED-CAPTIONS=NONE" in line
+                self.expects_sound = "mp4a" in line if self.format_listed else None
             elif line.startswith("#EXT-X-MAP:"):
                 marker = 'URI="'
                 start = line.find(marker)
@@ -308,7 +322,8 @@ class HlsFetcher:
         for last in (False, True):
             self.on_probe(urlsplit(segment.uri).path.rsplit("-", 1)[-1])
             try:
-                self._get(segment.uri, byte_range=segment.byte_range)
+                body, _type, _cors = self._get(segment.uri, byte_range=segment.byte_range)
+                self.expects_sound = has_sound(body)
                 return
             except MediaFetchError:
                 if last or (self.cancelled and self.cancelled.is_set()):
@@ -331,6 +346,9 @@ class HlsFetcher:
             raise MediaFetchError("HLS segment has an unsupported content type")
         if not body:
             raise MediaFetchError("HLS segment is empty")
+        if self.on_probe is not None and self.expects_sound and not has_sound(body):
+            # Shaka stops with TRANSMUXING_FAILED (3018), or stalls where the sound ends.
+            raise MediaFetchError("a segment has no sound, but the stream was said to have it")
         self.segment_count += 1
         self.duration += segment.duration
         if on_segment is not None:

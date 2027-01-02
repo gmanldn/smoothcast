@@ -34,9 +34,11 @@ import task_runtime
 ROOT = paths.hls_cache_dir()
 PORT = 8767
 HEALTH_PATH = "/_smoothcast/health"
-# v2 added CORS, v3 the full-length playlist. A new cast must not reuse an older one.
-HEALTH_BODY = b"SmoothCast HLS server v3\n"
-OLDER_HEALTH_BODIES = (b"SmoothCast HLS server v1\n", b"SmoothCast HLS server v2\n")
+# v2 added CORS, v3 the full-length playlist, v4 the master playlist above it. A new cast
+# must not reuse an older one.
+HEALTH_BODY = b"SmoothCast HLS server v4\n"
+OLDER_HEALTH_BODIES = (b"SmoothCast HLS server v1\n", b"SmoothCast HLS server v2\n",
+                       b"SmoothCast HLS server v3\n")
 # A TV's request for a segment that is not there yet waits this long: long enough for the
 # next one to be encoded, or for a seek on the TV's own bar to restart the encoder there.
 SEGMENT_WAIT = 20.0
@@ -89,7 +91,8 @@ def public_resource(url: str, token: str = "") -> bool:
     # new files under ROOT never become LAN-visible. Query strings don't
     # change the identity of the underlying generation-specific resource.
     if token:
-        return (path in {f"/movie-{token}.m3u8", f"/movie-{token}-fmp4.m3u8"}
+        return (path in {f"/movie-{token}.m3u8", f"/movie-{token}-fmp4.m3u8",
+                         f"/{hls_timeline.list_name(token)}"}
                 or re.fullmatch(rf"/segment-{token}-[0-9]+\.(?:ts|m4s)", path) is not None
                 or path == f"/init-{token}.mp4")
     return (path == "/movie.m3u8" or _SEGMENT.fullmatch(path) is not None
@@ -208,7 +211,7 @@ def write_policy(root: Path, policy: AccessPolicy) -> None:
     if not record.write({
         "hosts": sorted(policy.hosts), "any_private": policy.any_private,
         "token": policy.token,
-        **({"timeline": [policy.timeline.total, policy.timeline.first]} if policy.timeline else {}),
+        **({"timeline": policy.timeline.record()} if policy.timeline else {}),
     }):
         # A stale policy may authorize the previous receiver or stream. Keep
         # the existing fail-visible write contract instead of serving it as
@@ -422,11 +425,12 @@ class H(SimpleHTTPRequestHandler):
             self.send_error(404, "Not found")
 
     def _serve_timeline(self, head: bool, policy: AccessPolicy, *, cors: bool) -> None:
-        """The film's full-length playlist, and its segments once they are encoded."""
+        """The film's master and full-length playlists, and its segments once they are encoded."""
         timeline, name = policy.timeline, _url_path(self.path).lstrip("/")
         assert timeline is not None
         if name.endswith(".m3u8"):
-            body = timeline.playlist(policy.token)
+            master = timeline.master(policy.token) if name == f"movie-{policy.token}.m3u8" else None
+            body = master or timeline.playlist(policy.token)
             self.send_response(200)
             self.send_header("Vary", "Origin")
             if cors:

@@ -14,10 +14,10 @@ pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("headless_fakecas
 LENGTH = 130.0
 
 
-def film(path):
+def film(path, sound=("-f", "lavfi", "-i", "sine")):
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=24", "-f", "lavfi",
-         "-i", "sine", "-t", str(LENGTH), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(path)],
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=24", *sound,
+         "-t", str(LENGTH), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(path)],
         check=True, timeout=60)
     return path
 
@@ -99,5 +99,37 @@ def test_a_skip_plays_on_a_tv_that_reads_the_first_segment_before_it_jumps():
         assert after["media"]["duration"] == pytest.approx(LENGTH, abs=0.5)
         assert 99.0 <= after["currentTime"] <= 125.0
         assert not tv.media_fetch_errors
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize(("sound", "skip_to", "until_second", "hears"), [
+    pytest.param(("-itsoffset", "5", "-f", "lavfi", "-i", "sine"), None, 12.0, True, id="sound-starts-late"),
+    pytest.param(("-f", "lavfi", "-t", "104", "-i", "sine"), 100.0, 112.0, True, id="sound-ends-early"),
+    pytest.param((), 100.0, 106.0, False, id="no-sound"),
+])
+def test_a_film_with_missing_sound_plays_on_such_a_tv(sound, skip_to, until_second, hears):
+    """The TV opens a sound track only if it is told of one, and then needs it in every segment."""
+    service = Service()
+    try:
+        tv = service.receiver
+        tv.report_stream = tv.probe_first = True
+        tv.slow_segments(2.0)
+        clip = film(service.sandbox.media / "film.mkv", sound)
+        service.spawn()
+        assert service.ready(), service.stderr()
+        service.play(clip)
+        assert until(lambda: tv_says(service)["playerState"] == "PLAYING", LOAD_WAIT), service.failure()
+        if skip_to is not None:
+            assert service.api("seek", {"position": skip_to})["ok"] is True
+            assert until(lambda: len(service.calls("LOAD")) == 2, LOAD_WAIT), service.failure()
+
+        def reached():
+            now = tv_says(service)
+            return now["playerState"] == "PLAYING" and now["currentTime"] >= until_second
+        assert until(reached, LOAD_WAIT), (
+            f"stopped at {tv_says(service)['currentTime']}; errors {tv.media_fetch_errors}; it read "
+            f"{tv.format_probes}; the app said {why(service)}")
+        assert tv.sound_on is hears
     finally:
         service.close()
