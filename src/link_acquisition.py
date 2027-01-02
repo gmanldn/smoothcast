@@ -746,10 +746,11 @@ def _youtube_rows(raw: bytes, limit: int = SEARCH_OUTPUT_LIMIT) -> list[tuple[in
     return results
 
 
-# Most videos no longer come as one ready-made file, so the last two choices join picture and sound
-# with FFmpeg inside the sandbox: first what every Cast device plays, then anything up to 1080p.
-YOUTUBE_FORMAT = ("best[ext=mp4]/best/bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]"
-                  "/bestvideo[height<=1080]+bestaudio")
+# Prefer Cast-compatible picture and sound up to 1080p, then a ready-made file.
+# Both fixed selectors are independently matched by the packaged Ubuntu launcher.
+YOUTUBE_SHARP = "bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]"
+YOUTUBE_READY = "best[height<=1080][ext=mp4]/best[height<=1080]"
+YOUTUBE_FORMAT = f"{YOUTUBE_SHARP}/{YOUTUBE_READY}/bestvideo[height<=1080]+bestaudio"
 _QUICKJS = Path("/usr/bin/qjs")
 
 
@@ -1916,30 +1917,46 @@ class CommandProvider:
         deadline = time.monotonic() + MAX_SECONDS
         tool = self.tools[source.kind]
         if source.kind == "youtube":
-            limit = max(1, min(limit, _spare_bytes(directory)))  # yt-dlp refuses a larger file itself
+            limit = max(1, min(limit, _spare_bytes(directory)))
             stage("downloading")
-            # Unlimited unless the cast buffer is thin; yt-dlp resumes its .part file (#10137).
             live = torrent_bandwidth.LiveLimit(self.playback_state, default="")
-            args = [
-                "--no-cache-dir", "--no-playlist", "--no-cookies",
-                "--no-cookies-from-browser", "--match-filter", "!is_live",
-                "--max-filesize", str(limit), "--socket-timeout", "20",
-                "--retries", "2", "--format", YOUTUBE_FORMAT,
-                "--restrict-filenames", "--output", "%(title).100B.%(ext)s",
-                "--newline", "--progress", "--progress-template",
-                "download:SC_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s",
-                "--", source.url,
-            ]
 
-            def command():
-                rate = live.launch()
-                return [*_youtube_start(tool), *(["--limit-rate", rate] if rate else []), *args]
+            def fetch(choice, share):
+                largest = max(1, min(limit, _spare_bytes(directory) // share))
+                args = [
+                    "--no-cache-dir", "--no-playlist", "--no-cookies",
+                    "--no-cookies-from-browser", "--match-filter", "!is_live",
+                    "--max-filesize", str(largest), "--socket-timeout", "20",
+                    "--retries", "2", "--format", choice,
+                    "--restrict-filenames", "--output", "%(title).100B.%(ext)s",
+                    "--newline", "--progress", "--progress-template",
+                    "download:SC_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s",
+                    "--", source.url,
+                ]
 
-            self._run_at_live_limit(tool, command, live, directory, cancelled, progress, deadline)
-            candidates = [p for p in directory.iterdir() if p.suffix.lower() in MEDIA_SUFFIXES]
-            if len(candidates) != 1:
-                raise LinkError(422, "The source did not produce exactly one media file.")
-            path = _safe_media(directory, candidates[0])
+                def command():
+                    rate = live.launch()
+                    return [*_youtube_start(tool), *(["--limit-rate", rate] if rate else []), *args]
+
+                self._run_at_live_limit(tool, command, live, directory, cancelled, progress, deadline)
+                candidates = [p for p in directory.iterdir() if p.suffix.lower() in MEDIA_SUFFIXES]
+                if len(candidates) != 1:
+                    raise LinkError(422, "The source did not produce exactly one media file.")
+                film = _safe_media(directory, candidates[0])
+                if film.stat().st_size > limit:
+                    raise LinkError(413, "The downloaded file is larger than the download limit.")
+                return film
+
+            try:
+                path = fetch(YOUTUBE_FORMAT, 2)
+            except LinkError as failed:
+                if (failed.status not in (413, 422, 502, 507) or cancelled()
+                        or time.monotonic() >= deadline):
+                    raise
+                for left in directory.iterdir():
+                    if left.is_symlink() or left.is_file():
+                        left.unlink()
+                path = fetch(YOUTUBE_READY, 1)
             if not frozen_runtime.keep_inherited_access(path):
                 raise LinkError(422, "The downloaded file could not be made private, so it was not kept.")
         else:
