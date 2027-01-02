@@ -53,7 +53,7 @@ class House:
         rig.server.pin, rig.server.pin_required = kept.pin, self.pin_required
         rig.server.guest_policy_path = self.policy
         rig.server.is_host_client = lambda _client: self.on_host
-        portal_sign_ins.attach(rig.server, kept)
+        kept.attach(rig.server)
         self.rig = rig
 
     def restart(self, *, away: float = 20, **how) -> None:
@@ -138,7 +138,7 @@ def test_after_a_restart_the_same_browser_is_back_without_the_pin(house):
     assert fresh and fresh != old and back["csrf"] != before["csrf"]
     assert house.joined() == [{"name": "Ann", "reconnected": True}]
     # The new cookie works in full; the old one ended the moment it was exchanged.
-    assert house.ask("POST", "/api/action", {"action": "play_pause"}, cookie=fresh, csrf=back["csrf"])[0] == 200
+    assert house.ask("POST", "/api/action", {"action": "play_pause"}, cookie=fresh, csrf=back["csrf"])[0] == 202
     assert house.ask("POST", "/api/action", {"action": "play_pause"}, cookie=old, csrf=back["csrf"])[0] == 403
     again = house.session(old)
     assert _signed_out(again) and again[1]["renewed"] is True and again[1]["revoked"] is False

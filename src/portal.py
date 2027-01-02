@@ -7,6 +7,7 @@ and are dispatched onto the GTK main context by the application layer.
 from __future__ import annotations
 
 from collections import OrderedDict, deque
+from contextlib import nullcontext
 from dataclasses import dataclass, replace as with_fields
 from functools import lru_cache, partial, wraps
 from http.server import BaseHTTPRequestHandler
@@ -24,7 +25,7 @@ import socket
 import sys
 import threading
 import time
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 from urllib.parse import parse_qs, urlsplit
 
 import actions
@@ -72,7 +73,6 @@ import portal_page_js
 import portal_mix_project_ui
 import portal_update_reload
 import portal_room_access
-import portal_sign_ins
 import portal_reduce_motion
 import room_presence
 from mdns_names import FRIENDLY_NAME_MAX as FRIENDLY_NAME_MAX, friendly_name, valid_friendly_name
@@ -115,6 +115,9 @@ import portal_sender_http
 import portal_uploads
 import shortcut_map
 import version
+
+if TYPE_CHECKING:
+    import portal_sign_ins
 
 
 PIN_DIGITS = "0123456789"
@@ -461,7 +464,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self._queue_command_lock = threading.Lock()
         self._queue_command_cache: OrderedDict[tuple[str, str], tuple] = OrderedDict()
         self._sessions: OrderedDict[str, _Session] = OrderedDict()
-        self.sign_ins: portal_sign_ins.SignIns | None = None  # set by portal_sign_ins.attach
+        self.sign_ins: portal_sign_ins.SignIns | None = None  # set by SignIns.attach
         # Keys of cookies the host ended, so a tab can tell revocation from idle expiry (#7029).
         self._revoked_keys: OrderedDict[str, None] = OrderedDict()
         self.queue_ids: set[str] = set()
@@ -734,8 +737,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.room.expire_inactive(self.clock())
         if self.uploads is not None:
             self.uploads.sweep_stale_soon()  # hourly, and with every page closed too
-        if self.sign_ins is not None:
-            self.sign_ins.save_soon(self)
+        kept = getattr(self, "sign_ins", None)
+        if kept is not None:
+            kept.save_soon(self)
 
     def host_allowed(self, host: str) -> bool:
         import superquiz_name  # first use: keep it off the start-up import path
@@ -834,6 +838,10 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             session = self._sessions.get(key)
             return bool(session and session.is_host)
 
+    def _sign_ins_lock(self):
+        """The saved sign-ins' lock, when this room keeps them, goes before the server's own locks."""
+        return self.sign_ins.lock if self.sign_ins is not None else nullcontext()
+
     def _note_revoked(self, keys) -> None:
         for key in keys:
             self._revoked_keys[key] = None
@@ -847,7 +855,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
 
     def revoke_participant(self, participant_id: str) -> int:
         """Host-only: drop every session for one room identity, not playback."""
-        with portal_sign_ins.ordered(self), self._queue_command_lock, self._lock:
+        with self._sign_ins_lock(), self._queue_command_lock, self._lock:
             keys = [key for key, value in self._sessions.items()
                     if value.participant_id == participant_id]
             if keys and self.sign_ins is not None:
@@ -876,7 +884,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
 
     def revoke_all(self) -> str:
         """Host-only: sign out everyone and rotate the room PIN atomically."""
-        with portal_sign_ins.ordered(self), self._queue_command_lock, self._lock:
+        with self._sign_ins_lock(), self._queue_command_lock, self._lock:
             with self.external_candidates_lock:
                 self.external_matches.reset()
                 self.external_candidates.clear()
@@ -2022,13 +2030,17 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _limited_may_search(self) -> bool:
         """An older page that came back after an update may search, and sign in no one (#10860)."""
-        path = self._path()
-        return (path != "/api/login" and path in portal_sign_ins.LIMITED_ROUTES
-                and self.server.session_is_limited(self._cookie_token()))
+        if not self.server.session_is_limited(self._cookie_token()):
+            return False
+        from portal_sign_ins import LIMITED_ROUTES
+        return self._path() != "/api/login" and self._path() in LIMITED_ROUTES
 
     def _limited_refused(self) -> bool:
         """The one check before every changing route: a limited session may only search or sign in."""
-        if self._path() in portal_sign_ins.LIMITED_ROUTES or not self.server.session_is_limited(self._cookie_token()):
+        if not self.server.session_is_limited(self._cookie_token()):
+            return False
+        from portal_sign_ins import LIMITED_ROUTES
+        if self._path() in LIMITED_ROUTES:
             return False
         self._discard_denied_body()
         self._reload_required()
@@ -2083,7 +2095,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _get_session(self) -> None:
         token, cookie, client = self._cookie_token(), None, self.client_address[0]
-        portal_sign_ins.wake(self.server, token, client)
+        kept = self.server.sign_ins
+        if kept is not None:
+            kept.wake(self.server, token, client)
         resumed = self.server.resume_session(token)
         if resumed is None:
             # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
@@ -2091,11 +2105,11 @@ class _Handler(BaseHTTPRequestHandler):
                                pane_builds=portal_pane_builds.pane_builds(),  # first answer after a restart (#8352)
                                stream_epoch=self.server.room_events.epoch,
                                revoked=self.server.was_revoked(token),
-                               renewed=portal_sign_ins.was_replaced(self.server, token))
+                               renewed=kept is not None and kept.was_replaced(self.server, token))
         if self._throttle("read"):
             return
-        if self.server.session_is_limited(token) and self._page_is_current():
-            token = portal_sign_ins.exchange(self.server, token, client)
+        if kept is not None and self.server.session_is_limited(token) and self._page_is_current():
+            token = kept.exchange(self.server, token, client)
             resumed = self.server.resume_session(token)
             if token is None or resumed is None:
                 return self._session_rejected(False)
@@ -2725,11 +2739,13 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(name, str):
                 return self._error(400, "Your name must be text")
             token = previous_token = self._cookie_token()
-            portal_sign_ins.wake(self.server, token, client)
-            # A guest's cookie on the host computer is left alone: signing in below may still fail.
-            if self.server.session_is_limited(token) and (
-                    self.server.session_was_host(token) or not self.server.is_host_client(client)):
-                token = portal_sign_ins.exchange(self.server, token, client) or token
+            kept = self.server.sign_ins
+            if kept is not None:
+                kept.wake(self.server, token, client)
+                # A guest's cookie on the host computer is left alone: signing in below may still fail.
+                if self.server.session_is_limited(token) and (
+                        self.server.session_was_host(token) or not self.server.is_host_client(client)):
+                    token = kept.exchange(self.server, token, client) or token
             resumed = self.server.resume_session(token)
             try:
                 # Explicit login on the recognised host may replace a guest

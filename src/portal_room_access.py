@@ -8,9 +8,13 @@ Playback, the queue and the receiver are never touched.
 """
 from __future__ import annotations
 import portal_room_lock
-import portal_sign_ins
 
 MAX_ID = 64
+
+
+def _unsaved(server) -> dict:
+    from portal_sign_ins import unsaved_notice  # first use: keep it off the start-up import path
+    return unsaved_notice(server)
 
 
 def respond(handler, body: dict) -> None:
@@ -36,7 +40,7 @@ def respond(handler, body: dict) -> None:
             handler._error(400, "You cannot remove yourself. Use Sign everyone out instead.")
             return
         return handler._send(200, {"ok": True, "removed": server.revoke_participant(target) > 0,
-                                   **portal_sign_ins.saved(server)})
+                                   **_unsaved(server)})
     if op == "sign_out_all":
         if body.get("confirmed") is not True:
             handler._error(400, "Confirm before signing everyone out.")
@@ -50,7 +54,7 @@ def respond(handler, body: dict) -> None:
         if callable(rotated):
             rotated(pin)  # keep the host object's copy of the PIN in step
         # The reply never carries the new PIN: this session has just been signed out too.
-        return handler._send(200, {"ok": True, "signed_out": True, **portal_sign_ins.saved(server)})
+        return handler._send(200, {"ok": True, "signed_out": True, **_unsaved(server)})
     handler._error(400, "Unknown room access action.")
 
 

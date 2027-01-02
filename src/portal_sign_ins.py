@@ -13,7 +13,6 @@ that fails too ``unsaved`` tells the host.
 from __future__ import annotations
 
 from collections import OrderedDict
-from contextlib import nullcontext
 from dataclasses import dataclass
 import json
 import math
@@ -244,93 +243,80 @@ class SignIns:
         if runtime.spawn_daemon("room-sign-ins", runtime.scope(), run, thread_name="room-sign-ins") is None:
             self._beating.clear()
 
+    def attach(self, server) -> None:
+        """Give *server* its saved sign-ins, before it serves anybody."""
+        server.sign_ins = self
+        server._note_revoked(self.removed)
+        self.save(server)           # a new PIN is kept from the first minute
 
-def ordered(server):
-    """Hold the sign-ins' lock, when this room keeps them, before the server's own locks."""
-    kept = server.sign_ins
-    return kept.lock if kept is not None else nullcontext()
-
-
-def saved(server) -> dict:
-    """Extra fields for the host's answer after ending a sign-in: nothing when all is well."""
-    return {"unsaved": UNSAVED} if server.sign_ins is not None and server.sign_ins.unsaved else {}
-
-
-def attach(server, kept: SignIns) -> None:
-    """Give *server* its saved sign-ins, before it serves anybody."""
-    server.sign_ins = kept
-    server._note_revoked(kept.removed)
-    kept.save(server)               # a new PIN is kept from the first minute
-
-
-def _end(server, kept: SignIns, key: str) -> None:
-    """A saved host sign-in from another computer: gone, not turned into a guest's."""
-    kept.save(server, without={key})
-    with server._lock:
-        kept.waiting.pop(key, None)
-        session = server._sessions.pop(key, None)
-        if session is not None:
-            server.room.leave(session.participant_id)
-
-
-def wake(server, token: str | None, client: str) -> None:
-    """Let a waiting sign-in back in, limited, when its page reads the session."""
-    kept = server.sign_ins
-    if kept is None or not token:
-        return
-    key = server._session_key(token)
-    if key not in kept.waiting:
-        return
-    with kept.lock:
-        one = kept.waiting.get(key)
-        if one is None:
-            return
-        left = one.entered + SIGN_IN_SECONDS - kept.now()
-        if not 0 < left <= SIGN_IN_SECONDS:
-            kept.waiting.pop(key)
-            return
-        if one.is_host and not server.is_host_client(client):
-            return _end(server, kept, key)
+    def _end(self, server, key: str) -> None:
+        """A saved host sign-in from another computer: gone, not turned into a guest's."""
+        self.save(server, without={key})
         with server._lock:
-            if server.return_sign_in(key, one, left):
-                kept.waiting.pop(key)
-
-
-def exchange(server, token: str | None, client: str) -> str | None:
-    """A full session under a new cookie for a limited one, which ends here; None if it is not one."""
-    kept = server.sign_ins
-    if kept is None or not token or not server.session_is_limited(token):
-        return None
-    key = server._session_key(token)
-    fresh = secrets.token_urlsafe(32)
-    with kept.lock:
-        with server._lock:
-            session = server._sessions.get(key)
-            if session is None or not session.limited:
-                return None
-            was_host = session.was_host
-        if was_host and not server.is_host_client(client):
-            _end(server, kept, key)
-            return None
-        kept.save(server, exchanged={key: server._session_key(fresh)})
-        with server._lock:
+            self.waiting.pop(key, None)
             session = server._sessions.pop(key, None)
-            if session is None:
-                return None         # it ran out meanwhile; the next save drops the unused key
-            session.csrf, session.limited = secrets.token_urlsafe(24), False
-            session.is_host, session.was_host = was_host, False
-            server._sessions[server._session_key(fresh)] = session
-            kept.replaced[key] = None
-            while len(kept.replaced) > MAX_REMOVED:
-                kept.replaced.popitem(last=False)
-    if server.mesh_feed is not None:
-        server.mesh_feed.close_keys([key])
-    if server.uploads is not None:
-        server.uploads.rebind_recovered_owner(token, fresh)
-    return fresh
+            if session is not None:
+                server.room.leave(session.participant_id)
+
+    def wake(self, server, token: str | None, client: str) -> None:
+        """Let a waiting sign-in back in, limited, when its page reads the session."""
+        if not token:
+            return
+        key = server._session_key(token)
+        if key not in self.waiting:
+            return
+        with self.lock:
+            one = self.waiting.get(key)
+            if one is None:
+                return
+            left = one.entered + SIGN_IN_SECONDS - self.now()
+            if not 0 < left <= SIGN_IN_SECONDS:
+                self.waiting.pop(key)
+                return
+            if one.is_host and not server.is_host_client(client):
+                return self._end(server, key)
+            with server._lock:
+                if server.return_sign_in(key, one, left):
+                    self.waiting.pop(key)
+
+    def exchange(self, server, token: str | None, client: str) -> str | None:
+        """A full session under a new cookie for a limited one, which ends here; None if it is not one."""
+        if not token or not server.session_is_limited(token):
+            return None
+        key = server._session_key(token)
+        fresh = secrets.token_urlsafe(32)
+        with self.lock:
+            with server._lock:
+                session = server._sessions.get(key)
+                if session is None or not session.limited:
+                    return None
+                was_host = session.was_host
+            if was_host and not server.is_host_client(client):
+                self._end(server, key)
+                return None
+            self.save(server, exchanged={key: server._session_key(fresh)})
+            with server._lock:
+                session = server._sessions.pop(key, None)
+                if session is None:
+                    return None     # it ran out meanwhile; the next save drops the unused key
+                session.csrf, session.limited = secrets.token_urlsafe(24), False
+                session.is_host, session.was_host = was_host, False
+                server._sessions[server._session_key(fresh)] = session
+                self.replaced[key] = None
+                while len(self.replaced) > MAX_REMOVED:
+                    self.replaced.popitem(last=False)
+        if server.mesh_feed is not None:
+            server.mesh_feed.close_keys([key])
+        if server.uploads is not None:
+            server.uploads.rebind_recovered_owner(token, fresh)
+        return fresh
+
+    def was_replaced(self, server, token: str | None) -> bool:
+        """Another tab of this browser just got the new cookie; asking again will use it."""
+        return bool(token) and server._session_key(token) in self.replaced
 
 
-def was_replaced(server, token: str | None) -> bool:
-    """Another tab of this browser just got the new cookie; asking again will use it."""
-    kept = server.sign_ins
-    return kept is not None and bool(token) and server._session_key(token) in kept.replaced
+def unsaved_notice(server) -> dict:
+    """Extra fields for the host's answer after ending a sign-in: nothing when all is well."""
+    kept = getattr(server, "sign_ins", None)
+    return {"unsaved": UNSAVED} if kept is not None and kept.unsaved else {}

@@ -33,7 +33,6 @@ import portal_preview
 import portal_transcript
 import portal_dispatch
 import portal_loopback
-import portal_sign_ins
 import lan_sweep
 import portal_status
 import portal_uploads
@@ -470,7 +469,7 @@ class HostedPortal:
             ack=self.ack,
             pin_required=pin_required, room_name=settings.RoomSettings.from_config(host.cfg).name)
         if sign_ins is not None:
-            portal_sign_ins.attach(self.server, sign_ins)
+            sign_ins.attach(self.server)
         if match_path is not None:
             from portal_external_memory import ConfirmedMatches
             self.server.external_matches = ConfirmedMatches(match_path)
@@ -634,6 +633,7 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str],
         owner.external.remember_pauses(paths.state_dir() / "external-paused.json")
         owner.external.duration_cache = MediaKnowledge(
             paths.data_dir() / "media-knowledge" / "metadata.sqlite3")
+    import portal_sign_ins  # with the room, not at daemon import (import budget)
     sign_ins = portal_sign_ins.SignIns(
         paths.state_dir() / "room-sign-ins" / "sign-ins.json", pin_required=required,
         new_pin=portal.new_pin, chosen_pin=env.get("SMOOTHCAST_PIN") or None)
