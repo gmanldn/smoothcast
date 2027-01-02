@@ -69,6 +69,7 @@ class Node{constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.s
 const nodes={};for(const id of ["people","peopleEmpty","roomRecent","roomRecentEmpty","roomLive","peoplePanel"])nodes[id]=new Node(id);
 const $=id=>nodes[id];
 const document={createElement:t=>new Node(t)};
+const window=globalThis;  // as in a browser; Find's own script adds scFindConnection to it later
 const initials=n=>n[0].toUpperCase(),describe=e=>"event "+e.seq,ago=()=>"just now";
 let lastRoomStatusAt=0,rateDelayUntil=0;
 """
@@ -109,13 +110,16 @@ assert.equal(nodes.people.children.length,2);assert.equal(nodes.people.children[
 // Alone: honest empty state.
 room.participants=[room.participants[0]];renderRoomPanel(room);
 assert.equal(nodes.peopleEmpty.hidden,false);
-// Connection loss keeps the roster and says so.
+// Connection loss keeps the roster and says so. Find hears of it too (#10877).
+const findHeard=[];window.scFindConnection=live=>findHeard.push(live);
 lastRoomStatusAt=Date.now();
 setRoomLive(false);
+assert.deepEqual(findHeard,[false]);
 assert.match(nodes.roomLive.textContent,/^Reconnecting\. Showing the room as it was at /);
 assert.ok(nodes.peoplePanel.className.includes("is-stale"));assert.equal(nodes.people.children.length,1);
 setRoomLive(false,"busy");assert.match(nodes.roomLive.textContent,/^Updates are busy/);
-renderRoomPanel(room);assert.equal(nodes.roomLive.textContent,"Live");assert.ok(!nodes.peoplePanel.className.includes("is-stale"));
+assert.deepEqual(findHeard,[false],"a busy room is not a lost connection");
+renderRoomPanel(room);assert.deepEqual(findHeard,[false,true]);assert.equal(nodes.roomLive.textContent,"Live");assert.ok(!nodes.peoplePanel.className.includes("is-stale"));
 // Privacy: nothing but name, colour, role and presence reaches the DOM.
 assert.ok(!JSON.stringify(nodes.people.children.map(c=>c._text)).match(/\d+\.\d+\.\d+/));
 """

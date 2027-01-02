@@ -66,7 +66,7 @@ class StageWatchdogTests(unittest.TestCase):
                 (self.root / "results.processes.log").read_text("utf-8"),
                 json.loads((self.root / "results.json").read_text("utf-8")))
 
-    @unittest.skipIf(psutil is None, "psutil lists and stops the processes")
+    @unittest.skipIf(psutil is None, "psutil is not installed; it lists and stops the processes")
     def test_a_grandchild_holding_the_output_cannot_hang_the_check(self):
         bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
         self.addCleanup(bystander.wait)
