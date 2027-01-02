@@ -7,6 +7,8 @@ This module does not own receiver state or initiate browser requests itself.
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Callable
+from contextlib import contextmanager
 import threading
 import time
 
@@ -14,6 +16,46 @@ from growing_file import Cancelled, Stalled
 
 BLOCK_BYTES = 256 * 1024
 CACHE_BYTES = 8 * 1024 * 1024
+
+
+class CastInput:
+    """Report loss once per LOAD, after any internal encoder retry has settled."""
+
+    def __init__(self) -> None:
+        self.on_lost: Callable[[str], None] | None = None
+        self._loss_lock = threading.Lock()
+        self._starting = False
+        self._pending_loss = ""
+
+    @contextmanager
+    def starting_decoder(self, notify: Callable[[str], None]):
+        # A failed hardware attempt and its software retry share this source.
+        with self._loss_lock:
+            self.on_lost = notify
+            self._starting = True
+        try:
+            yield
+        finally:
+            with self._loss_lock:
+                self._starting = False
+                message, self._pending_loss = self._pending_loss, ""
+                if message:
+                    self.on_lost = None
+            if message:
+                notify(message)
+
+    def _source_answered(self) -> None:
+        with self._loss_lock:
+            self._pending_loss = ""
+
+    def _source_lost(self, message: str) -> None:
+        with self._loss_lock:
+            if self._starting:
+                self._pending_loss = message
+                return
+            notify, self.on_lost = self.on_lost, None
+        if notify is not None:
+            notify(message)
 
 
 class BrowserRangeSource:

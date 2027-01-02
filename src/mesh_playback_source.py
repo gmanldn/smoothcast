@@ -13,7 +13,7 @@ import time
 
 import growing_http
 
-from browser_range_source import BrowserRangeSource
+from browser_range_source import BrowserRangeSource, CastInput
 from growing_file import Cancelled, Stalled, Superseded
 from mesh_file_wire import KEY, _valid_resume, probe_object, read_body
 
@@ -29,7 +29,7 @@ SILENCE_BEFORE_LOSS = STALLS_BEFORE_FAILOVER * READ_TIMEOUT
 RETURN_POLL = 0.5
 
 
-class MeshPlaybackSource:
+class MeshPlaybackSource(CastInput):
     """One immutable remote object with the existing bounded block cache.
 
     The origin may change mid-stream, but only to a peer that serves the same
@@ -41,6 +41,7 @@ class MeshPlaybackSource:
     is_mesh_source = True
 
     def __init__(self, files, key, origin, url, total, generation):
+        super().__init__()
         self._files, self._key, self._origin, self._url = files, key, origin, url
         self.total, self._generation = total, generation
         self._source = BrowserRangeSource(total, self._fetch)
@@ -58,7 +59,6 @@ class MeshPlaybackSource:
         self._silence = 0.0  # seconds spent on failed block reads since a block last arrived
         # FFmpeg exits 0 after an input error, so a lost holder would look like the
         # film's normal end (#9319). The owner of the LOAD is told here instead.
-        self.on_lost = None      # callable(plain sentence), called at most once
         self.holder_name = None  # callable(origin id) -> the computer's name
         self._misses = 0         # failed reads since a block last arrived
 
@@ -148,14 +148,13 @@ class MeshPlaybackSource:
             raise
 
     def _report_lost(self):
-        notify, self.on_lost = self.on_lost, None
-        if notify is None:
+        if self.on_lost is None:
             return
         with self._origin_lock:
             origin = self._origin
         name = self.holder_name(origin) if self.holder_name is not None else ""
-        notify(f"{name or 'The other computer'} stopped answering, so playback ended. "
-               "Check that it is on and connected, then try again.")
+        self._source_lost(f"{name or 'The other computer'} stopped answering, so playback ended. "
+                          "Check that it is on and connected, then try again.")
 
     def _get(self, url, generation, offset, length, timeout, *, spare=None):
         """One framed block from `url`; Stalled when busy, Superseded when it changed.
@@ -226,6 +225,7 @@ class MeshPlaybackSource:
         self._check_origin(deadline)
         self._remaining(deadline)
         self._stalls = self._misses = self._silence = 0
+        self._source_answered()
         return data
 
     def _has_spare(self):

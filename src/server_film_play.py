@@ -23,7 +23,7 @@ import language_prefs
 import queue_metadata
 import server_films
 import task_runtime
-from browser_range_source import BrowserRangeSource
+from browser_range_source import BrowserRangeSource, CastInput
 from growing_file import Cancelled, Stalled
 from media_servers_http import Copy, ServerError, Words
 from tv_apps_media import Track
@@ -94,15 +94,15 @@ class Reader:
         return data
 
 
-class CastSource:
+class CastSource(CastInput):
     """The feed as the caster reads a film that another computer holds (``mesh_playback_source``)."""
 
     is_mesh_source = True
 
     def __init__(self, feed: Feed, title: str, resume_at: float, release: Callable[[], None]) -> None:
+        super().__init__()
         self.total, self.title, self.resume_at = feed.total, title, resume_at
         self.http_range_window = feed.http_range_window
-        self.on_lost: Callable[[str], None] | None = None       # told once; FFmpeg alone would call it the film's end
         self._feed, self._release = feed, release
         self._lock = threading.Lock()
         self._url: str | None = None
@@ -121,12 +121,13 @@ class CastSource:
         if self._closed:
             raise Cancelled()
         try:
-            return self._feed.read(position, count, **limits)
+            data = self._feed.read(position, count, **limits)
+            if data and not self._feed.lost:
+                self._source_answered()
+            return data
         except Stalled:
             if self._feed.lost and not self._closed:
-                tell, self.on_lost = self.on_lost, None
-                if tell is not None:
-                    tell(LOST)
+                self._source_lost(LOST)
             raise
 
     def close(self) -> None:

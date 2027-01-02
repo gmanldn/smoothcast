@@ -438,3 +438,29 @@ def test_cast_now_again_while_the_copy_still_runs_plays_the_film(rig, monkeypatc
     assert rig.host.now_playing == rig.path
     assert len([call for call in rig.calls if call[0] == "LOAD"]) == before + 1
     assert len(rig.copies) == 1 and rig.host.queue == [rig.path]  # one copy, one row
+
+
+@pytest.mark.parametrize("returns", [False, True])
+def test_processor_retry_only_clears_loss_when_the_holder_answers(rig, monkeypatch, returns):
+    session_type = rig.port._session_factory
+    start = session_type.start_transcode
+
+    def fallback(session, info, at, **kwargs):
+        source = info.browser_source
+        monkeypatch.setattr(source, "_get", lambda *a, **kw: b"x" * source.total)
+        monkeypatch.delattr(source, "read")
+        if not returns:
+            source.read(0, 16)  # the software decoder can start from cached bytes alone
+        source._report_lost()  # hardware attempt
+        start(session, info, at, **kwargs)
+        session.used_software_fallback = True
+
+    monkeypatch.setattr(session_type, "start_transcode", fallback)
+    source = play_with_a_next_item(rig)
+    if returns:
+        finish_loads(rig)
+        assert rig.host.now_playing == rig.path and rig.owner.last_error == ""
+        source._report_lost()
+    finish_loads(rig)
+    assert rig.host.now_playing is None
+    assert "Study PC stopped answering" in rig.owner.last_error

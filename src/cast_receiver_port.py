@@ -10,6 +10,7 @@ portal reads (host, state, has_info, active).
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import functools
 import math
 import pathlib
@@ -494,16 +495,19 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 withdrawn_stop.track(session, self._offered)
             if self.on_encoder_death is not None:
                 session.on_encoder_death = functools.partial(self.on_encoder_death, media)
-            if mesh_source is not None and self.on_source_lost is not None:
-                mesh_source.on_lost = functools.partial(self.on_source_lost, media)
+            startup = (
+                mesh_source.starting_decoder(functools.partial(self.on_source_lost, media))
+                if mesh_source is not None and self.on_source_lost is not None else nullcontext()
+            )
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
             self._remember_sound(media, info, cfg)
-            session.start_transcode(
-                info, start, device=device, quality=quality, audio_profile=cfg["audio"],
-                **self._subtitle_args(media, info, cfg),
-                title=str(getattr(info, "title", "") or getattr(mesh_source, "title", "")).strip() or pathlib.Path(media).stem,
-                device_ip=self.host, audio_gain_db=audio.gain, audio_loudness=audio.loudness,
-                music_autogain=audio.music_autogain, master_strip=audio, **cancel_kw)
+            with startup:
+                session.start_transcode(
+                    info, start, device=device, quality=quality, audio_profile=cfg["audio"],
+                    **self._subtitle_args(media, info, cfg),
+                    title=str(getattr(info, "title", "") or getattr(mesh_source, "title", "")).strip() or pathlib.Path(media).stem,
+                    device_ip=self.host, audio_gain_db=audio.gain, audio_loudness=audio.loudness,
+                    music_autogain=audio.music_autogain, master_strip=audio, **cancel_kw)
         except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             if _is_connection_failure(exc) and not (cancel is not None and cancel.is_set()):
                 _log_load_unreachable(self)
