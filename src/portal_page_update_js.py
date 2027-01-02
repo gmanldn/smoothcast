@@ -168,6 +168,10 @@ JS = r"""(function(){
     if(line)line.hidden=true;
     const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }
+  window.scHostRestarting=()=>{
+    const d={...window.scUpdateSnapshot?.d,ok:true,state:"restarting",message:"Restarting. This page reconnects by itself."};
+    window.scUpdateSnapshot={at:Date.now(),d};show(d);
+  };
   async function load(){
     if(document.hidden||stalePage||loading)return;
     loading=true;
@@ -367,8 +371,8 @@ JS = r"""(function(){
     }catch(_){}
   };
   window.scRestoreScroll=()=>{
-    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"auto"});
-    restored=null;
+    const top=restored&&Number.isFinite(restored.scroll)?Math.max(0,restored.scroll):-1;
+    restored=null;if(top>=0){window.scrollTo({top,behavior:"auto"});window.scFollowScroll?.(top)}
   };
 })();
 """
