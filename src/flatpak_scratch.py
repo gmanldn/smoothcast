@@ -5,7 +5,6 @@ does not empty it. A folder is kept while the run that made it, or a program it 
 """
 from __future__ import annotations
 
-import fcntl
 import os
 from pathlib import Path
 import re
@@ -13,10 +12,12 @@ import shutil
 import tempfile
 import time
 
+import ipc_platform
+
 ROOT = Path("/var/tmp")
 PREFIX = "smoothcast-run-"
 LOCK = ".running"
-_held: list[int] = []   # open, and so locked, until this process ends
+_held: list[int | None] = []   # open, and so locked, until this process ends
 
 
 def _in_use(folder: Path) -> bool:
@@ -37,19 +38,22 @@ def _in_use(folder: Path) -> bool:
     return False
 
 
-def _abandoned(folder: Path) -> bool:
+def _clear_one(folder: Path) -> bool:
+    """Remove the folder unless it is in use. Its lock is held meanwhile, so no starting copy can take it."""
+    made = (folder / LOCK).is_file()
+    if not made and time.time() - folder.stat().st_mtime < 60:
+        return False   # another copy may be making its lock right now; an old one was stopped before that
     try:
-        lock = os.open(folder / LOCK, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except FileNotFoundError:
-        # It was stopped before it made the lock, unless another copy is making it right now.
-        return time.time() - folder.stat().st_mtime > 60 and not _in_use(folder)
+        lock = ipc_platform.acquire_lock(folder / LOCK)
+    except ipc_platform.AlreadyRunning:
+        return False   # another copy of the app
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False                 # another copy of the app
+        if _in_use(folder):
+            return False
+        shutil.rmtree(folder)
+        return True
     finally:
-        os.close(lock)
-    return not _in_use(folder)
+        ipc_platform.release_lock(lock)
 
 
 def clear(root: Path = ROOT) -> int:
@@ -58,9 +62,8 @@ def clear(root: Path = ROOT) -> int:
     for folder in root.iterdir():
         try:
             if (re.fullmatch(PREFIX + r"[a-z0-9_]{8}", folder.name) and not folder.is_symlink() and folder.is_dir()
-                    and folder.stat().st_uid == os.getuid() and _abandoned(folder)):
-                shutil.rmtree(folder)
-                gone += 1
+                    and folder.stat().st_uid == ipc_platform.current_user()):
+                gone += _clear_one(folder)
         except OSError:
             continue   # the next start tries again
     return gone
@@ -74,10 +77,8 @@ def begin(root: Path = ROOT) -> Path:
     try:
         clear(root)
         folder = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
-        lock = os.open(folder / LOCK, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+        _held.append(ipc_platform.acquire_lock(folder / LOCK))
+    except (OSError, ipc_platform.AlreadyRunning):
         return root
-    _held.append(lock)
     os.environ["TMPDIR"] = tempfile.tempdir = str(folder)
     return folder
