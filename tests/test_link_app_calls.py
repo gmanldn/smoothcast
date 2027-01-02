@@ -349,3 +349,18 @@ def test_an_installation_without_the_helper_may_still_run_anything(monkeypatch, 
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setattr(bwrap, "in_one_user_namespace", lambda: True)
     assert bwrap.foreign_call(["/home/someone/bin/yt-dlp", "--anything"])
+
+
+@pytest.mark.parametrize("selector", [links.YOUTUBE_FORMAT, links.YOUTUBE_READY])
+@pytest.mark.parametrize("js", [[], ["--js-runtimes", "quickjs:/usr/bin/qjs"],
+                                  ["--js-runtimes", "quickjs:/usr/lib/smoothcast/qjs"]])
+@pytest.mark.parametrize("rate", [[], ["--limit-rate", "1000"]])
+def test_only_fixed_youtube_format_choices_are_admitted(selector, js, rate):
+    at = FILM.index("--format") + 1
+    call = FILM[:at] + [selector] + FILM[at + 1:]
+    call = call[:5] + js + rate + call[5:]
+    assert bwrap.app_call(call)
+    for wrong in ("best", "bestvideo+bestaudio", selector + "/best", selector + "\n",
+                  "--exec=id", "best[height<=2160]"):
+        changed_call = changed(call, selector, wrong)
+        assert not bwrap.app_call(changed_call)
