@@ -1,0 +1,157 @@
+name: temporary focused check 10890
+on:
+  push:
+    branches: [ci/issue-10890-hosted-check]
+permissions:
+  contents: read
+jobs:
+  modules:
+    name: Modules at start, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install 'setuptools>=77' 'pytest>=8,<10' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
+      - name: develop, for comparison
+        run: |
+          git worktree add -q --detach ../base "$(git merge-base origin/develop HEAD)"
+          python ../base/scripts/ci/import_budget.py --json || true
+      - name: change
+        run: SMOOTHCAST_IMPORT_SLACK=3 python scripts/ci/import_budget.py --json
+      - if: always()
+        run: python -m pytest -rs tests/test_import_budget.py tests/test_prowlarr_local.py tests/test_stage_watchdog.py tests/test_skip_ratchet.py tests/test_headless_links.py
+  before:
+    name: The same checks on develop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install 'setuptools>=77' 'pytest>=8,<10' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' 'PyYAML>=6,<7' -e '.[dev]'
+      - name: must fail, and only with the named checks
+        run: |
+          git checkout "$(git merge-base origin/develop HEAD)" -- src data docs tests
+          git checkout HEAD -- tests/test_import_budget.py
+          set +e; python -m pytest -rf tests/test_control_group_coverage.py tests/test_skip_ratchet.py tests/test_mesh_basics_contract.py tests/test_import_budget.py; code=$?; set -e
+          test "$code" = 1
+  look:
+    name: Same look at 320, 390 and 1280
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install 'setuptools>=77' 'playwright>=1.49,<2' -e '.[dev]'
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          git worktree add -q --detach ../base "$(git merge-base origin/develop HEAD)"
+          for tree in "$PWD" "$PWD/../base"; do
+            (cd "$tree/src" && python -c "import portal,sys; assert portal.__file__.startswith(sys.argv[1]), portal.__file__; open(sys.argv[2],'wb').write(portal._page())" "$(cd "$tree" && pwd)/src" "$RUNNER_TEMP/$([ -f "$RUNNER_TEMP/page.html" ] && echo base || echo page).html") || exit 1
+          done
+          ls -l "$RUNNER_TEMP"/*.html
+          cat > "$RUNNER_TEMP/look.py" <<'PY'
+          import os, sys
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          folder = Path(os.environ["RUNNER_TEMP"])
+          SET = """state => {
+            document.querySelectorAll('dialog[open]').forEach(d => d.close());
+            for (const id of ['dashboard', 'homePanel', 'playback']) { const e = document.getElementById(id); e.hidden = false; e.style.display = 'block'; }
+            const row = document.getElementById('nowLinks');
+            row.hidden = state === 'waiting' || state === 'hidden';
+            row.toggleAttribute('data-waiting', state === 'waiting');
+            row.innerHTML = state === 'hidden' ? '' : ['IMDb', 'Letterboxd', 'Rotten Tomatoes', 'TMDB', 'Wikipedia', 'Metacritic'].map(n => `<a href="#">${n}</a>`).join('');
+            if (state === 'dialog') {
+              document.getElementById('transcriptList').innerHTML = '<div class="cue"><button class="at">00:01</button><span>One line of words that is long enough to wrap on a phone screen</span><button class="fix">Correct</button></div>'.repeat(3);
+              document.getElementById('transcriptDialog').showModal();
+            }
+          }"""
+          READ = """() => [...document.querySelectorAll('*')].filter(e => !e.closest('head')).map(e => {
+            const s = getComputedStyle(e), r = e.getBoundingClientRect();
+            return [e.tagName, e.className.toString(), r.x, r.y, r.width, r.height, ...[...s].filter(p => !p.startsWith('--')).map(p => p + ':' + s.getPropertyValue(p))].join('|'); })"""
+          PROOF = """() => { const g = q => { const e = document.querySelector(q); if (!e) return null; const s = getComputedStyle(e); return [s.display, s.visibility, s.rowGap, s.columnGap, e.getBoundingClientRect().height]; };
+            return {links: g('#nowLinks'), dialog: g('#transcriptDialog'), cue: g('#transcriptList .cue')}; }"""
+          bad = 0
+          with sync_playwright() as play:
+              browser = play.chromium.launch()
+              for width, height in ((320, 800), (390, 844), (1280, 900)):
+                  for scheme in ("dark", "light"):
+                      for state in ("links", "waiting", "hidden", "dialog"):
+                          seen = []
+                          for name in ("base", "page"):
+                              context = browser.new_context(viewport={"width": width, "height": height}, color_scheme=scheme, java_script_enabled=False, reduced_motion="reduce")
+                              page = context.new_page()
+                              page.route("**/*", lambda route: route.continue_() if route.request.url.startswith("file:") else route.abort())
+                              page.goto((folder / f"{name}.html").as_uri(), wait_until="domcontentloaded")
+                              page.evaluate(SET, state)
+                              seen.append((page.evaluate(READ), page.screenshot(animations="disabled", full_page=True), page.evaluate(PROOF)))
+                              context.close()
+                          (a, pa, xa), (b, pb, xb) = seen
+                          different = [(x[:300], y[:300]) for x, y in zip(a, b) if x != y]
+                          same = len(a) == len(b) and not different and pa == pb and xa == xb
+                          print(width, scheme, state, "elements", len(a), "same" if same else "DIFFERENT", "pixels", pa == pb, xa, different[:3])
+                          bad += not same
+                          if state in ("links", "waiting"):
+                              assert xa["links"][0] == "flex" and xa["links"][4] > 0, xa
+                          if state == "dialog":
+                              assert xa["cue"][2] == "8px" and xa["dialog"][2] == "8px" and xa["cue"][4] > 0, xa
+              browser.close()
+          sys.exit(bool(bad))
+          PY
+          python "$RUNNER_TEMP/look.py"
+  related:
+    name: Page, link and transcript tests (${{ matrix.ref }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [change, develop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' 'PyYAML>=6,<7' 'playwright>=1.49,<2' -e '.[dev]'
+      - run: python -m playwright install --with-deps chromium
+      - if: matrix.ref == 'develop'
+        run: git checkout "$(git merge-base origin/develop HEAD)" -- src data docs tests
+      - run: python -m pytest -rs -n 3 --dist loadfile tests/test_brand_tagline.py tests/test_browser_journeys_transcript_poll.py tests/test_cast_load_unreachable.py tests/test_chinese_script.py tests/test_complexity_budget.py tests/test_css_comments_issue_refs.py tests/test_design_tokens.py tests/test_film_subtitles_http.py tests/test_headless_links.py tests/test_headless_portal.py tests/test_import_budget.py tests/test_karaoke_queue_browser.py tests/test_link_acquisition.py tests/test_link_app_calls.py tests/test_link_auto.py tests/test_link_provision.py tests/test_link_search_readiness.py tests/test_link_tools.py tests/test_link_ubuntu_limit.py tests/test_live_room_name_and_soft_green.py tests/test_major_browser_journeys_cross_pane.py tests/test_major_browser_journeys_find_refresh.py tests/test_major_browser_journeys_indexers.py tests/test_major_browser_journeys_local_refresh.py tests/test_major_browser_journeys_open_local.py tests/test_pane_brand_frames.py tests/test_pane_titles.py tests/test_player_captions_browser.py tests/test_portal_button_tags_browser.py tests/test_portal_host_maintenance.py tests/test_portal_levels.py tests/test_portal_link_diagnostics.py tests/test_portal_live_first_paint.py tests/test_portal.py tests/test_portal_rich_identity.py tests/test_portal_rig_log_isolation.py tests/test_portal_settings_layout.py tests/test_portal_silent_roll.py tests/test_portal_slim_header.py tests/test_prowlarr_local.py tests/test_prowlarr.py tests/test_reduced_motion.py tests/test_request_path_file_openers_ratchet.py tests/test_ring1_auto_transcript.py tests/test_ring1_live_subtitles.py tests/test_ring1_mock_torrent.py tests/test_ring1_transcript_guest_poll.py tests/test_ring1_transcript_guest_read.py tests/test_ring1_transcript_page.py tests/test_ring1_transcript_tv.py tests/test_ring1_transcript_view.py tests/test_ring1_youtube_auto_only.py tests/test_ring1_youtube_transcript.py tests/test_screen_captions_browser.py tests/test_server_films.py tests/test_smartshare_action_style.py tests/test_speaker_voices.py tests/test_spoken_language.py tests/test_torznab.py tests/test_transcript_install.py tests/test_transcript_kept.py tests/test_transcript_model.py tests/test_transcript_people.py tests/test_transcript_queue.py tests/test_transcript_sound.py tests/test_web_home_header.py 
+        env: {SMOOTHCAST_BROWSER_SMOKE: '1'}
+  ratchets:
+    name: All ratchets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install 'pytest>=8,<10' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' 'ruff==0.16.9' 'setuptools>=77' 'PyYAML>=6,<7' -e '.[dev]'
+      - run: git diff --name-only --diff-filter=d "$(git merge-base origin/develop HEAD)" -- '*.py' | xargs ruff check
+      - if: always()
+        run: python scripts/ci/sync_pyproject.py --check
+      - if: always()
+        run: python scripts/ci/weak_test_delta.py --base "$(git merge-base origin/develop HEAD)" --head "$(git rev-parse HEAD)"
+      - if: always()
+        run: python scripts/ci/ux_copy_lint.py
+      - if: always()
+        run: python scripts/ci/render_mesh_basics.py --check
+      - if: always()
+        run: python -m pytest -rs -p no:cacheprovider $(grep -v '^[[:space:]]*#' tests/static_ratchets.txt | grep -v '^[[:space:]]*$') tests/test_unreached_modules.py tests/test_control_group_coverage.py tests/test_skip_ratchet.py tests/test_mesh_basics_contract.py tests/test_import_budget.py
+      - if: always()
+        name: The quick guards of ship
+        run: python -m pytest -rs -p no:cacheprovider $(python -c "import sys; sys.path.insert(0,'scripts'); from ci import fast_gate; print(*fast_gate.EARLY_WARNING_TESTS)")
