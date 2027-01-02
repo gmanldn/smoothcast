@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 from collections import OrderedDict
 from concurrent.futures import wait
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import error_log
 import find_query
@@ -629,6 +630,24 @@ def _reserve_cache_capacity(root: Path) -> None:
             raise LinkError(507, "Acquisition cache requires owner review before more downloads.")
 
 
+def _remove_staging(folder: Path, tries: int = 10) -> None:
+    """Remove a job's folder. A tool that has only just ended can still have a file on its way into it."""
+    for _ in range(tries):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not os.path.lexists(folder):
+            return
+        time.sleep(0.1)
+
+
+@contextmanager
+def _search_folder():
+    folder = tempfile.mkdtemp(prefix="smoothcast-search-")
+    try:
+        yield folder
+    finally:
+        _remove_staging(Path(folder))
+
+
 def _safe_media(root: Path, path: Path) -> Path:
     try:
         info = path.lstat()
@@ -801,7 +820,7 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
     if not slot.acquire(blocking=False):
         raise LinkError(429, "YouTube search is busy. Try again shortly.")
     try:
-        with tempfile.TemporaryDirectory(prefix="smoothcast-search-") as directory:
+        with _search_folder() as directory:
             with tempfile.TemporaryFile(dir=directory) as output:
                 command = [launcher, executable, *_youtube_start(executable), "--no-cache-dir",
                            "--no-cookies", "--no-cookies-from-browser",
@@ -2979,7 +2998,7 @@ class LinkJobs:
             finally:
                 self._end_arrival(job)
                 if not delivered and reused is None and not job.home:
-                    shutil.rmtree(directory, ignore_errors=True)
+                    _remove_staging(directory)
                 # Publish a terminal failure only once staging is gone and the
                 # journal holds it, so no reader sees "failed" before it is durable.
                 with self._lock:

@@ -205,13 +205,15 @@ search and downloads are not available there yet.
 `link-sandbox` (`scripts/link_sandbox_macos.py`) needs no administrator rights, no Python and no
 setup. It uses macOS's own `sandbox-exec`, with everything refused that is not named:
 - Each program runs alone and can start no other. It reads the system's libraries and this app,
-  and writes only to the staging folder.
+  and writes only to the staging folder. It makes no hard links and changes no file's mode, flags or owner.
 - yt-dlp reaches only a private UNIX socket to the same egress policy as on Linux. The supervisor
   answers there only to that one process. QuickJS, FFmpeg and FFprobe have no network at all.
 - yt-dlp asks the supervisor for a helper. Only the calls in `HELPER_CALLS` are accepted, and a test
   runs the pinned yt-dlp's own steps against that list. After an update of yt-dlp, look there first.
 - The supervisor ends everything when the job, the launcher or the app ends, and stops a program
   that uses more than 2 GB of memory.
+- The attack test also runs FFprobe under a helper's rules against the same listeners. The saved result
+  is for one macOS build (`kern.osversion`): after a system update the test runs again.
 
 If `sandbox-exec` is missing or the attack test fails, YouTube stays off and the app says why.
 `scripts/ci/packaged_youtube_macos.py` uses and attacks the packaged app on hosted Macs.

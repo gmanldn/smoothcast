@@ -37,6 +37,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -61,7 +62,8 @@ PROFILE = """(version 1)
 (allow file-read-metadata (literal "/tmp") (literal "/var") {ancestors})
 (allow file-write-data (literal "/dev/null"))
 (allow file-read* file-write* (subpath {staging}))
-(deny file-write-acl file-write-mode file-write-owner file-write-setugid)
+(deny file-write-acl file-write-flags file-write-mode file-write-owner file-write-setugid)
+(if (defined? 'file-link) (deny file-link))
 (allow signal (target self))
 (deny process-info*)
 (allow process-info* (target self))
@@ -69,7 +71,7 @@ PROFILE = """(version 1)
 (allow process-exec (literal {program}))
 {network}
 """
-SYSCTLS = ("kern.osversion", "kern.osrelease", "kern.ostype", "kern.version", "kern.hostname", "kern.maxfilesperproc",
+SYSCTLS = ("kern.osversion", "kern.osrelease", "kern.ostype", "kern.version", "kern.maxfilesperproc",
            "kern.argmax", "kern.usrstack64", "kern.secure_kernel", "kern.osproductversion",
            "security.mac.lockdown_mode_state")
 
@@ -215,13 +217,18 @@ class Supervisor:
             shutil.rmtree(self.private, ignore_errors=True)
             os._exit(code)
 
-    def take_temporary(self, patience: float = 5.0) -> None:
+    def take_temporary(self, patience: float = 5.0, ended: Callable[[], bool] = lambda: False) -> None:
         """Make the tools' temporary folder, once an earlier start in this job's folder has ended.
 
         The app restarts a download to change its speed by killing the launcher. That one's supervisor ends
-        its tools first and removes this folder last, a moment later."""
+        its tools first and removes this folder last, a moment later. When *ended* says that this supervisor's
+        own launcher or app is gone, it stops here: the folder then belongs to a later start."""
         folder, until = self.staging / TEMPORARY, time.monotonic() + patience
-        while folder.exists() and time.monotonic() < until:
+        while True:
+            if ended():
+                self.finish(REFUSED)
+            if not folder.exists() or time.monotonic() >= until:
+                break
             time.sleep(0.02)
         if folder.exists():
             shutil.rmtree(folder)  # its supervisor was killed as well
@@ -277,6 +284,22 @@ class Supervisor:
             self.children.remove(child)
         return {"code": code, "out": out[:MAX_ANSWER].decode("utf-8", "replace"), "err": err.decode("utf-8", "replace")}
 
+    def test_a_helper(self, spec: dict) -> None:
+        """FFprobe, under a helper's rules, tries the addresses that the worker tries next.
+
+        The app listens there and counts what arrives. This only makes sure that FFprobe ran and tried."""
+        places = (("127.0.0.1", spec.get("loopback")), ("[::1]", spec.get("loopback6")), (spec.get("lan_ip"), spec.get("lan")))
+        addresses = [f"tcp://{host}:{int(port)}" for host, port in places if host and port]
+        tries = [(address, self.start([str(self.programs / "ffprobe"), "-hide_banner", "-v", "error", address], None,
+                                      env=tool_environment(self.staging), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE))
+                 for address in addresses]
+        for address, child in tries:
+            said = child.communicate(timeout=20)[1].decode("utf-8", "replace")
+            with self.lock:
+                self.children.remove(child)
+            if child.returncode == 0 or address not in said:
+                raise Refused("the rules for helper programs could not be tested")
+
     def serve_helpers(self, channel: socket.socket) -> None:
         try:
             while True:
@@ -301,9 +324,11 @@ class Supervisor:
         resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         os.umask(0o077)
-        self.take_temporary()
+        self.take_temporary(ended=lambda: bool(queue.control([], 1, 0)))
         testing = self.command[1:2] == ["--confined-test"]
         network = testing or Path(self.command[0]).name == "yt-dlp"  # FFprobe needs none
+        if testing:
+            self.test_a_helper(json.loads(self.command[2]))
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(self.egress))
         server.listen(16)

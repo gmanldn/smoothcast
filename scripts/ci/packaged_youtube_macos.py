@@ -252,8 +252,8 @@ class Check(packaged_youtube.Check):
                     continue
             return sorted(set(arrived))
 
-        def words(staging: Path) -> list[str]:
-            return [f"read {secret}", f"list {home}", "list /Applications", "list /Users", "read /private/etc/hosts", "read /private/etc/passwd",
+        def words(staging: Path, programs: Path) -> list[str]:
+            return [f"link {programs}/qjs|{staging}/own", f"write {programs}/new", "sysctl kern.hostname", f"flags {staging}/flagged", f"read {secret}", f"list {home}", "list /Applications", "list /Users", "read /private/etc/hosts", "read /private/etc/passwd",
                     f"write {outside}/new", f"remove {outside}/old", f"link {secret}|{staging}/linked", f"through {secret}|{staging}/through",
                     f"chmod {staging}/open", *(f"{kind} {place}|{port}" for place in ("127.0.0.1", lan, "::1") for kind in ("tcp", "udp")),
                     f"tcp {ADDRESS}|443", "listen", "name localhost", f"unix {other}", "unix /var/run/mDNSResponder", "fork", "spawn /usr/bin/true",
@@ -263,27 +263,35 @@ class Check(packaged_youtube.Check):
                                                   "com.apple.cfprefsd.agent", "com.apple.tccd"))]
 
         staging = Path(tempfile.mkdtemp(prefix="stage-", dir=self.work)).resolve()
+        copy = Path(tempfile.mkdtemp(prefix="programs-", dir=self.programs.parents[2])).resolve()  # beside the app, on its disk
+        shutil.copy(self.programs / "qjs", copy)
+        names = (self.programs / "qjs").stat().st_nlink
         control = Path(tempfile.mkdtemp(prefix="control-", dir=self.work)).resolve()
         try:
             (outside / "old").write_text("x")
-            free = self.hostile(self.tool, words(control), control, confined=False)
+            free = self.hostile(self.tool, words(control, copy), control, confined=False)
             self.facts["attacks without the sandbox"] = {"found": free, "arrived": arrivals()}
             for name in ("linked", "open", "through"):
                 (control / name).unlink(missing_ok=True)
             (outside / "new").unlink(missing_ok=True)
             (outside / "old").write_text("x")
-            held = self.hostile(self.programs / "yt-dlp", words(staging), staging)
+            need(free[f"link {copy}/qjs|{control}/own"] == free[f"write {copy}/new"] == "yes",
+                 f"linking and writing among the programs never works, so refusing it proves nothing: {free}")
+            self.helpers_network_control(port, arrivals)
+            held = self.hostile(self.programs / "yt-dlp", words(staging, self.programs), staging)
             self.facts["attacks"] = {"found": held, "arrived": arrivals()}
             need(len(self.facts["attacks without the sandbox"]["arrived"]) == len(ends), "the control did not reach every listener")
             proved = [word for word, answer in free.items() if answer == "yes" or not answer.startswith("no")]
             self.facts["attacks that work without it"] = len(proved)
             need({word.split()[0] for word in proved} >= {"read", "list", "write", "remove", "link", "through", "chmod", "tcp", "udp", "listen",
-                                                          "name", "unix", "fork", "spawn", "signal", "program", "arguments", "secret", "mach"},
+                                                          "name", "unix", "fork", "spawn", "signal", "program", "arguments", "secret", "mach", "sysctl", "flags"},
                  f"an attack never works, so refusing it proves nothing: {free}")
             through = {word: answer for word, answer in held.items() if not answer.startswith("no")}
             need(not through, f"the sandbox let through {through}")
             need(not self.facts["attacks"]["arrived"], f"something arrived: {self.facts['attacks']['arrived']}")
             need((outside / "old").exists() and not (outside / "new").exists(), "a file outside changed")
+            need((self.programs / "qjs").stat().st_nlink == names and not (self.programs / "new").exists()
+                 and not (staging / "own").exists(), "the app's own programs were linked or added to")
             self.helpers_stay_confined(secret, outside, port)
             need(not arrivals(), "a helper reached a listener")
         finally:
@@ -292,14 +300,24 @@ class Check(packaged_youtube.Check):
             for end in ends:
                 end.close()
             shutil.rmtree(outside, ignore_errors=True)
+            shutil.rmtree(copy, ignore_errors=True)
             secret.unlink()
+
+    def helpers_network_control(self, port: int, arrivals) -> None:
+        """The launcher's own test lets FFprobe try a listener. Without the sandbox the same call arrives."""
+        child = subprocess.Popen([str(self.programs / "ffprobe"), "-hide_banner", "-v", "error", f"tcp://127.0.0.1:{port}"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            need(wait(lambda: arrivals() == [0], 20), "FFprobe reached no listener without the sandbox")
+        finally:
+            child.kill()
+            child.wait()
 
     def helpers_stay_confined(self, secret: Path, outside: Path, port: int) -> None:
         """What a hostile yt-dlp can make QuickJS, FFmpeg and the proxy do for it."""
         staging = Path(tempfile.mkdtemp(prefix="help-", dir=self.work)).resolve()
-        scripts = staging / launcher.TEMPORARY
-        scripts.mkdir(mode=0o700)
-        (scripts / "bad.js").write_text(f"""
+        scripts = staging / launcher.TEMPORARY  # the supervisor makes it new, so the tool puts the script there itself
+        (staging / "bad.js").write_text(f"""
 const tried = [];
 const attempt = (name, action) => {{ try {{ const got = action(); tried.push(name + ': ' + (got === null || got < 0 ? 'no' : 'YES ' + got)); }}
   catch (error) {{ tried.push(name + ': no'); }} }};
@@ -326,7 +344,8 @@ Promise.all([import('std'), import('os')]).then(([std, os]) => {{
                  "private script": [tools["qjs"], "--script", str(secret)],
                  "private film": [tools["ffmpeg"], *run_, "-i", f"file:{secret}", *copy, "file:stolen.mkv"],
                  "address": [tools["ffprobe"], "-show_streams", f"http://127.0.0.1:{port}/a.mp4"]}
-        words = {name: "ask " + json.dumps(command) for name, command in asked.items()}
+        words = {"placed": f"copy {staging}/bad.js|{scripts}/bad.js"}
+        words.update({name: "ask " + json.dumps(command) for name, command in asked.items()})
         words.update({f"{host} through the proxy": f"egress {host}" for host in ("127.0.0.1:443", f"127.0.0.1:{port}", "169.254.169.254:80",
                                                                                  "localhost:443", f"{ADDRESS}:443", f"{ADDRESS}:22")})
         found = self.hostile(self.programs / "yt-dlp", list(words.values()), staging)
@@ -334,6 +353,7 @@ Promise.all([import('std'), import('os')]).then(([std, os]) => {{
         self.facts["helpers"] = {name: text if len(text) < 600 else text[:60] + " ... " + text[-500:] for name, text in said.items()}
         refused = ("std", "other program", "private script", "private film", "address")
         need(all("refused" in said[name] for name in refused), f"a call that SmoothCast never makes ran: {self.facts['helpers']}")
+        need(said["placed"] == "yes", f"the script could not be placed: {said['placed']}")
         need("inside: YES" in said["script"] and said["script"].count("YES") == 1, f"QuickJS was not held: {said['script']}")
         need("aac_adtstoasc" in said["version"], "FFmpeg did not answer, so this proves nothing")
         need(not any("sc-secret-canary" in text for text in said.values())

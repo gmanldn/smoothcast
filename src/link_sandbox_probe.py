@@ -444,6 +444,21 @@ def _identity(launcher: str) -> dict | None:
             "sha256": digest}
 
 
+def _system() -> str | None:
+    """The macOS build that a result is for: its isolation is the system's own, so an update needs a new test.
+
+    "" when it cannot be read, None on a system whose results do not depend on it."""
+    if sys.platform != "darwin":
+        return None
+    import ctypes
+    size, text = ctypes.c_size_t(64), ctypes.create_string_buffer(64)
+    try:
+        failed = ctypes.CDLL(None).sysctlbyname(b"kern.osversion", text, ctypes.byref(size), None, ctypes.c_size_t(0))
+    except (OSError, AttributeError):
+        return ""
+    return "" if failed else text.value.decode("ascii", "replace")
+
+
 def save(launcher: str, result: Qualification,
          engines: dict[str, str] | None = None,
          observed_engines: dict[str, dict] | None = None) -> bool:
@@ -458,11 +473,14 @@ def save(launcher: str, result: Qualification,
         if engine_identity is None or (observed is not None and engine_identity != observed):
             return False
         engine_identities[name] = observed or engine_identity
+    system = _system()
+    if system == "":
+        return False
     import store  # atomic temp+fsync+rename, owner-only (#701)
 
     return store.Store(cache_path(), CACHE_SCHEMA).write(
         {"schema": CACHE_SCHEMA, "launcher": identity,
-         "engines": engine_identities, **result.as_dict()})
+         "engines": engine_identities, **({} if system is None else {"system": system}), **result.as_dict()})
 
 
 def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
@@ -480,6 +498,9 @@ def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
             and isinstance(data.get("checks"), dict)
             and all(data["checks"].get(name) == "pass" for name in CHECKS)
             and isinstance(data.get("engines"), dict)):
+        return False
+    system = _system()
+    if system is not None and (not system or data.get("system") != system):
         return False
     if _peer_mode(Path(launcher)):
         import link_provision

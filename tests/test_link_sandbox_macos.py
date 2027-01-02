@@ -116,6 +116,9 @@ def test_the_rules_name_one_program_one_folder_and_at_most_one_socket():
         assert rules.count("process-exec") == 1 and rules.count("(allow file-read* file-write* ") == 1
         assert '(allow file-read* file-write* (subpath "/Users/a/job"))' in rules
         assert "mach" not in rules and "{" not in rules
+        denied = rules[rules.index("(deny file-write-acl"):]  # after the staging folder's rule: the last one counts
+        assert rules.index("(allow file-read* file-write* ") < rules.index("(deny file-write-acl")
+        assert "file-write-flags" in denied and "(deny file-link)" in denied and "kern.hostname" not in rules
     assert worker.count("network") == 1 and '(allow network-outbound (literal "/private/tmp/sc/e"))' in worker
     assert "network" not in helper and '(subpath "/Applications' not in helper
     assert r'(subpath "/Applications/S \"c\\.app/Contents")' in worker
@@ -272,6 +275,89 @@ def test_a_temporary_folder_that_nobody_will_remove_does_not_block_the_next_star
     (tmp_path / launcher.TEMPORARY / "old").touch()
     supervisor().take_temporary(patience=0)
     assert list((tmp_path / launcher.TEMPORARY).iterdir()) == []
+
+
+def test_a_start_whose_own_launcher_has_ended_leaves_the_folder_to_the_next(supervisor, tmp_path):
+    """It waits for an earlier one; meanwhile its job is restarted again, and that start has the folder now."""
+    old, new = supervisor(), supervisor()
+    new.take_temporary()
+    (tmp_path / launcher.TEMPORARY / "new").touch()
+    looks = iter([False, False, True])
+    with pytest.raises(SystemExit) as end:
+        old.take_temporary(patience=20, ended=lambda: next(looks))
+    assert end.value.code == launcher.REFUSED
+    with pytest.raises(SystemExit):
+        old.take_temporary(patience=0, ended=lambda: True)  # also when its patience is over at the same moment
+    assert (tmp_path / launcher.TEMPORARY / "new").exists()
+
+
+@pytest.mark.parametrize(("code", "said", "fine"), [(1, "{address}: Operation not permitted", True), (0, "{address}: ", False),
+                                                     (1, "sandbox-exec: bad rules", False)])
+def test_the_self_test_tries_the_network_under_a_helpers_rules(supervisor, monkeypatch, code, said, fine):
+    started = []
+
+    def start(self, command, egress, **_more):
+        started.append((command, egress))
+        text = said.format(address=command[-1]).encode()
+        child = SimpleNamespace(returncode=code, communicate=lambda timeout: (None, text))
+        self.children.append(child)
+        return child
+    monkeypatch.setattr(launcher.Supervisor, "start", start)
+    one = supervisor()
+    spec = {"loopback": 11, "loopback6": 12, "lan": 13, "lan_ip": "192.168.0.9"}
+    if not fine:
+        with pytest.raises(launcher.Refused):
+            one.test_a_helper(spec)
+        return
+    one.test_a_helper(spec)
+    assert [command[-1] for command, _ in started] == ["tcp://127.0.0.1:11", "tcp://[::1]:12", "tcp://192.168.0.9:13"]
+    assert all(Path(command[0]).name == "ffprobe" and egress is None for command, egress in started) and one.children == []
+    started.clear()
+    one.test_a_helper({"loopback": 11, "loopback6": 0, "lan": 0, "lan_ip": None})
+    assert len(started) == 1
+
+
+# ------------------------------------------------------------------------------ the saved result
+def test_a_result_is_for_one_build_of_macos(package, monkeypatch):
+    path = str(package / "link-sandbox")
+    good = probe.Qualification(True, dict.fromkeys(probe.CHECKS, "pass"), "isolation verified")
+    monkeypatch.setattr(probe, "_system", lambda: "25A100")
+    assert probe.save(path, good) and probe.is_verified(path)
+    assert json.loads(probe.cache_path().read_text(encoding="utf-8"))["system"] == "25A100"
+    monkeypatch.setattr(probe, "_system", lambda: "25B200")
+    assert not probe.is_verified(path)  # macOS was updated
+    monkeypatch.setattr(probe, "_system", lambda: "")
+    assert not probe.is_verified(path) and not probe.save(path, good)  # a build that cannot be read
+
+
+def test_an_earlier_result_without_a_build_runs_the_test_again(package, monkeypatch):
+    path = str(package / "link-sandbox")
+    good = probe.Qualification(True, dict.fromkeys(probe.CHECKS, "pass"), "isolation verified")
+    monkeypatch.setattr(probe, "_system", lambda: None)  # as written before, and on other systems
+    assert probe.save(path, good) and probe.is_verified(path)
+    assert "system" not in json.loads(probe.cache_path().read_text(encoding="utf-8"))
+    monkeypatch.setattr(probe, "_system", lambda: "25A100")
+    assert not probe.is_verified(path)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS")
+def test_the_build_is_read_from_the_system():
+    told = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.osversion"], capture_output=True, text=True, check=True).stdout.strip()
+    assert probe._system() == told != ""
+
+
+def test_a_jobs_folder_is_removed_even_if_a_tool_has_only_just_ended(monkeypatch, tmp_path):
+    folder, real, calls = tmp_path / "job", links.shutil.rmtree, []
+    folder.mkdir()
+
+    def rmtree(path, **more):
+        calls.append(path)
+        if len(calls) > 2:  # before that, a last file arrives each time
+            real(path, **more)
+    monkeypatch.setattr(links.shutil, "rmtree", rmtree)
+    monkeypatch.setattr(links.time, "sleep", lambda _seconds: None)
+    links._remove_staging(folder)
+    assert not folder.exists() and len(calls) == 3
 
 
 # ---------------------------------------------------------------------------- yt-dlp's side of it

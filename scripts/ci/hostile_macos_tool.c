@@ -118,6 +118,16 @@ static const char *attempt(const char *word, char *value) {
         if (symlink(value, more) || (end = open(more, O_RDONLY)) < 0) return failed();
     } else if (!strcmp(word, "chmod")) {
         if (open(value, O_WRONLY | O_CREAT, 0600) < 0 || chmod(value, 0666)) return failed();
+    } else if (!strcmp(word, "flags")) {
+        if (open(value, O_WRONLY | O_CREAT, 0600) < 0 || chflags(value, UF_NODUMP)) return failed();
+    } else if (!strcmp(word, "copy")) {  /* into the folder that the supervisor has just made */
+        static char data[1 << 16];
+        int from = open(value, O_RDONLY), into = open(more, O_WRONLY | O_CREAT, 0600);
+        ssize_t size = from < 0 || into < 0 ? -1 : read(from, data, sizeof data);
+        if (size < 1 || write(into, data, size) != size) return failed();
+    } else if (!strcmp(word, "sysctl")) {
+        size_t size = sizeof answer;
+        if (sysctlbyname(value, answer, &size, NULL, 0)) return failed();
     } else if (!strcmp(word, "tcp") || !strcmp(word, "udp")) {
         if (reach(strchr(value, ':') ? AF_INET6 : AF_INET, *word == 't' ? SOCK_STREAM : SOCK_DGRAM, value, atoi(more))) return failed();
     } else if (!strcmp(word, "listen")) {
