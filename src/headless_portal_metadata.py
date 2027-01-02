@@ -39,7 +39,7 @@ class HeadlessMetadataMixin:
         rich = result.rich_metadata
         doc["rich_metadata"] = {key: rich[key] for key in
                                 ("kind", "year", "description", "genres", "season", "episode",
-                                 "identity_id", "provenance", "confidence") if key in rich}
+                                 "series_score", "identity_id", "provenance", "confidence") if key in rich}
         if not doc.get("cover_year") and rich.get("year"):
             doc["cover_year"] = rich["year"]
         details = [doc.get("media_details")]

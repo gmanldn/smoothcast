@@ -44,6 +44,14 @@ def _genres(value):
     return found
 
 
+def series_score(provider, kind, value):
+    """TVmaze's own average for a whole series, out of 10; None for any other source or kind."""
+    if (provider != "TVmaze" or kind not in ("series", "episode")
+            or type(value) not in (int, float) or not 0 < value <= 10):
+        return None
+    return round(float(value), 1) or None
+
+
 def _imdb(value):
     return value if isinstance(value, str) and re.fullmatch(r"tt[0-9]{7,10}", value) else None
 
