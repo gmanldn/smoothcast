@@ -14,7 +14,8 @@ JS = r"""
   const FILTER=/[\w-]+:(?=\S)/;
   const LINK=/(?:^|\s)(?:www\.\S|[^\s\/]+\.[a-z]{2,}[\/?#])|^\S+@\S+\.\S+$|^(?:[\/\\]|~\/)|^(?:[a-f0-9]{40}|[a-z2-7]{32})$/i;
   const sources=new Map(),inFlight=new Map();  // what each source is doing for the words in the box
-  let timer=null,composing=false,bySelf=false,said="";
+  let timer=null,composing=false,bySelf=false,said="",disconnected=false,retryTimer=null;
+  const interrupted=new Map();
   const words=()=>input.value.trim();
   const online=q=>q.length>=3&&!FILTER.test(q)&&!LINK.test(q);
   const wanted=()=>NAMES.filter(name=>!window.findSourceOff?.(name));
@@ -26,6 +27,7 @@ JS = r"""
   function overall(){
     const q=words(),use=usable();
     if(!q||!csrf)return "";
+    if(disconnected)return "SmoothCast is reconnecting. Interrupted searches will retry when the room returns.";
     if(q.length<3)return "Type 3 or more letters to search online too.";
     if(!online(q)&&!use.some(asked))return "";
     if(!wanted().length)return "Online search is switched off in this browser. The information button turns it on.";
@@ -59,7 +61,7 @@ JS = r"""
     const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
     try{line.textContent=next;line.hidden=!next;if(same)library.textContent=said=home}finally{restore()}
   }
-  const canStart=q=>!!csrf&&!stalePage&&!composing&&online(q)&&linkCapabilities.auto_search===true&&wanted().some(ready);
+  const canStart=q=>!!csrf&&!stalePage&&!disconnected&&!composing&&online(q)&&linkCapabilities.auto_search===true&&wanted().some(ready);
   const wait=()=>{clearTimeout(timer);timer=null};
   function typed(event){
     wait();
@@ -69,6 +71,39 @@ JS = r"""
       timer=setTimeout(()=>{timer=null;bySelf=true;try{if(words()===q&&canStart(q))input.dispatchEvent(new Event("sc-find-external"))}finally{bySelf=false}paint()},PAUSE_MS);
     paint();
   }
+  // A successful authenticated room snapshot, not the browser's network event,
+  // authorises one replay of an interrupted read. Never replay a download action.
+  function retryInterrupted(){
+    clearTimeout(retryTimer);
+    retryTimer=setTimeout(()=>{
+      retryTimer=null;
+      if(disconnected||stalePage||!csrf||document.hidden||location.hash!=="#findPanel")return;
+      for(const [name,old] of interrupted){
+        const source=asked(name);
+        if(old.session!==csrf||old.q!==words()||!wanted().includes(name)){interrupted.delete(name);continue}
+        if(!source||source.state==="done"){interrupted.delete(name);continue}
+        if(source.state!=="failed"||!ready(name))continue;
+        interrupted.delete(name);
+        input.dispatchEvent(new Event("sc-find-resume-"+name));
+      }
+    },0);
+  }
+  window.scFindConnection=live=>{
+    if(!live){
+      if(!disconnected)interrupted.clear();
+      disconnected=true;
+      wait();
+      for(const name of wanted()){
+        const source=asked(name);
+        if(source&&["searching","failed"].includes(source.state))interrupted.set(name,source);
+      }
+    }else if(disconnected){
+      disconnected=false;
+      window.scFindLibraryRecovered?.();
+      retryInterrupted();
+    }
+    paint();
+  };
   window.scFindNotInLibrary=()=>said=notInLibrary();
   window.scFindPaint=paint;
   window.scFindState=name=>asked(name)?.state||"";
@@ -83,8 +118,11 @@ JS = r"""
     return true;
   };
   window.scFindSource=(name,state,count=0)=>{
-    if(state==="idle"){sources.delete(name);inFlight.get(name)?.abort();inFlight.delete(name)}
-    else{wait();sources.set(name,{state,count,q:words(),session:csrf,bySelf})}
+    if(state==="idle"){interrupted.delete(name);sources.delete(name);inFlight.get(name)?.abort();inFlight.delete(name)}
+    else{wait();sources.set(name,{state,count,q:words(),session:csrf,bySelf});
+      if(state==="done")interrupted.delete(name);
+      else if(disconnected)interrupted.set(name,sources.get(name));
+      else if(state==="failed"&&interrupted.has(name))retryInterrupted()}
     paint();
   };
   // A request made with this signal ends when its words no longer count, which frees the host's one slot.
