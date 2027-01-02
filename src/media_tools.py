@@ -29,12 +29,13 @@ import frozen_runtime
 MediaTool = Literal["ffmpeg", "ffprobe", "ffplay"]
 TOOLS: tuple[str, ...] = ("ffmpeg", "ffprobe", "ffplay")
 SIDECAR_DIR = "ffmpeg"
+_POPEN = subprocess.Popen  # the real one: a test's stand-in has no process to limit
 MISSING_CODE = "ffmpeg.bundled_missing"
 # Limits for ffprobe on untrusted media (#10331), with generous room over long films.
 # One allocation; FFmpeg applies it on every system. The largest is one track's index, 24 bytes a
 # frame: TrueHD sound has 1,200 frames a second, so 512 MB holds five hours of it in an MP4.
 PROBE_BLOCK_BYTES = 512 * 1024 * 1024
-# The process's own data, not mapped libraries; Linux only. A real index takes space in the
+# The process's own data, not mapped libraries. A real index takes space in the
 # file, so the limit grows with the file; the longest films measured need under 5 times its size.
 PROBE_MEMORY_BASE = 256 * 1024 * 1024
 PROBE_MEMORY_PER_BYTE = 16
@@ -103,12 +104,16 @@ def find_media_tool(name: MediaTool) -> str | None:
         return None
 
 
+def _ffprobe_at(args: list[str]) -> int:
+    """Where ffprobe is in *args*: after the isolation launcher, if there is one; -1 for none."""
+    return next((at for at, arg in enumerate(args)  # "ffprobe.EXE" from Windows' PATH
+                 if re.split(r"[/\\]", arg)[-1].casefold() in ("ffprobe", "ffprobe.exe")), -1)
+
+
 def limited_probe(args: list[str]) -> list[str]:
     """*args* with ffprobe's largest allocation limited; ffprobe may follow an isolation launcher."""
-    for at, arg in enumerate(args):
-        if re.split(r"[/\\]", arg)[-1].casefold() in ("ffprobe", "ffprobe.exe"):  # "ffprobe.EXE" from Windows' PATH
-            return [*args[:at + 1], "-max_alloc", str(PROBE_BLOCK_BYTES), *args[at + 1:]]
-    return args
+    at = _ffprobe_at(args)
+    return [*args[:at + 1], "-max_alloc", str(PROBE_BLOCK_BYTES), *args[at + 1:]] if at >= 0 else args
 
 
 def probe_memory(source: str) -> int:
@@ -124,21 +129,31 @@ def limit_memory(proc: subprocess.Popen, limit: int) -> bool:
     """Limit a just-started child's data memory, and that of anything it starts; never raises.
 
     Set from outside because ``preexec_fn`` is unsafe in a threaded process. Until it applies,
-    only the ``limited_probe`` limit holds; memory already in use counts afterwards. A child of
-    an isolation launcher gets this limit only if it starts later, so there too ``limited_probe``
-    is the one limit to rely on.
+    only the ``limited_probe`` limit holds; memory already in use counts afterwards. Linux and
+    Windows refuse memory beyond the limit; on macOS the child is stopped soon after passing it.
+
+    Linux: a child of an isolation launcher gets this limit only if it starts later, so there too
+    ``limited_probe`` is the one limit to rely on. Windows: the launcher has a job with its own
+    memory limit, which cannot go inside another one, so it is left alone.
     """
     pid = getattr(proc, "pid", None)
-    if not sys.platform.startswith("linux") or not isinstance(pid, int):
+    if not isinstance(pid, int):
         return False
-    import resource
     try:
-        hard = resource.prlimit(pid, resource.RLIMIT_DATA)[1]
-        limit = limit if hard == resource.RLIM_INFINITY else min(limit, hard)
-        resource.prlimit(pid, resource.RLIMIT_DATA, (limit, limit))
-    except (OSError, ValueError):  # already finished, or not ours to limit
-        return False
-    return True
+        if sys.platform.startswith("linux"):
+            import resource
+            hard = resource.prlimit(pid, resource.RLIMIT_DATA)[1]
+            limit = limit if hard == resource.RLIM_INFINITY else min(limit, hard)
+            resource.prlimit(pid, resource.RLIMIT_DATA, (limit, limit))
+            return True
+        if sys.platform in ("win32", "darwin") and isinstance(proc, _POPEN):
+            import process_memory
+            if sys.platform == "darwin":
+                return proc.poll() is None and process_memory.watch(proc, limit)
+            return _ffprobe_at(list(map(str, proc.args))) < 1 and process_memory.limit_in_job(proc, limit)
+    except (OSError, ValueError, TypeError):  # already finished, or not ours to limit
+        pass
+    return False
 
 
 def probe() -> dict:
