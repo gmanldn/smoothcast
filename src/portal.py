@@ -3559,7 +3559,7 @@ __SC_ROOM_GLANCE__
 <h3 id="linkHeading" tabindex="-1">Paste a YouTube or magnet link</h3>
 <form id="linkForm">
 <label for="linkInput" class="sr-only">YouTube video or magnet link</label>
-<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="Paste here to add" aria-describedby="linkAvailability" required title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter.">
+<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="Paste here" aria-describedby="linkAvailability" required title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter.">
 <button id="linkSubmit" data-entry-action="true" type="submit" disabled title="Add this link to Up Next. Only add media you have permission to use.">Add</button>
 </form>
 <p class="field-hint" id="linkPermission">Only add media you have permission to use.</p>
