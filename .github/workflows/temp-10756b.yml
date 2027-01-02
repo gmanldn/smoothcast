@@ -1,0 +1,32 @@
+name: temporary focused check 10756 requests
+on:
+  push:
+    branches: [scratch/10756-mesh-requests]
+permissions:
+  contents: read
+env:
+  SMOOTHCAST_TEST_CONTEXT: '1'
+jobs:
+  requests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install -q -e '.[dev]' 'setuptools>=77' && python scripts/ci/ensure_ffmpeg.py
+      - name: With the change, and the other users of these paths
+        run: >-
+          python -m pytest -rfs --tb=short -n 3 --dist loadfile tests/test_mesh_files.py tests/test_portal.py
+          tests/test_category_routes.py tests/test_fault_sweep.py tests/test_mesh_cache_eviction.py
+          tests/test_mesh_play_end_to_end.py
+      - name: Without the change both must fail
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout "$(git merge-base origin/develop HEAD)" -- src/portal.py
+          code=0
+          python -m pytest -rf --tb=short -n 0 tests/test_mesh_files.py -k another_sites_page > out.txt || code=$?
+          cat out.txt
+          test "$code" = 1
+          grep -q "2 failed" out.txt
