@@ -185,16 +185,21 @@ class _MediaStatusListener:
         self.identifier = identifier
         self.cast = cast
         controller = getattr(cast, "media_controller", None)
-        self._applied = getattr(getattr(controller, "status", None), "last_updated", None)
+        self._seen = getattr(controller, "status", None)
+        self._applied = getattr(self._seen, "last_updated", None)
 
     def new_media_status(self, status: Any) -> None:
         # An empty MEDIA_STATUS (no media session) is notified without being
         # applied: ``last_updated`` stands still and the old playback remains (#8664).
+        # Only a received message notifies the same status object twice: a dropped
+        # channel always replaces it with a new, blank one, which is no answer. After
+        # that an empty answer leaves the blank as it is: UNKNOWN, never applied (#10658).
         applied = getattr(status, "last_updated", None)
         # Identity, not equality: two applied updates can share one clock tick.
-        ended = (applied is not None and applied is self._applied
-                 and str(getattr(status, "player_state", "")) in ("PLAYING", "PAUSED", "BUFFERING"))
-        self._applied = applied
+        ended = (status is self._seen and applied is self._applied
+                 and str(getattr(status, "player_state", "")) in (
+                     ("UNKNOWN",) if applied is None else ("PLAYING", "PAUSED", "BUFFERING")))
+        self._seen, self._applied = status, applied
         with self.backend._lock:
             if (self.backend._closed
                     or self.backend._casts.get(self.identifier) is not self.cast
