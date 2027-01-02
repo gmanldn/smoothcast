@@ -985,6 +985,8 @@ An installed copy resolves, downloads and qualifies its candidate from the offic
 
 #### Updates and casting
 
+Updates that restart SmoothCast install themselves together, as the newest version, at most once every 30 minutes. The update button on the SmoothCast computer shows that one is waiting; press **Restart now** to install it at once.
+
 An update must never interrupt a cast, a transfer or the page you are on. Process roles are tagged so a bounce touches only SmoothCast's own affected services; transfer admission is fenced so an idle restart cannot cut a transfer off; and a protected handoff requires a casting-owner readiness receipt. Cooperative prepare, ready and reattach messages are specified (#3985) and idle-only casting admission is enforced. A change whose scope cannot be proven non-disruptive stays staged behind the manual **Update** button. A separate cast agent that survives daemon restarts is designed but awaits approval (#3989).
 
 #### Update checks and trust
