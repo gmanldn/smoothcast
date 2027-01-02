@@ -829,7 +829,7 @@ Sources: docs/LIBRARY_INDEX.md; docs/MESH_PROTOCOL.md; docs/MESH_SEARCH.md; src/
 
 #### Job contract
 
-A guest confirms acquisition authority with each request. The room host executes: one active worker and at most four outstanding jobs per room, with the same canonical source coalesced. Stages are pending, resolving, downloading, verifying, queueing and ready, or a failure or cancellation. Free disk space is the only size limit: a download starts when the file fits with 2 GiB to spare and stops if free space falls below 512 MiB (on Windows 3 GiB and 1.5 GiB). It may take 30 minutes, or longer for files over 2 GiB, up to 12 hours. The feed never publishes a source URL, tracker, infohash, host path or peer address.
+A guest confirms acquisition authority with each request. The room host executes: one active worker and at most four outstanding jobs per room, with the same canonical source coalesced. Stages are pending, resolving, downloading, verifying, queueing and ready, or a failure or cancellation. Free disk space is the only size limit: a download starts when the file fits with 3 GiB to spare and stops if free space falls below 1.5 GiB. A refused download says how much free space it needs. It may take 30 minutes, or longer for files over 2 GiB, up to 12 hours. The feed never publishes a source URL, tracker, infohash, host path or peer address.
 
 #### Sources
 
