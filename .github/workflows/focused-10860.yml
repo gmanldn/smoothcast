@@ -21,11 +21,11 @@ jobs:
           - {name: before, old: '1', browser: '', tests: 'tests/test_room_sign_ins_restart.py'}
           - {name: before-fixes, src: '491b5f6a5574e14c700c83c226b2b971aa21c790', browser: '', tests: 'tests/test_room_sign_ins.py'}
           - {name: mutants, browser: '', tests: ''}
-          - {name: ratchets, browser: '', tests: 'tests/test_ruff_baselines.py tests/test_import_budget.py tests/test_egress.py tests/test_control_group_coverage.py tests/test_complexity_budget.py tests/test_geometry_limits_documented.py tests/test_manual*.py tests/test_store.py tests/test_request_path_file_openers_ratchet.py tests/test_windows_portability_lint.py tests/test_error*.py tests/test_portal_page*.py tests/test_*ratchet*.py tests/test_*budget*.py tests/test_settings*.py'}
+          - {name: ratchets, browser: '', tests: 'tests/test_no_source_text_tests.py tests/test_ruff_baselines.py tests/test_import_budget.py tests/test_egress.py tests/test_control_group_coverage.py tests/test_complexity_budget.py tests/test_geometry_limits_documented.py tests/test_manual*.py tests/test_store.py tests/test_request_path_file_openers_ratchet.py tests/test_windows_portability_lint.py tests/test_error*.py tests/test_portal_page*.py tests/test_*ratchet*.py tests/test_*budget*.py tests/test_settings*.py'}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {fetch-depth: 0, ref: 'df3994421027f411a7da23df10690d60df56c0e0'}
+        with: {fetch-depth: 0, ref: '2d415082d5225fd35259c8d53d57209f123c37ae'}
       - run: git rev-parse HEAD
       - if: matrix.old
         run: git checkout $(git merge-base HEAD origin/develop) -- src && git status --short | head -20
