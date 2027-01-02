@@ -166,7 +166,7 @@ class Cast:
 class Source(Unattended):
     """A source install in a profile of its own. It runs as its service does, and updates itself."""
 
-    def __init__(self, work: Path, swarm: Swarm, older: str, commit: str):
+    def __init__(self, work: Path, swarm: Swarm, oldest: str, commit: str):
         self.installed = work / "opt" / "smoothcast"
         super().__init__(str(self.installed / "sc.py"), swarm)
         self.commit = commit
@@ -177,7 +177,7 @@ class Source(Unattended):
         # ignores Git's own settings, so a stand-in for git answers for that address. All the rest is real.
         official, self.develop = "https://github.com/gmanldn/smoothcast.git", work / "develop.git"
         self.run("/usr/bin/git", "clone", "-q", "--bare", "--no-tags", str(ROOT), str(self.develop))
-        self.publish(older)
+        self.publish(oldest)
         shim = work / "bin" / "git"
         shim.parent.mkdir(parents=True)
         shim.write_text(f'#!/bin/sh\nexec /usr/bin/git -c url.file://{self.develop}.insteadOf={official} "$@"\n', encoding="utf-8")
@@ -293,6 +293,18 @@ class Source(Unattended):
         self.enter()
         return round(time.monotonic() - began, 1)
 
+    def become_managed(self, older: str) -> None:
+        """A first update, taken at the next start of the service. From then on it runs from releases/, as on a
+        computer that has been updated before. A new installation does not start itself again for an update."""
+        self.publish(older)
+        deadline = time.monotonic() + 600
+        while '"deferred"' not in (said := self.updates()):
+            need(time.monotonic() < deadline, f"the first update was not staged: {said} {self.log()}")
+            time.sleep(10)
+        self.stop()
+        self.start()
+        need(self.build() == older, f"the older build is {older}, running {self.build()}: {said} {self.log()}")
+
     def updates(self) -> str:
         """What the service says about the waiting update, or nothing while it starts again."""
         try:
@@ -318,16 +330,20 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
     long_film = make_long_film(work / "long-film.mkv")
     seeder = work / "seeder"  # the apps must not find the seeder's own copy
     older = command("git", "-C", str(base), "rev-parse", "HEAD").strip()
-    receipt: dict = {"older": older, "commit": commit}
-    with Swarm(work, first, str(seeder)) as swarm, Source(work, swarm, older, commit) as host:
+    oldest = command("git", "-C", str(base), "rev-parse", "HEAD^").strip()
+    command("git", "-C", str(base), "checkout", "-q", "--detach", oldest)
+    receipt: dict = {"oldest": oldest, "older": older, "commit": commit}
+    with Swarm(work, first, str(seeder)) as swarm, Source(work, swarm, oldest, commit) as host:
         step("install the older build")
         host.install(base)
         command("sudo", "dpkg", "--remove", "--force-depends", *GONE)
         need(not [name for name in NAMES if shutil.which(name)], "a program is still installed")
         step("start the older build")
         host.start()
+        need(host.build() == oldest, f"installed {oldest}, running {host.build()}")
+        step("its first update, at the next start")
+        host.become_managed(older)
         receipt["before"] = {"build": host.build(), "offered": host.room.state().get("link_capabilities")}
-        need(receipt["before"]["build"] == older != commit, f"the older build is {older}, running {host.build()}")
         need(receipt["before"]["offered"].get("magnet") is not True, "the old build needs no repair")
         step("play a film, and publish a new commit meanwhile")
         with Cast(host, long_film) as film:
