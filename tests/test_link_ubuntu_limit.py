@@ -1,6 +1,8 @@
 """Ubuntu's AppArmor limit is named, never offered as something to set up (#9905)."""
 import json
 import os
+from pathlib import Path
+import shlex
 import subprocess
 from types import SimpleNamespace
 
@@ -43,6 +45,7 @@ def ubuntu(monkeypatch, tmp_path):
     return wrapper, tools, denied, ran
 
 
+STATUS = Path("/proc/self/status")
 UNSHARE = "unshare: write failed /proc/self/uid_map: Operation not permitted"
 BWRAP = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
 
@@ -150,6 +153,10 @@ def packaged_helper(ubuntu, monkeypatch, tmp_path):
     def lstat(path):
         return SimpleNamespace(st_mode=state["mode"], st_uid=state["uid"]) if path == helper else real(path)
     monkeypatch.setattr(type(helper), "lstat", lstat)
+    if not STATUS.exists():  # Windows and macOS: what Linux says of an ordinary process
+        read = type(helper).read_text
+        monkeypatch.setattr(type(helper), "read_text", lambda path, *a, **k:
+                            "Name:\tx\nNoNewPrivs:\t0\n" if path == STATUS else read(path, *a, **k))
     monkeypatch.setattr(link_ubuntu_limit, "HELPER", helper)
     monkeypatch.setattr(link_ubuntu_limit.sys, "frozen", True, raising=False)
     monkeypatch.setattr(link_ubuntu_limit.sys, "_MEIPASS", str(helper.parent / "_internal"), raising=False)
@@ -172,7 +179,7 @@ def test_the_helper_is_used_only_for_what_ubuntu_refuses(ubuntu, packaged_helper
         for mode, used in ((False, http), (True, peer)):
             assert link_provision.install(peer=mode) == (True, str(wrapper))
             last = wrapper.read_text(encoding="utf-8").splitlines()[-1]
-            assert (last == f'exec {helper} {"peer" if mode else "http"} "$@"') is used
+            assert (last == f'exec {shlex.quote(str(helper))} {"peer" if mode else "http"} "$@"') is used
             assert str(helper) in last or "link_sandbox_" in last
             assert link_provision.is_peer_launcher(str(wrapper)) is mode
 
@@ -210,6 +217,6 @@ def test_an_unfit_helper_leaves_ubuntus_limit_in_place(ubuntu, packaged_helper, 
     else:
         real = type(helper).read_text
         monkeypatch.setattr(type(helper), "read_text", lambda path, *a, **k:
-                            "Name:\tx\nNoNewPrivs:\t1\n" if str(path) == "/proc/self/status" else real(path, *a, **k))
+                            "Name:\tx\nNoNewPrivs:\t1\n" if path == STATUS else real(path, *a, **k))
     assert link_ubuntu_limit.namespace_block() == "all" and link_ubuntu_limit.helper(peer=True) is None
     assert link_provision.install(peer=True) == (False, deb_link_worker.NOTHING)

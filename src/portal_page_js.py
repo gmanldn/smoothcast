@@ -11,11 +11,6 @@ let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
-  // The native chooser occupies the top layer; recovery controls outside it
-  // cannot be focused until it closes. Preserve all file/link drafts.
-  const queueChooser=document.getElementById("queueAddDialog");
-  const chooserWasOpen=!!queueChooser?.open;
-  if(chooserWasOpen)queueChooser.close();
   const queueEntry=document.getElementById("openUploadEntry");
   if(queueEntry)queueEntry.disabled=true;
   // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
@@ -32,7 +27,6 @@ function showUpdateNotice(){
   // Keep the old page available for copying input and explicit recovery.
   if(flipForward())return;
   showReloadPrompt();
-  if(chooserWasOpen)document.getElementById("updateBtn")?.focus?.({preventScroll:true});
   if(window.scBootReady)window.scBootReady();
   // #5512: flip forward unprompted as soon as nothing unsaved is in the way.
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
@@ -44,7 +38,7 @@ function retainedLocalFile(){
   return !!(root&&!root.hidden&&video?.getAttribute?.("src")?.startsWith("blob:"));
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
-function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function reloadWithGrace(){
   window.scSaveDrafts?.(true);
   // Keep the current document visible until navigation actually starts.
@@ -134,7 +128,8 @@ $("roomLinkCopy").addEventListener("click",async()=>{
 });
 
 // "repeat" marks a search the page repeats by itself after a reload: it may never cause another one (#3155).
-async function post(path,body,repeat=false){
+// "signal" lets a caller without a deadline here cancel its own request.
+async function post(path,body,repeat=false,signal=null){
   if(stalePage)throw Error(STALE_PAGE_COPY);
   // A missing action response must not indefinitely block every room control.
   const joining=path==="/api/login";
@@ -145,7 +140,7 @@ async function post(path,body,repeat=false){
   const controller=joining||updating||acquisition||["/api/action","/api/profile","/api/room/rename","/api/settings","/api/uploads/target"].includes(path)?new AbortController():null;
   const deadline=controller?setTimeout(()=>controller.abort(),joining?5000:updating?20000:10000):null;
   try{
-    const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
+    const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller||signal?{signal:(controller||{signal}).signal}:{})});
     const d=await r.json();
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
     if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
@@ -453,7 +448,6 @@ async function rejoinForSearch(session){
   return false;
 }
 function expireSession(){
-  closeQueueAddDialog();
   if(typeof clearQueueWatchLinks==="function")clearQueueWatchLinks();
   stopPlayhead();playhead=null;transportRollback=null;
   csrf="";window.scProjectSessionEnded?.();resetSmartUpload();forgetLiveSnapshot();renderRecoveryStrip(true);
@@ -551,13 +545,41 @@ function renderNowIdentity(s,titleCopy){
     }
   }
   if(summary){const value=parts.join(" · ");if(summary.textContent!==value)summary.textContent=value;summary.hidden=!value}
-  const linkBox=$("nowLinks"),links=Array.isArray(s.industry_links)?s.industry_links:[];
+  const linkBox=$("nowLinks"),links=[];
+  if(linkBox&&s.active&&s.v!==1){
+    for(const item of (Array.isArray(s.industry_links)?s.industry_links:[]).slice(0,4)){
+      if(!item||typeof item.href!=="string")continue;
+      const ok=(item.label==="IMDb"&&/^https:\/\/www\.imdb\.com\/title\/tt[0-9]{7,10}\/$/.test(item.href))||
+        (item.label==="TVmaze"&&/^https:\/\/www\.tvmaze\.com\/shows\/[1-9][0-9]{0,15}$/.test(item.href))||
+        (item.label==="Apple"&&/^https:\/\/itunes\.apple\.com\/movie\/id[1-9][0-9]{0,15}$/.test(item.href))||
+        (item.label==="Apple Music"&&/^https:\/\/music\.apple\.com\/[a-z]{2}\/album\/id[1-9][0-9]{0,15}\?i=[1-9][0-9]{0,15}$/.test(item.href))||
+        (item.label==="Discogs"&&/^https:\/\/www\.discogs\.com\/(?:release|master)\/[1-9][0-9]{0,15}$/.test(item.href));
+      if(ok&&!links.some(row=>row.label===item.label))links.push({label:item.label,href:item.href})
+    }
+    const rich=s.rich_metadata||{},audio=s.media_kind==="audio"||rich.kind==="music",
+      video=s.media_kind==="video"||["film","series","episode"].includes(rich.kind)||!!reportedYear||!!(release&&suffix);
+    // A search is a user-clicked lookup, not an asserted identity or background request.
+    const safe=v=>typeof v==="string"&&v.length<=160&&v.trim()&&!/[\/\\@\u0000-\u001f\u007f]|[a-f0-9]{24,}|:(?!\s)/i.test(v)&&!/\p{Cs}/u.test(v)&&
+      !/^(?:external (?:stream|app)|media title unavailable|title unavailable|unknown|nothing playing|(?:default |styled )?media receiver|smoothcast|chrome(?: mirroring)?|youtube|netflix|live)$/i.test(v.trim());
+    const named=safe(s.cover_title)?s.cover_title.trim():headline.replace(/\.(?:mkv|mp4|avi|mov|webm|m4v|mp3|flac|wav|m4a|ogg|aac|opus)$/i,"").trim();
+    if((audio||video)&&safe(titleCopy)&&safe(named)&&named.toLowerCase()!==String(s.external_app||"").toLowerCase()){
+      const label=audio?"Discogs":"IMDb";
+      if(!links.some(row=>row.label===label)){
+        let query=named;
+        if(audio&&safe(rich.artist))query=rich.artist+" "+(safe(rich.album)?rich.album:named);
+        else if(!audio){const year=reportedYear||(suffix?Number(suffix[2]):null);if(year&&!query.includes(String(year)))query+=" "+year}
+        const href=audio?"https://www.discogs.com/search/?q="+encodeURIComponent(query)+"&type=all":
+          "https://www.imdb.com/find/?q="+encodeURIComponent(query)+"&s=tt";
+        links.unshift({label:label+" search",href,search:true})
+      }
+    }
+  }
   if(linkBox){const signature=JSON.stringify(links);if(linkBox.dataset.signature!==signature){linkBox.dataset.signature=signature;
     linkBox.replaceChildren(...links.map(item=>{const a=document.createElement("a");a.textContent=item.label+" ↗";a.href=item.href;a.target="_blank";
-      a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title="Open verified "+item.label+" information in a new tab";return a}))}
+      a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title=item.search?"Search the catalogue in a new tab (match not yet verified)":"Open verified "+item.label+" information in a new tab";return a}))}
     linkBox.hidden=!links.length}
-  const detailNode=$("nowDetails"),description=s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
-  const synopsis=$("nowSynopsis"),synopsisText=s.active&&s.external_view?description.slice(0,500):"";
+  const detailNode=$("nowDetails"),description=s.active&&s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
+  const synopsis=$("nowSynopsis"),synopsisText=description.slice(0,500);
   if(synopsis){if(synopsis.textContent!==synopsisText)synopsis.textContent=synopsisText;synopsis.hidden=!synopsisText}
   if(detailNode)detailNode.title=description?description.slice(0,500):"Known source, duration or media details. Missing evidence is not guessed.";
   const f=$("nowFilename"),t=$("nowTech");
@@ -584,8 +606,9 @@ function playbackOnScreen(){const blade=$("dashboard")?.dataset?.roomBlade;retur
 function schedulePlayhead(){
   if(playheadTimer!==null||playheadRaf||!playhead||document.hidden||!csrf||stalePage||playhead.s.state!=="PLAYING")return;
   const duration=Number(playhead.s.duration)||0;
-  if(duration>0&&paintedAt>=duration)return;
-  const fast=duration>0&&playbackOnScreen();
+  const estimated=playhead.s.duration_catalogue_estimate===true||["provider","estimate"].includes(playhead.s.external_provenance);
+  if(!estimated&&duration>0&&paintedAt>=duration)return;
+  const fast=duration>paintedAt&&duration>0&&playbackOnScreen();
   // #4000: on screen, paint once per display frame; the chain ends when paused, hidden, ended or off screen.
   if(fast&&typeof requestAnimationFrame==="function"){playheadRaf=requestAnimationFrame(()=>{playheadRaf=0;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()});return}
   playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},fast?33:250);
@@ -611,14 +634,19 @@ function trackPlayhead(s,local){
     playheadHold=null;
   }
   // Small corrections while playing glide over 600 ms instead of jumping (drift correction).
-  const off=!local&&prev&&shown!==null&&s.state==="PLAYING"&&prev.s.state==="PLAYING"&&s.title===prev.s.title&&Math.abs(shown-next)<=1.5?shown-next:0;
+  const duration=Number(s.duration)||0;
+  const sameTimeline=prev&&typeof s.session_id==="string"&&s.session_id.length>0&&
+    s.session_id===prev.s.session_id&&s.title===prev.s.title&&s.receiver===prev.s.receiver&&
+    s.external_view===prev.s.external_view&&s.external_app===prev.s.external_app&&s.duration===prev.s.duration;
+  const awayFromEnd=duration<=0||(shown<duration&&projectPosition(s,age,600)<duration);
+  const off=!local&&sameTimeline&&shown!==null&&s.state==="PLAYING"&&prev.s.state==="PLAYING"&&
+    awayFromEnd&&Math.abs(shown-next)<=1.5?shown-next:0;
   playhead={s,age,at:now,off};
   paintedAt=-1;paintPlayhead();
-  const duration=Number(s.duration)||0;
-  if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration))stopPlayhead();
+  if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration&&s.duration_catalogue_estimate!==true&&!["provider","estimate"].includes(s.external_provenance)))stopPlayhead();
   else schedulePlayhead();
 }
-function paintPlayhead(){if(!playhead)return;const pos=playheadPosition(performance.now());const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)seek.value=value;seek.style?.setProperty("--sc-seek-fill",dur>0?Math.min(100,Math.max(0,value/dur*100))+"%":"0%")}}
+function paintPlayhead(){if(!playhead)return;const pos=playheadPosition(performance.now());const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress"),s=playhead.s;const exceeded=dur>0&&pos>dur&&(s.duration_catalogue_estimate===true||["provider","estimate"].includes(s.external_provenance));if(exceeded){const length=$("duration");if(length.textContent!=="Length unknown")length.textContent="Length unknown";if(pr.hasAttribute?.("value")!==false)pr.removeAttribute?.("value");}else if(dur>0||s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)seek.value=value;seek.style?.setProperty("--sc-seek-fill",dur>0?Math.min(100,Math.max(0,value/dur*100))+"%":"0%")}}
 // The projected source second plus any drift correction still gliding out (600 ms).
 function playheadPosition(now){const since=now-playhead.at,off=Number(playhead.off)||0,pos=projectPosition(playhead.s,playhead.age,since);return off&&since<600?Math.max(0,pos+off*(1-since/600)):pos}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100,queueTotal=0;
@@ -1406,43 +1434,14 @@ function showJoinedRoom(){
 }
 const linkForm=$("linkForm");
 let linkCapabilities={},linkWorkerUnsupported="",linkWorkerBlocked="",linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
-const linkShortcut=$("openLinkAcquisition");
-function closeQueueAddDialog(){
-  const dialog=$("queueAddDialog");
-  if(dialog?.open)dialog.close();
-}
-function openLinkAcquisition(){
-  const panel=$("linkAcquisition");if(panel)panel.hidden=false;
-  if(linkShortcut)linkShortcut.setAttribute("aria-expanded","true");
-}
-function dismissLinkAcquisition(){
-  const panel=$("linkAcquisition");
-  if(!panel||panel.hidden||linkPosting)return;
-  panel.hidden=true;
-  if(linkShortcut)linkShortcut.setAttribute("aria-expanded","false");
-  // Replace only the link deep-link; preserve the draft and retry ID.
-  if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")
-    history.replaceState(history.state,"","#queuePanel");
-  $("openUploadEntry")?.focus({preventScroll:true});
-}
-$("linkDismiss")?.addEventListener("click",dismissLinkAcquisition);
-if(linkShortcut)linkShortcut.addEventListener("click",()=>{closeQueueAddDialog();openLinkAcquisition();$("linkInput").focus()});
 function focusContributionControl(id){
   const control=$(id);
   if(control&&!control.disabled)control.focus({preventScroll:true});
 }
-$("openUploadEntry").addEventListener("click",()=>{
-  if(stalePage)return;
-  const dialog=$("queueAddDialog");
-  if(!dialog.open)dialog.showModal();
-});
-$("queueAddCancel").addEventListener("click",closeQueueAddDialog);
 document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",()=>{
-  openLinkAcquisition();
   const input=$("linkInput");
   if(input)setTimeout(()=>input.focus({preventScroll:true}),0);
 }));
-if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcquisition();
 (function(){
   const toggle=$("homeAddToggle"),group=$("homeActions");
   if(!toggle||!group)return;
@@ -1454,10 +1453,9 @@ if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcqu
   toggle.addEventListener("click",()=>setOpen(group.hidden,group.hidden));
   group.addEventListener("click",event=>{if(event.target.closest(".home-action"))setOpen(false,false)});
   document.addEventListener("keydown",event=>{
-    if(event.key==="Escape"&&!group.hidden&&!$("queueAddDialog")?.open){event.preventDefault();setOpen(false,true)}
+    if(event.key==="Escape"&&!group.hidden){event.preventDefault();setOpen(false,true)}
   });
 })();
-window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcquisition()});
 let externalAcquire=null,externalAcquireAttempt=null,externalAcquireBusy=false;
 function externalAcquireIdentity(state){
   const x=state?.state==="EXTERNAL"?state.external:null;
@@ -1576,9 +1574,8 @@ function updateLinkControls(){
   const sources=[linkCapabilities.youtube||linkCapabilities.youtube_playback?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
   const allowed=!!kind&&!refusal;
   input.disabled=linkPosting;
-  const dismiss=$("linkDismiss");if(dismiss)dismiss.disabled=linkPosting;
   button.disabled=!allowed||linkPosting;
-  button.textContent=linkPosting?"Submitting…":kind==="youtube"?"Add YouTube video to Up Next":kind==="magnet"?"Add torrent media to Up Next":"Download and add to Up Next";
+  button.textContent=linkPosting?"Adding…":"Add";
   if(native){
     label.textContent="Ready to queue for the TV's YouTube player (adverts may play); no download needed.";
   }else if(linkStorageAvailable===false){
@@ -1698,7 +1695,7 @@ function renderHostLinkReadiness(state){
   if(label.textContent!==text)label.textContent=text;
 }
 function renderLinkJobs(state){
-  linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,
+  linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,auto_search:state.find_auto_search,
     youtube_playback:state.youtube_playback_available===true};
   linkOwnerEnabled=state.link_owner_enabled||null;
   linkWorkerUnsupported=state.link_worker_unsupported||"";
@@ -1707,6 +1704,7 @@ function renderLinkJobs(state){
   linkStorageAvailable=state.link_storage_available;
   renderHostLinkReadiness(state);
   updateLinkControls();
+  globalThis.scFindPaint?.();
   // User cancellation is not an interrupted transfer, even if the backend permits retry in other cases.
   const retry="retry";
   const jobs=Array.isArray(state.link_jobs)?state.link_jobs.slice(-24).map(source=>{
@@ -4311,13 +4309,11 @@ function linkFromPaste(text){
 }
 // Panes switch on the hash, so act only once the box's pane is on screen.
 function revealLinkBox(then){
-  openLinkAcquisition();
   if(location.hash==="#linkAcquisition"){then();return}
   addEventListener("hashchange",()=>setTimeout(then,0),{once:true});
   location.hash="#linkAcquisition";
 }
 function stageMagnet(url,message){
-  openLinkAcquisition();
   const input=$("linkInput"),button=$("linkSubmit");
   input.value=url;input.dispatchEvent(new Event("input"));
   showError("linkFeedback",message);
@@ -4326,8 +4322,31 @@ function stageMagnet(url,message){
     if(!button.disabled)button.focus({preventScroll:true});
   });
 }
+// Owner, 1 January 2027 (#10652): a paste outside Queue leaves the viewer where they are.
+let pasteNoticeTimer=null;
+function pasteNotice(text,bad=false){
+  const box=$("pasteNotice");
+  clearTimeout(pasteNoticeTimer);
+  $("pasteNoticeText").textContent=text;box.dataset.tone=bad?"error":"";box.hidden=!text;
+  if(text&&!bad)pasteNoticeTimer=setTimeout(()=>{box.hidden=true},8000);  // a problem stays until the next move
+}
+window.addEventListener("hashchange",()=>pasteNotice(""));
+async function addLinkInPlace(url){
+  const session=csrf,input=$("linkInput");
+  const keep=reason=>{input.value=url;updateLinkControls();pasteNotice(reason+" The link is kept in Queue.",true)};
+  const refusal=linkRefusal(classifyLink(url).kind);
+  if(refusal){keep(refusal);return}
+  pasteNotice("Adding link…");
+  try{const message=await sendLink(url);if(csrf===session)pasteNotice(message)}
+  catch(error){if(csrf===session)keep(error.message)}
+}
 // Uses the link form's own checks. Where it cannot submit, the link stays in the box with the reason.
 function addPageLink(url){
+  if($("dashboard").getAttribute("data-room-blade")!=="queuePanel"){
+    if(linkPosting)pasteNotice("Still sending the last link. Paste this one again in a moment.",true);
+    else void addLinkInPlace(url);
+    return;
+  }
   if(linkPosting){  // never replace the link being sent: its reply clears the box
     revealLinkBox(()=>{});showError("linkFeedback","Still sending the last link. Paste or drop this one again in a moment.");
     return;
@@ -4912,7 +4931,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       return;
     }
     status.textContent=n?n+(n===1?" result":" results")+(pending?" - still checking "+pending+(pending===1?" computer":" computers"):""):
-      (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?"No shared library matches "+JSON.stringify(input.value.trim())+". Try another title or search YouTube.":"No shared media matches this filter.");
+      (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?globalThis.scFindNotInLibrary?.()||"No shared library matches "+JSON.stringify(input.value.trim())+".":"No shared media matches this filter.");
   }
   // A status line that wraps moves every row below it, just as new rows do (#9452).
   function say(paint){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{paint()}finally{restore()}}
@@ -4973,7 +4992,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function submitFind(){
     input.dispatchEvent(new Event("sc-find-submit"));
     const q=input.value.trim();
-    // Only explicit submit sends a query to the search providers (suggestions ask Wikidata, #8909).
+    // A pause in typing sends the words the same way (#10772); suggestions ask Wikidata (#8909).
     // Launch both independently; local search and either provider may stall.
     if(csrf&&q.length>=3&&!/[\w-]+:(?=\S)/.test(q))
       input.dispatchEvent(new Event("sc-find-external"));
@@ -5135,7 +5154,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function showEnd(text){const note=$("youtubeEnd");if(note){note.textContent=text||"";note.hidden=!text}}
   // The status sits above the rows: when its words wrap differently, hold the row being read (#9452).
   function say(text){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{status.textContent=text}finally{restore()}}
-  function invalidate(){
+  function invalidate(event){
+    if(globalThis.scFindKeep?.("youtube",event))return;  // the same words
+    globalThis.scFindSource?.("youtube","idle");
     generation++;pending=null;paging=null;showMore("");showEnd("");panel.hidden=true;out.replaceChildren();
   }
   input.addEventListener("input",invalidate);
@@ -5143,6 +5164,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function request(repeat){
     // An excluded source receives no request (#10133).
     if(typeof findSourceOff==="function"&&findSourceOff("youtube"))return;
+    if(globalThis.scFindKeep?.("youtube",repeat)){globalThis.scFindStarted?.("youtube",input.value.trim());return}
     const q=input.value.trim(),session=csrf;
     if(!session)return;
     panel.hidden=false;out.replaceChildren();showMore("");showEnd("");
@@ -5155,6 +5177,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     }
     pending={q,session,current,offset:0,seen:new Set(),repeat:repeat===true};
     if(!pending.repeat)globalThis.scFindStarted?.("youtube",q);
+    globalThis.scFindSource?.("youtube","searching");
     status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";
     void drain();
   }
@@ -5169,8 +5192,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     youtubeSearchBusy=true;updateLinkControls();
     say(offset?"Loading more YouTube results…":"Searching YouTube…");
     if(!offset){paging=null;showMore("");showEnd("")}
+    const signal=globalThis.scFindSignal?.("youtube");
     try{
-      const response=await post("/api/search/youtube",offset?{q,offset}:{q},page.repeat);
+      const response=await post("/api/search/youtube",offset?{q,offset}:{q},page.repeat,signal);
       if(current!==generation||csrf!==session)return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
@@ -5222,6 +5246,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       nextThumb();
       const total=seen.size,added=total-(page.total||0),count=total+" YouTube "+(total===1?"result":"results");
       page.total=total;page.offset=offset+10;paging=null;
+      globalThis.scFindSource?.("youtube","done",total);
       // Every row in this batch can be a live or upcoming stream while later ones are not.
       const further=response.more===true&&page.offset<=590;
       if(further&&!added){paging=page;status.textContent=(total?count+". ":"")+"Nothing new to add in this batch (live and upcoming streams are left out).";showMore("More YouTube results")}
@@ -5232,6 +5257,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
       }finally{restore()}
     }catch(err){if(current===generation&&csrf===session){
+      if(err?.status===429)say("Waiting for another search to finish…");
+      if(await globalThis.scFindTurn?.(err,page,()=>current===generation&&csrf===session)){pending=page;return}
+      if(current!==generation||csrf!==session)return;
+      if(!offset)globalThis.scFindSource?.("youtube","failed");
       const held=globalThis.scFindHeld?.();if(held){say(held);return}
       say((err.message||"YouTube search unavailable.")+(offset?" Results already shown are kept.":""));
       if(offset)showMore("Retry more YouTube results");
@@ -5263,6 +5292,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
   function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;magnetSetupNeeded=false;addonHint("");magnetCoverageText="";out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
   function invalidate(event){
+    if(globalThis.scFindKeep?.("magnet",event))return;  // the same words
+    globalThis.scFindSource?.("magnet","idle");
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
     activeMagnetController?.abort();activeMagnetController=null;
@@ -5276,6 +5307,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function request(repeat){
     // An excluded source receives no request (#10133).
     if(typeof findSourceOff==="function"&&findSourceOff("magnet"))return;
+    if(globalThis.scFindKeep?.("magnet",repeat)){globalThis.scFindStarted?.("magnet",input.value.trim());return}
     const q=input.value.trim(),session=csrf;
     syncKindSession(session);
     if(!session){invalidate();return}
@@ -5286,6 +5318,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     pending={q,session,generation:current,kind:kindOverride};
     pending.repeat=repeat===true;
     if(!pending.repeat)globalThis.scFindStarted?.("magnet",q);
+    globalThis.scFindSource?.("magnet","searching");
     magnetSetupNeeded=false;addonHint("");magnetCoverageText="";
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
     panel.hidden=false;
@@ -6063,6 +6096,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       magnetCoverageText=magnetCoverageNote(response.magnet_coverage,response.indexer_report);
       staleNote=[coverageNote(response),magnetCoverageText].filter(Boolean).join(" ")+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
+      globalThis.scFindSource?.("magnet",!shown&&magnetIncomplete?"failed":"done",shown);
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
       status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":linkWaitsForWorker("magnet")?"No download worker yet: what you add waits in Up Next. Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
@@ -6077,6 +6111,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request(job.repeat);return}
       }
       if(!current())return;
+      if(err?.status===429){searchNote="Waiting for another search to finish…";applyKind()}
+      if(await globalThis.scFindTurn?.(err,job,current)){pending=job;return}
+      if(!current())return;
+      globalThis.scFindSource?.("magnet","failed");
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
       const held=globalThis.scFindHeld?.();if(held){searchNote=held;status.textContent=held;applyKind();return}
@@ -6096,7 +6134,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     finally{activeMagnetController=null;busy=false;if(pending)void drain();else globalThis.scFindSettled?.("magnet")}
   }
   input.addEventListener("input",invalidate);
-  input.addEventListener("input",()=>{paintEpisodes(null);episodeNote(false)});
+  input.addEventListener("input",event=>{if(globalThis.scFindKeep?.("magnet",event))return;paintEpisodes(null);episodeNote(false)});
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
   input.addEventListener("sc-find-resume-magnet",()=>request(true));
@@ -6116,7 +6154,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const owner=target&&dash.contains(target)&&target.closest("#homePanel,#projectsPanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
     const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
-    if(selected!=="queuePanel"&&$("queueAddDialog")?.open)$("queueAddDialog").close();
     const previous=dash.getAttribute("data-room-blade")||"";
     if(selected!==previous){
       if(selected)dash.setAttribute("data-room-blade",selected);
@@ -6326,6 +6363,10 @@ JS += FIND_HOLD_JS  # #10131
 from portal_find_sources_js import JS as FIND_SOURCES_JS
 
 JS += FIND_SOURCES_JS  # #10133
+
+from portal_find_online_js import JS as FIND_ONLINE_JS
+
+JS += FIND_ONLINE_JS  # #10772, after the scripts whose searches it starts
 
 from portal_media_servers_js import JS as MEDIA_SERVERS_JS
 

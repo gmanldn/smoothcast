@@ -4,6 +4,7 @@ Nothing here reads a file or changes a cast; ``cast_receiver_subtitles`` does bo
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from cast_subtitle_beside import file_label
@@ -18,6 +19,7 @@ OPENED = subtitle_opened_files.PICKER_INDEX  # picker index of a file opened fro
 HIDDEN = 7000         # and up: closed captions inside the picture, by service
 KEPT = "kept"         # the film goes on as it is, for now or for good
 PICTURE_FILE = "a file of subtitle pictures can be shown in the browser, not on this TV"
+NEEDS_COPY = "these can be shown once the whole film is on this computer"
 UNREADABLE = "SmoothCast cannot read this kind of captions"
 TAKING_OUT = "Getting the captions out of the film. {} It goes on without them until then."
 NOT_TAKEN_OUT = "The captions could not be taken out of this film. It goes on without them."
@@ -41,7 +43,19 @@ class CastSubtitleViewMixin:
 
     def takes_subtitles(self, media: str) -> bool:
         """Whether *media* is the film on the receiver, ready for a change."""
+        loaded = self._subtitle_loaded
+        elsewhere = loaded.get("awaits_copy") if loaded is not None and loaded["media"] == media else None
+        if loaded is not None and elsewhere is not None and elsewhere is getattr(self, "_loaded_media", None):
+            return any(t.is_bitmap for t in loaded["tracks"]) or not self._awaits_copy(loaded)
         return self.preview_media(media) is not None
+
+    def _awaits_copy(self, loaded: dict) -> bool:
+        """Whether *loaded* is a film still read from another computer with no complete copy here.
+
+        The copy appears under its name only when it is whole; the LOAD that follows a choice verifies it.
+        """
+        info = loaded.get("awaits_copy")
+        return info is not None and (info is not getattr(self, "_loaded_media", None) or not Path(info.path).is_file())
 
     def subtitle_view(self, media: str) -> dict | None:
         """Cached picker facts for the loaded film; None when it cannot take subtitles. No I/O."""
@@ -57,8 +71,9 @@ class CastSubtitleViewMixin:
         rows += [{"index": index, "label": file_label(media, path),
                   **({} if path.suffix.lower() in streamer.SUBTITLE_EXTS else {"reason": PICTURE_FILE})}
                  for index, path in loaded.get("files", {}).items()]
-        rows += [{"index": t.index, "label": t.label, "codec": t.codec, "forced": t.forced}
-                 for t in loaded["tracks"][:32]]
+        later = self._awaits_copy(loaded)
+        rows += [{"index": t.index, "label": t.label, "codec": t.codec, "forced": t.forced,
+                  **({"reason": NEEDS_COPY} if later and not t.is_bitmap else {})} for t in loaded["tracks"][:32]]
         hidden = loaded.get("hidden")
         for service in hidden.services if hidden is not None else ():
             rows.append({"index": HIDDEN + service, "label": closed_captions.SERVICES.get(service, "Digital closed captions"),
@@ -81,7 +96,7 @@ class CastSubtitleViewMixin:
             return None
         found = [row for row in (self.subtitle_view(media) or {"rows": []})["rows"] if row["index"] != OFF]
         rows = [row for row in found if not row.get("reason")]
-        unsupported = loaded["unsupported"] + len(found) - len(rows)
+        unsupported = loaded["unsupported"] + sum(bool(row.get("reason")) and row["reason"] != NEEDS_COPY for row in found)
         hidden = loaded.get("hidden")
         if not rows and hidden is not None and hidden.looking:
             return None

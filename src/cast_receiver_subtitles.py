@@ -56,7 +56,7 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         """Add a generated subtitle file to a film that can burn one in. Selects nothing.
         Without a path, only says whether this film can."""
         loaded = self._subtitle_loaded
-        if loaded is None or loaded["media"] != media:
+        if loaded is None or loaded["media"] != media or self._awaits_copy(loaded):
             return False
         if path is None:
             return True
@@ -70,7 +70,7 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         """Add a file opened from the room page to the loaded film. Selects nothing. The
         port owns the file from here; an earlier one is replaced."""
         loaded = self._subtitle_loaded
-        if loaded is None or loaded["media"] != media or not stageable(path):
+        if loaded is None or loaded["media"] != media or self._awaits_copy(loaded) or not stageable(path):
             return False
         self._forget_opened()
         self._opened = loaded["opened"] = (media, path, name)
@@ -103,11 +103,15 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         """``start_transcode`` keywords for this LOAD; remembers what was applied."""
         self._subtitle_loaded = None
         plain: dict = {"subs_file": None, "burn_subs": False}
+        # Another SmoothCast computer holds it. The home's media server keeps its own: server_films.NO_SUBTITLES.
+        elsewhere = hasattr(getattr(info, "browser_source", None), "holder_name")
         if (getattr(info, "is_audio_only", False) is not False
-                or getattr(info, "browser_source", None) is not None
+                or (getattr(info, "browser_source", None) is not None and not elsewhere)
                 or not isinstance(getattr(info, "path", None), pathlib.Path)):
             return plain
         try:
+            if elsewhere:
+                return self._args_from_elsewhere(media, info, cfg, plain)
             key, index, delay = self._subtitle_choice
             if key != media:
                 index, delay = None, None
@@ -165,6 +169,31 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         except Exception:  # noqa: BLE001 - captions must never stop the film from casting
             error_log.log("Headless subtitle selection failed", exc_info=True, code="cast.backend_failure")
             return plain
+
+    def _args_from_elsewhere(self, media: str, info, cfg: dict, plain: dict) -> dict:
+        """For a film read from another computer (#10756). Its picture subtitles come with the stream being
+        read. Drawing text needs all of the film first, so that waits for this computer's own copy."""
+        every = list(getattr(info, "subtitle_tracks", ()))
+        tracks = [t for t in every if t.is_supported]
+        if not tracks:
+            return plain
+        key, index, delay = self._subtitle_choice
+        if key != media:
+            index, delay = None, None
+        if index is None:
+            index = TrackSettings.from_config(cfg).subtitle_by_file.get(media)
+            if index not in [t.index for t in tracks]:
+                wanted = streamer.preferred_embedded_subtitle(info) if SubtitleSettings.from_config(cfg).mode == "embedded" else None
+                index = None if wanted is None else wanted.index
+        if delay is None:
+            delay = subtitle_delay.get(cfg, media)
+        selected = index if index in [t.index for t in tracks if t.is_bitmap] else OFF
+        self._subtitle_loaded = {"media": media, "selected": selected, "delay": delay, "sidecar": None,
+                                 "tracks": tracks, "unsupported": len(every) - len(tracks), "awaits_copy": info}
+        if selected == OFF:
+            return plain
+        return {**plain, "burn_subs": True, "embedded_subtitle_index": selected, "subtitle_delay_ms": delay,
+                "subtitle_preset": subtitle_style.from_config(cfg)}
 
     def _hidden_in(self, info) -> HiddenCaptions | None:
         """The captions in the picture of this film, looked for once while it plays."""

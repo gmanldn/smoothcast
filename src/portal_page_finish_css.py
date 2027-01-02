@@ -134,11 +134,10 @@ CSS += r"""
 #queuePanel .queue-management #queueFeedback{margin:var(--sc-space-xs) 0 0;overflow-wrap:anywhere}
 /* Keep the live region mounted for assistive technology, with no idle visual footprint. */
 #queuePanel #queueFeedback:empty{position:absolute;width:1px;height:1px;min-height:0;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{min-width:0;margin:0;padding:var(--sc-space-sm) 0;border:0;border-radius:0;background:transparent;box-shadow:none}
-#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{border-top:var(--hair)}
+#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>.queue-transfer-summary{min-width:0;margin:0;padding:var(--sc-space-sm) 0;border:0;border-radius:0;background:transparent;box-shadow:none}
+#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>.queue-transfer-summary{border-top:var(--hair)}
 #queuePanel .queue-contribution>.queue-transfer-summary{padding-bottom:0}
 #queuePanel .queue-contribution .transfer-journey{border:0;border-top:var(--hair);border-radius:0;background:transparent;padding:var(--sc-space-sm) 0;margin:var(--sc-space-sm) 0}
-#queuePanel .queue-contribution #linkAcquisition>summary{min-height:44px}
 @media(max-width:560px){
   #queuePanel .queue-management-row{align-items:flex-start}
   #queuePanel .queue-management #queueSelectionCount{flex:1 1 100%}
@@ -269,7 +268,7 @@ CSS += r"""
 #queuePanel #uploadCard>.toggle{grid-column:1;margin:0;min-width:0}
 #queuePanel #uploadCard>.actions{grid-column:2;margin:0;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);justify-content:flex-end;min-width:0}
 #queuePanel #uploadCard>.actions>button{flex:0 1 auto;min-height:44px;width:auto;max-width:100%;white-space:normal}
-#queuePanel #queueTransferDiagnostics,#queuePanel #queueContribution>#linkAcquisition,#queuePanel #queueAddToolbar #queueHelp{margin:0;padding:0;min-width:0;border:0;background:transparent;box-shadow:none}
+#queuePanel #queueTransferDiagnostics,#queuePanel #queueAddToolbar #queueHelp{margin:0;padding:0;min-width:0;border:0;background:transparent;box-shadow:none}
 #queuePanel #queueTransferDiagnostics>summary,#queuePanel #queueContribution>details>summary{min-height:44px;align-content:center;font-size:.85rem;color:var(--muted)}
 #queuePanel #queueContribution details summary{min-height:44px;align-content:center;overflow-wrap:anywhere}
 #queuePanel #queueContribution :is(p,dd,li,summary,button){min-width:0;overflow-wrap:anywhere}
@@ -296,7 +295,6 @@ CSS += r"""
 #queuePanel #uploadCard[data-review="active"]>.toggle{align-self:center}
 #queuePanel #uploadCard>.toggle .field-hint{font-weight:400}
 #queuePanel #queue{min-width:0}
-#queuePanel #linkAcquisition[open] #linkForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-xs) var(--sc-space-sm);align-items:center}
 #queuePanel #linkForm>label[for="linkInput"]{grid-column:1/-1;margin:0}
 #queuePanel #linkForm>#linkInput{grid-column:1/-1;min-width:0;margin:0}
 #queuePanel #linkForm>.toggle{margin:0;min-width:0}
@@ -308,14 +306,13 @@ CSS += r"""
 #queuePanel #queueAddToolbar #queueHelp>summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 #queuePanel #queueAddToolbar #queueHelp[open]{flex-basis:100%}
 #queuePanel #queueAddToolbar #queueHelp>.help-body{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
-#queuePanel #queueContribution:not(:has(>#uploadCard:not([hidden]),>#linkAcquisition:not([hidden]))){margin:0;padding:0;border:0}
+#queuePanel #queueContribution:not(:has(>#uploadCard:not([hidden]))){margin:0;padding:0;border:0}
 @media(max-width:640px){
  #queuePanel #queueContribution{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
  #queuePanel #queueContribution>#uploadCard[data-review="active"]{grid-template-columns:minmax(0,1fr)}
  #queuePanel #queueContribution>#uploadCard[data-review="idle"]{grid-column:auto}
  #queuePanel #queueContribution>#uploadCard[data-review="idle"]:has(#queueTransferDiagnostics[open]),#queuePanel #queueContribution>#uploadCard[data-review="idle"]:has(#uploadStatus:not(:empty)){grid-column:1/-1}
  #queuePanel #uploadCard[data-review="active"]>.actions{grid-column:1/-1}
- #queuePanel #linkAcquisition[open] #linkForm{grid-template-columns:minmax(0,1fr)}
  #queuePanel #linkForm>#linkSubmit{width:100%}
 }
 """
@@ -807,6 +804,11 @@ CSS += r"""
 @media(max-width:480px){
  #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
 }
+/* Compact click-only industry links; no third-party embed or extra card. */
+#playback #nowLinks:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;margin:2px 0;font-size:.78rem;line-height:1.4}
+#playback #nowLinks a{color:var(--accent);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+#playback #nowLinks a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
 """
 
 # The queue fragment stays last: tests pin that the finish CSS ends with it.

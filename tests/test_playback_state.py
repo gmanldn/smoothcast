@@ -225,9 +225,12 @@ def test_external_display_clock_uses_a_fenced_provider_duration_only(monkeypatch
     info = {"content_id": f"https://www.youtube.com/watch?v={identity}", "current_time": 10}
     meta = playback_state.ExternalDuration(video_id=identity, generation=3, seconds=100.0)
     clock = playback_state.external_display_clock(info, "PLAYING", meta, generation=3)
-    assert clock.duration == 100.0
+    assert playback_state.external_display_duration(info, meta, generation=3) == (100.0, "provider")
+    assert clock.duration == 0.0  # display estimate is not a source-clock ceiling
     now[0] = 105.0
     assert clock.value() == 15                       # advances read-only while playing
+    now[0] = 200.0
+    assert clock.value() == 110.0  # the actual source can outlast its catalogue edition
     # A stale generation or a different stream must not borrow the length.
     assert playback_state.external_display_clock(info, "PLAYING", meta, generation=4).duration == 0.0
     assert playback_state.external_display_clock(
